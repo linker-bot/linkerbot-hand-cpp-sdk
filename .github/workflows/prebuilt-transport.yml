@@ -9,9 +9,13 @@ on:
 permissions:
   contents: read
 
+env:
+  COMM_REPOSITORY: ${{ vars.LINKERBOT_COMM_REPOSITORY || format('{0}/linkerbot-transport-cpp', github.repository_owner) }}
+  COMM_REF: 9f8a314a61d36cca71dfbb7277aab75d61e050ba
+
 jobs:
   released-sdk:
-    name: transport v0.3.4 / ${{ matrix.arch }}
+    name: Transport SDK / ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
@@ -29,26 +33,68 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check transport selection without downloads
         run: python3 -m unittest discover -s validation -p 'test_transport_provider.py'
-      - name: Download and verify released transport SDK
+      - name: Prefer the published Transport package
+        id: transport
+        env:
+          GH_TOKEN: ${{ secrets.LINKERBOT_COMM_TOKEN || github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          archive=linkerbot-transport-0.3.4-Linux-${{ matrix.arch }}-ubuntu24.04-GNU13.3.0-libstdcxx-abi1-Release.tar.gz
-          url=https://github.com/linker-bot/linkerbot-transport-cpp/releases/download/v0.3.4
-          mkdir -p "$RUNNER_TEMP/comm-download" "$RUNNER_TEMP/comm-sdk"
-          cd "$RUNNER_TEMP/comm-download"
-          curl --fail --location --retry 3 --remote-name "$url/$archive"
-          curl --fail --location --retry 3 --remote-name "$url/$archive.sha256"
-          sha256sum --check "$archive.sha256"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/comm-sdk" --strip-components=1
-      - name: Build hand with released transport
+          version=$(python3 -c 'from pathlib import Path; from validation.release_package import minimum_transport_version; print(minimum_transport_version(Path(".")))')
+          pattern="linkerbot-transport-$version-Linux-${{ matrix.arch }}-ubuntu24.04-GNU*-libstdcxx-abi1-Release.tar.gz"
+          echo "pattern=$pattern" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/comm-download"
+          gh api "repos/$COMM_REPOSITORY/releases" --paginate \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > "$RUNNER_TEMP/transport-tags"
+          if grep -Fxq "v$version" "$RUNNER_TEMP/transport-tags"; then
+            gh release download "v$version" --repo "$COMM_REPOSITORY" --dir "$RUNNER_TEMP/comm-download" \
+              --pattern "$pattern" --pattern "$pattern.sha256"
+          else
+            echo "Transport v$version not released yet; package the pinned source"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check out the unreleased Transport revision
+        if: steps.transport.outputs.build == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.COMM_REPOSITORY }}
+          ref: ${{ env.COMM_REF }}
+          path: external/linkerbot-transport-cpp
+          token: ${{ secrets.LINKERBOT_COMM_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Build the candidate Transport archive
+        if: steps.transport.outputs.build == 'true'
+        run: |
+          test "$(git -C external/linkerbot-transport-cpp rev-parse HEAD)" = "$COMM_REF"
+          cmake -S external/linkerbot-transport-cpp -B "$RUNNER_TEMP/comm-build" \
+            -DCMAKE_BUILD_TYPE=Release -DLINKERBOT_TRANSPORT_BUILD_TESTS=OFF \
+            -DLINKERBOT_TRANSPORT_BUILD_EXAMPLES=OFF -DLINKERBOT_ALLOW_DEPENDENCY_DOWNLOADS=OFF
+          cmake --build "$RUNNER_TEMP/comm-build" --parallel 4
+          cpack --config "$RUNNER_TEMP/comm-build/CPackConfig.cmake" -C Release -B "$RUNNER_TEMP/comm-download"
+      - name: Verify checksum and extract the prebuilt Transport SDK
+        shell: bash
+        env:
+          ARCHIVE_PATTERN: ${{ steps.transport.outputs.pattern }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from validation.release_package import unpack_archive
+          work = Path(os.environ['RUNNER_TEMP'])
+          archive, = (work / 'comm-download').glob(os.environ['ARCHIVE_PATTERN'])
+          prefix, digest = unpack_archive(archive, work / 'comm-extracted')
+          print(f'{archive.name}: SHA256 {digest}')
+          prefix.rename(work / 'comm-sdk')
+          PY
+      - name: Build hand with the prebuilt transport
         run: |
           cmake --preset prebuilt \
             -DLINKERBOT_COMM_PREBUILT_PREFIX="$RUNNER_TEMP/comm-sdk" \
             -DLINKERBOT_COMM_SOURCE_DIR=/deliberately/missing \
             -DLINKERBOT_BUILD_TESTS=ON -DLINKERBOT_ALLOW_DEPENDENCY_DOWNLOADS=ON
           cmake --build --preset prebuilt --parallel 4 --target linkerbot-cpp-sdk tests protocol-tests
-          ctest --test-dir build/prebuilt --output-on-failure --timeout 120
+          ctest --test-dir build/prebuilt --output-on-failure --timeout 120 --no-tests=error
           cmake --install build/prebuilt --prefix "$RUNNER_TEMP/hand-sdk"
       - name: Relocate and test downstream application
         run: |
@@ -58,4 +104,4 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/hand-relocated;$RUNNER_TEMP/comm-relocated"
           cmake --build build/consumer --parallel 4
-          ctest --test-dir build/consumer --output-on-failure --timeout 120
+          ctest --test-dir build/consumer --output-on-failure --timeout 120 --no-tests=error
