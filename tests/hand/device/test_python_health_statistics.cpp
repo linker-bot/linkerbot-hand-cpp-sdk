@@ -229,7 +229,7 @@ TEST_CASE("Python field polling rejects invalid intent without replacing the cur
     REQUIRE_THROWS_AS(state.replace({force({{"Fn", 100ms}})}), ValidationError);
     REQUIRE_THROWS_AS(state.replace({force({{"fn", 0ms}})}), PollingPlanError);
     REQUIRE_THROWS_AS(state.replace({force({{"fn", 100ms}, {"fn", 50ms}})}), PollingPlanError);
-    REQUIRE_THROWS_AS(state.replace({force({{"fn", std::chrono::milliseconds::max()}})}), PollingPlanError);
+    REQUIRE_THROWS_AS(state.replace({force({{"fn", decltype(ForceFieldPolling::interval)::max()}})}), PollingPlanError);
     REQUIRE(channel(health(state), "force").completed_reads == 1);
     REQUIRE(field(health(state), "fn").requested_hz == 10);
     unified_detail::PythonState classic(config());
