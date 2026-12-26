@@ -46,7 +46,7 @@ namespace linkerbot::hand::runtime {
 
     // Only reserve a query if an uninterrupted stage would skip a whole
     // period. Looking ahead must not move the actual automatic poll tick.
-    inline std::optional<double> angle_poll_delay(double next, double period, double now, double duration) {
+    inline std::optional<double> angle_poll_delay(double next, const double period, double now, const double duration) {
         const double delay = next - now;
         if (delay > 0 && duration >= delay + period) {
             return delay;
@@ -83,7 +83,7 @@ namespace linkerbot::hand::runtime {
         bool paused = false;
         const bool feedback_only;
 
-        PollState(double hz, double now, bool command_only)
+        PollState(double hz, const double now, bool command_only)
             : rate(hz), period(0), next(now), started(now), installed(now), feedback_only(command_only) {
             set_rate(hz);
             if (feedback_only) {

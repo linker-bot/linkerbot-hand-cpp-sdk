@@ -9,7 +9,7 @@ namespace linkerbot::hand::runtime {
     // A startup stage includes the endpoint's mandatory quiet intervals.
     inline double stage_budget(double response, size_t frames, double interval, double before, double after,
                                double late_guard) {
-        return response + (frames ? frames - 1 : 0) * interval + before + after + late_guard;
+        return response + static_cast<double>(frames ? frames - 1 : 0) * interval + before + after + late_guard;
     }
 
     inline constexpr size_t kStageHistoryCapacity = 64;
@@ -78,7 +78,7 @@ namespace linkerbot::hand::runtime {
             }
         }
 
-        static std::optional<double> retry_quiet(size_t attempt, size_t limit, double retry_delay,
+        static std::optional<double> retry_quiet(size_t attempt, const size_t limit, double retry_delay,
                                                  double response_timeout, double late_guard) {
             if (attempt >= limit) {
                 return std::nullopt;
@@ -96,7 +96,8 @@ namespace linkerbot::hand::runtime {
         void reserve(Time until) { not_before = std::max(not_before, until); }
 
         // No value means the caller budget expired, zero means dispatch now.
-        std::optional<Duration> wait(Time now, Time earliest, std::optional<Time> deadline, bool settle = true) const {
+        std::optional<Duration> wait(Time now, const Time earliest, std::optional<Time> deadline,
+                                     bool settle = true) const {
             if (deadline && now >= *deadline) {
                 return std::nullopt;
             }

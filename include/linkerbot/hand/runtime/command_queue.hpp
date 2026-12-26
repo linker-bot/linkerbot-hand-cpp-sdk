@@ -22,11 +22,12 @@ namespace linkerbot::hand::runtime {
                 fifo.push_back(std::move(job));
                 return {};
             }
-            auto [it, inserted] = latest.try_emplace(std::move(family), std::move(job));
-            if (inserted) {
-                return {};
+            const auto position = latest.lower_bound(family);
+            if (position != latest.end() && !latest.key_comp()(family, position->first)) {
+                return std::exchange(position->second, std::move(job));
             }
-            return std::exchange(it->second, std::move(job));
+            latest.emplace_hint(position, std::move(family), std::move(job));
+            return {};
         }
 
         Job pop() {

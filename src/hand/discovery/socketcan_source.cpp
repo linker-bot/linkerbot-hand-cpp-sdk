@@ -9,6 +9,7 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <cstddef>
 #include <exception>
 #include <map>
 #include <memory>
@@ -30,9 +31,11 @@
 #include <linkerbot/transport/session.hpp>
 
 #if defined(__linux__)
+// Include the libc interface declarations before Linux UAPI headers.
+#include <net/if.h>
+
 #include <linux/can.h>
 #include <linux/if_arp.h>
-#include <net/if.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -144,8 +147,12 @@ namespace linkerbot::hand {
             options.deadline = Clock::now() + gap_budget + std::min(config.send_timeout, available - gap_budget);
             options.endpoint = "discovery";
             options.family = "identity";
-            const auto receipt =
-                device ? device->submit(std::move(batch), options) : session->submit(std::move(batch), options);
+            const auto receipt = [&] {
+                if (device) {
+                    return device->submit(std::move(batch), options);
+                }
+                return session->submit(std::move(batch), options);
+            }();
             const auto send_result = receipt.wait_until(options.deadline);
             if (send_result.outcome != transport::SendOutcome::dispatched) {
                 if (send_result.error) {
@@ -440,8 +447,8 @@ namespace linkerbot::hand {
                 for (size_t from = 0; from < requests.size(); from += capacity) {
                     const auto end = std::min(requests.size(), from + capacity);
                     auto replies =
-                        collect(session, {routes.begin() + from, routes.begin() + end},
-                                {requests.begin() + from, requests.begin() + end}, config, total_deadline, device);
+                        collect(session, {routes.data() + from, routes.data() + end},
+                                {requests.data() + from, requests.data() + end}, config, total_deadline, device);
                     for (auto &[route, frames] : replies) {
                         auto &target = grouped[route];
                         target.insert(target.end(), frames.begin(), frames.end());
@@ -597,7 +604,7 @@ namespace linkerbot::hand {
             std::vector<DiscoveryChannel> channels;
             // Some CAN links have no address in getifaddrs(), even at the
             // packet layer. Identify the link itself in the socket namespace.
-            for (const auto *link = links.get(); link->if_name; ++link) {
+            for (const struct if_nameindex *link = links.get(); link->if_name; ++link) {
                 ifreq request{};
                 std::strncpy(request.ifr_name, link->if_name, sizeof(request.ifr_name) - 1);
                 if (::ioctl(socket.fd, SIOCGIFHWADDR, &request) < 0 || request.ifr_hwaddr.sa_family != ARPHRD_CAN ||
@@ -889,11 +896,13 @@ namespace linkerbot::hand {
                 break;
             }
             const auto fd_peer_seen = [&] {
-                return std::any_of(candidates.begin() + candidates_before, candidates.end(), [](const auto &c) {
-                    return c.wire_protocol() == TransportKind::kCanFd &&
-                           (c.status() == DiscoveryStatus::kVerified || c.address().scheme() == "hop_endpoint" ||
-                            c.address().scheme() == "o30_hop_endpoint");
-                });
+                return std::any_of(candidates.begin() + static_cast<std::ptrdiff_t>(candidates_before),
+                                   candidates.end(), [](const auto &c) {
+                                       return c.wire_protocol() == TransportKind::kCanFd &&
+                                              (c.status() == DiscoveryStatus::kVerified ||
+                                               c.address().scheme() == "hop_endpoint" ||
+                                               c.address().scheme() == "o30_hop_endpoint");
+                                   });
             };
             if (supports_fd) {
                 scan_wire(channel, TransportKind::kCanFd, config, total_deadline, backend_, transport_factory_,
