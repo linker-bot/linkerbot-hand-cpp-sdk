@@ -1,5 +1,4 @@
 #include "detail/object_device.hpp"
-#include "../detail/checked_optional.hpp"
 #include "../detail/hop_tactile.hpp"
 #include "detail/cached_snapshot.hpp"
 #include "detail/common.hpp"
@@ -304,7 +303,10 @@ namespace linkerbot::hand::unified_detail {
             *fingers[i] = l30::FingerForceData::from_payload(l30::kAllFingers[i], raw, data.timestamp);
         }
         auto snapshot = unified_snapshot(source, caps_.model, caps_.side, caps_);
-        return std::move(detail::checked_value(snapshot.force, "missing L30 tactile sample"));
+        if (!snapshot.force) {
+            throw InternalError("missing L30 tactile sample");
+        }
+        return std::move(*snapshot.force);
     }
 
     void ObjectDevice::publish(T semantic, std::vector<double> values, bool command) {
