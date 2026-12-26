@@ -71,7 +71,7 @@ namespace linkerbot::hand::protocol::classic {
         return nullptr;
     }
 
-    inline TransactionPlan read_vector(uint32_t id, uint8_t opcode) {
+    inline TransactionPlan read_vector(uint32_t id, const uint8_t opcode) {
         if (auto parts = finger_parts(opcode)) {
             return l20::protocol::read_joints(id, *parts, "raw", finish);
         }
@@ -91,7 +91,7 @@ namespace linkerbot::hand::protocol::classic {
         return result;
     }
 
-    inline std::vector<can::Message> write_vector(uint32_t id, uint8_t opcode, const Bytes &values) {
+    inline std::vector<can::Message> write_vector(uint32_t id, const uint8_t opcode, const Bytes &values) {
         if (auto parts = finger_parts(opcode)) {
             auto raw = checked<l20::kJointCount>(values);
             return l20::joint_messages(id, *parts, &raw);
