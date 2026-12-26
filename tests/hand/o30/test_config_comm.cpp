@@ -104,8 +104,8 @@ TEST_CASE("comm: unit query writes the target MI then reads the label", "[comm][
     REQUIRE(range.high == 0x00FF);
 }
 
-// 映射 API 仍在：读 36 槽、写 length/enable 两字节。
-TEST_CASE("comm: mapping reads 36 slots and the length/enable pair", "[comm][o30][config]") {
+// 映射 API 仍在：读写 length/enable 两字节。
+TEST_CASE("comm: mapping reads and writes the length and enable pair", "[comm][o30][config]") {
     auto h = o30_comm::make_hand();
     h.hop->put(kMiMapping, o30_comm::ramp_slots());
     auto extra = o30_comm::ramp_slots();
@@ -114,8 +114,6 @@ TEST_CASE("comm: mapping reads 36 slots and the length/enable pair", "[comm][o30
     extra[0x25] = 1;
     h.hop->put(kMiMapping, extra);
 
-    const auto map = h.hand->mapping.get_map(kTimeout);
-    REQUIRE(map[5] == 5);
     const auto flags = h.hand->mapping.get_length_and_enable(kTimeout);
     REQUIRE(flags.length == 20);
     REQUIRE(flags.enabled == 1);

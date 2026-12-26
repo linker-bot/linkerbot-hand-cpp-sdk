@@ -10,8 +10,11 @@ import zipfile
 from pathlib import Path
 
 from release_matrix import archive_name, collect, compatible_versions, identity, load_targets, verify_objects
+from release_package import minimum_transport_version, project_version
 
 ROOT = Path(__file__).resolve().parents[1]
+HAND_VERSION = project_version(ROOT)
+TRANSPORT_VERSION = minimum_transport_version(ROOT)
 
 
 def static_archive(machine, windows=False):
@@ -24,7 +27,7 @@ def static_archive(machine, windows=False):
 
 
 def metadata(system='Linux', arch='x86_64', distribution='ubuntu24.04', config='Release'):
-    return dict(schema_version=1, package='linkerbot-hand-cpp', version='0.3.0', hand_sha='a' * 40,
+    return dict(schema_version=1, package='linkerbot-hand-cpp', version=HAND_VERSION, hand_sha='a' * 40,
                 comm_sha='b' * 40, system=system, architecture=arch, distribution=distribution,
                 configuration=config, compiler='GNU 13.3.0' if system == 'Linux' else 'MSVC 19.44.35229.0',
                 standard_library='libstdcxx' if system == 'Linux' else 'msvc',
@@ -51,7 +54,7 @@ class ReleaseMatrixTests(unittest.TestCase):
         for key, library in [('hand', 'linkerbot-cpp-sdk'), ('comm', 'linkerbot-comm')]:
             doc = dict(info)
             if key == 'comm':
-                doc.update(package=transport_package, version='0.3.4')
+                doc.update(package=transport_package, version=TRANSPORT_VERSION)
             share = prefix / 'share' / ('linkerbot-comm' if key == 'comm' else doc['package'])
             share.mkdir(parents=True)
             (share / 'build-info.json').write_text(json.dumps(doc))
@@ -81,7 +84,7 @@ class ReleaseMatrixTests(unittest.TestCase):
             self.package(metadata('Windows', row['arch'], 'Windows', row['configuration']), transport_package)
 
     def collect(self):
-        return collect(self.assets, self.targets_path, '0.3.0', 'a' * 40, 'b' * 40)
+        return collect(self.assets, self.targets_path, HAND_VERSION, 'a' * 40, 'b' * 40)
 
     def test_exact_ten_packages_produce_twenty_two_assets(self):
         self.complete_set()
@@ -92,13 +95,13 @@ class ReleaseMatrixTests(unittest.TestCase):
         for row in result['packages']:
             self.assertEqual(row['verified_objects'], {'hand': 1, 'comm': 1})
 
-    def test_transport_033_metadata_in_legacy_share_is_accepted(self):
+    def test_transport_metadata_in_legacy_share_is_accepted(self):
         self.complete_set(transport_package='linkerbot-transport')
         result = self.collect()
         self.assertEqual(len(result['packages']), 10)
         for row in result['packages']:
             self.assertEqual(row['transport']['package'], 'linkerbot-transport')
-            self.assertEqual(row['transport']['version'], '0.3.4')
+            self.assertEqual(row['transport']['version'], TRANSPORT_VERSION)
             self.assertEqual(row['verified_objects'], {'hand': 1, 'comm': 1})
 
     def test_unknown_transport_package_is_rejected(self):
@@ -157,15 +160,14 @@ class ReleaseMatrixTests(unittest.TestCase):
                 identity(info)
 
     def test_hand_and_transport_versions_are_independent_but_compatible(self):
-        compatible_versions('0.3.3', '0.3.4')
-        compatible_versions('0.3.3', '0.3.5')
-        for comm in ['0.2.9', '0.4.0']:
+        compatible_versions('2.0.0', '2.0.0')
+        compatible_versions('2.0.0', '2.0.1')
+        compatible_versions('2.0.1', '2.0.0')
+        for comm in ['0.3.4', '1.9.9', '2.1.0', '3.0.0']:
             with self.assertRaisesRegex(ValueError, 'same minor'):
-                compatible_versions('0.3.0', comm)
+                compatible_versions('2.0.0', comm)
         with self.assertRaises(ValueError):
-            compatible_versions('0.3.3', '0.3.3')
-        compatible_versions('0.3.5', '0.3.4')
-        compatible_versions('0.3.6', '0.3.5')
+            compatible_versions('0.3.13', '0.3.4')
 
 
 if __name__ == '__main__':

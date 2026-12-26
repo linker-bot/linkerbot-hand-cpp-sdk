@@ -21,6 +21,21 @@ namespace {
     }
 } // namespace
 
+TEST_CASE("HOP device UID uses the data after the binary product-info header", "[protocol][o6-hop]") {
+    // CAN FD rounds the 3-byte header and 32-byte UID field to 48 bytes.
+    std::array<uint8_t, 48> reply{0x41, 0x39, 0x20};
+    constexpr std::string_view uid = "LHO6-03.3-632-R-B-1-D";
+    std::copy(uid.begin(), uid.end(), reply.begin() + 3);
+    const auto frame = wire::parse_frame(reply.data(), reply.size());
+    REQUIRE(frame.mi == hp::kMiProductInfo);
+    REQUIRE(frame.si == 0x39);
+    REQUIRE(frame.edl == 32);
+    REQUIRE(frame.payload.size() == 32);
+    const auto nul = std::find(frame.payload.begin(), frame.payload.end(), uint8_t{0});
+    REQUIRE(std::string(frame.payload.begin(), nul) == uid);
+    REQUIRE_THROWS_AS(wire::parse_frame(reply.data(), 26), ProtocolError);
+}
+
 TEST_CASE("O6 HOP strict range and address vectors for CAN FD and CAN 2.0", "[protocol][o6-hop]") {
     REQUIRE(hp::response_id(0) == 0x400);
     REQUIRE(hp::response_id(0x3fe) == 0x7fe);

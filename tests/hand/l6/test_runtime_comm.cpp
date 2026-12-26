@@ -389,6 +389,7 @@ TEST_CASE("comm: L6 event queue drop_count grows when full", "[comm][l6][runtime
     for (int i = 0; i < 8; ++i) {
         (void)hand.angle.get_blocking(kTimeout);
     }
+    wait_for_stats([&] { return hand.get_runtime_stats().event_drop_count >= 1; });
     REQUIRE(hand.get_runtime_stats().event_drop_count >= 1);
     hand.stop_stream();
 }

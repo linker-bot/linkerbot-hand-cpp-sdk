@@ -159,12 +159,12 @@ TEST_CASE("comm: O30i all runtime managers obey read and snapshot contracts", "[
     }
     REQUIRE(api.snapshot(*h.hand, kind) == values);
     REQUIRE(o30_comm::last_payload(h.transport) ==
-            std::vector<uint8_t>{static_cast<uint8_t>(api.mi | (kind == ValueKind::kSetpoint ? 0x80 : 0)), 0, 36});
+            std::vector<uint8_t>{static_cast<uint8_t>(api.mi | (kind == ValueKind::kSetpoint ? 0x80 : 0)), 0, 25});
 
     // A short wire object must not replace a valid snapshot with zero-filled data.
     h.transport->on_request(1, [mi = api.mi, kind](const auto &) {
         return std::vector<linkerbot::can::Message>{
-            o30_comm::hop_reply(0x401, mi, kind == ValueKind::kSetpoint, 0, std::vector<uint8_t>(35, 0))};
+            o30_comm::hop_reply(0x401, mi, kind == ValueKind::kSetpoint, 0, std::vector<uint8_t>(24, 0))};
     });
     REQUIRE_THROWS_AS(api.read(*h.hand, kind, 500ms), protocol::ProtocolError);
     REQUIRE(api.snapshot(*h.hand, kind) == values);
@@ -176,18 +176,18 @@ TEST_CASE("comm: O30i every runtime writer skips reserved slots with correct RTS
     const auto &api = contracts[index];
     auto h = o30_comm::make_hand();
     h.hop->put_ascii(0x41, 0x61, 8, modern ? "0.0.4" : "0.0.3");
-    h.hop->put(api.mi, std::vector<uint8_t>(36, 0xA5));
+    h.hop->put(api.mi, std::vector<uint8_t>(25, 0xA5));
     Values values{};
     for (size_t i = 0; i < 20; ++i) {
         values[i] = static_cast<uint8_t>(3 + 11 * i);
     }
     api.write(*h.hand, values, 500ms);
-    auto expected = std::vector<uint8_t>(36, 0xA5);
+    auto expected = std::vector<uint8_t>(25, 0);
     for (size_t j = 0; j < 20; ++j) {
         expected[slots[j]] = values[j];
     }
     REQUIRE(h.hop->objects.at({api.mi, false}) == expected);
-    REQUIRE(h.hop->writes.size() == 3);
+    REQUIRE(h.hop->writes.size() == 1);
     const uint8_t ctrl = static_cast<uint8_t>(api.mi | (modern && api.mi == 4 ? 0x80 : 0));
     size_t writes = 0;
     for (const auto &frame : h.transport->sent()) {
@@ -195,21 +195,18 @@ TEST_CASE("comm: O30i every runtime writer skips reserved slots with correct RTS
             continue; // revision discovery, when needed
         }
         REQUIRE(frame.data[0] == ctrl);
-        constexpr uint8_t si[]{0, 5, 16};
-        constexpr uint8_t edl[]{1, 10, 9};
-        REQUIRE(frame.data[1] == si[writes]);
-        REQUIRE(frame.data[2] == edl[writes]);
+        REQUIRE(frame.data[1] == 0);
+        REQUIRE(frame.data[2] == 25);
         ++writes;
     }
-    REQUIRE(writes == 3);
+    REQUIRE(writes == 1);
     if (api.write_all) {
         h.hop->writes.clear();
         api.write_all(*h.hand, 255);
-        REQUIRE(h.hop->writes.size() == 3);
+        REQUIRE(h.hop->writes.size() == 1);
         for (const auto &write : h.hop->writes) {
-            for (const auto v : write.payload) {
-                REQUIRE(v == 255);
-            }
+            for (const auto slot : slots)
+                REQUIRE(write.payload[slot] == 255);
         }
     }
 }
@@ -221,33 +218,6 @@ TEST_CASE("comm: O30i runtime APIs reject invalid timeouts without any I/O", "[c
     auto h = o30_comm::make_hand();
     REQUIRE_THROWS_AS(api.read(*h.hand, ValueKind::kActual, timeout), linkerbot::hand::ValidationError);
     REQUIRE_THROWS_AS(api.write(*h.hand, Values{}, timeout), linkerbot::hand::ValidationError);
-    REQUIRE(h.transport->sent().empty());
-}
-
-TEST_CASE("comm: O30i all six PID terms use byte objects and safe write segments", "[comm][o30][alignment][pid]") {
-    const auto mi = GENERATE(uint8_t{0x21}, uint8_t{0x22}, uint8_t{0x23}, uint8_t{0x24}, uint8_t{0x25}, uint8_t{0x26});
-    const auto kind = GENERATE(ValueKind::kActual, ValueKind::kSetpoint);
-    auto h = o30_comm::make_hand();
-    h.hop->put(mi, o30_comm::ramp_slots(), kind == ValueKind::kSetpoint);
-    const auto data = h.hand->pid.get(static_cast<PidTerm>(mi), 500ms, kind);
-    REQUIRE(data.term == static_cast<PidTerm>(mi));
-    REQUIRE(data.kind == kind);
-    for (size_t j = 0; j < 20; ++j) {
-        REQUIRE(data.values[j] == slots[j]);
-    }
-    REQUIRE(o30_comm::last_payload(h.transport) ==
-            std::vector<uint8_t>{static_cast<uint8_t>(mi | (kind == ValueKind::kSetpoint ? 0x80 : 0)), 0, 36});
-    h.hand->pid.set(static_cast<PidTerm>(mi), o30_comm::filled_u8(42), 500ms);
-    REQUIRE(h.hop->writes.size() == 3);
-    for (const auto &write : h.hop->writes) {
-        REQUIRE(write.mi == mi);
-        for (const auto v : write.payload) {
-            REQUIRE(v == 42);
-        }
-    }
-    h.transport->clear_sent();
-    REQUIRE_THROWS_AS(h.hand->pid.get(static_cast<PidTerm>(0x20)), linkerbot::hand::ValidationError);
-    REQUIRE_THROWS_AS(h.hand->pid.set(static_cast<PidTerm>(0x27), {}), linkerbot::hand::ValidationError);
     REQUIRE(h.transport->sent().empty());
 }
 

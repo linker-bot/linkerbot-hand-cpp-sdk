@@ -1,4 +1,5 @@
 #include "hand_device_api_catalog.hpp"
+#include "../../../../validation/fake_classic_hand.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 
@@ -35,7 +36,13 @@ namespace {
         REQUIRE_THROWS_AS(hand.verify_identity(500ms), DeviceNotReadyError);
         REQUIRE_THROWS_AS(hand.get_device_info(500ms), DeviceNotReadyError);
         REQUIRE_THROWS_AS(hand.get_snapshot(), DeviceNotReadyError);
-        REQUIRE_THROWS_AS(hand.wait_for_snapshot({}, 20ms), DeviceNotReadyError);
+        // The default policy returns the retained, invalidated cache after
+        // close. Only an active snapshot request requires a ready device.
+        const auto cached = hand.get_cached_snapshot();
+        const auto waited = hand.wait_for_snapshot(cached, 20ms);
+        REQUIRE(waited.connection_generation == cached.connection_generation);
+        REQUIRE(waited.snapshot_sequence == cached.snapshot_sequence);
+        REQUIRE_FALSE((waited.angles && waited.angles->meta.valid));
         REQUIRE_THROWS_AS(hand.start_polling(), DeviceNotReadyError);
         REQUIRE_THROWS_AS(hand.start_polling({}), DeviceNotReadyError);
         REQUIRE_THROWS_AS(hand.stop_polling(), DeviceNotReadyError);
@@ -44,6 +51,14 @@ namespace {
         REQUIRE_NOTHROW(hand.stop_stream()); // Idempotent cleanup is permitted while closed.
         REQUIRE_NOTHROW(hand.close());
     }
+}
+
+TEST_CASE("Closed-device acceptance checks follow the default SDK policy", "[comm][device][validation]") {
+    auto config = validation::config();
+    config.runtime_behavior = RuntimeBehavior::kAuto;
+    validation::FakeHand device(config);
+    device.hand.close();
+    require_closed_operations(device.hand);
 }
 
 TEST_CASE("HandDevice hardware all operations require ready", "[hardware][device][validation][read-only]") {

@@ -40,7 +40,7 @@ for name, code in units.items():
     (args.build_dir / f"{name}.cpp").write_text(code, encoding='utf-8')
 (args.build_dir / "CMakeLists.txt").write_text(
     'cmake_minimum_required(VERSION 3.16)\nproject(documented-examples LANGUAGES CXX)\n'
-    'find_package(linkerbot-hand-cpp 0.3 CONFIG REQUIRED)\n'
+    'find_package(linkerbot-hand-cpp 2.0 CONFIG REQUIRED)\n'
     'if(MSVC)\n  add_compile_options(/utf-8)\nendif()\n' +
     ''.join(f'add_executable({name} {name}.cpp)\ntarget_link_libraries({name} PRIVATE linkerbot::cpp-sdk)\n'
             for name in units), encoding='utf-8')

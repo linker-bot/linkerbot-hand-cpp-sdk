@@ -89,7 +89,7 @@ TEST_CASE("comm: O30i product helper rejects shortened ASCII fields", "[comm][o3
     }
 }
 
-TEST_CASE("comm: O30i unit string excludes its decimal byte and ranges cover 36 slots",
+TEST_CASE("comm: O30i unit string excludes its decimal byte and ranges cover 25 slots",
           "[comm][o30][alignment][unit]") {
     auto h = o30_comm::make_hand();
     auto &object = h.hop->objects.at({0x43, false});
@@ -178,28 +178,11 @@ TEST_CASE("comm: O30i presets retain all five object addresses and both write fo
     REQUIRE(o30_comm::last_payload(h.transport) == std::vector<uint8_t>{mi, 0, 7, 7, 6, 5, 4, 3, 2, 1});
 }
 
-TEST_CASE("comm: O30i documented unsupported mapping responds with explicit errors",
-          "[comm][o30][alignment][mapping]") {
+
+TEST_CASE("comm: O30 mapping control propagates firmware rejection", "[comm][o30][alignment][config]") {
     auto h = o30_comm::make_hand();
-    h.transport->on_request(1, [](const Message &req) {
-        if (req.dlc == 3 && req.data[1] == 0x24) {
-            return std::vector<Message>{o30_comm::hop_reply(0x401, 0, false, 0x24, {0, 0})};
-        }
-        if (req.dlc > 3) {
-            return std::vector<Message>{o30_comm::error_reply(0x401, 0x24, 0x40)};
-        }
-        return std::vector<Message>{};
+    h.transport->on_request(1, [](const Message &) {
+        return std::vector<Message>{o30_comm::error_reply(0x401, 0x24, 0x40)};
     });
-    const auto mapping = h.hand->mapping.get_length_and_enable();
-    REQUIRE(mapping.length == 0);
-    REQUIRE(mapping.enabled == 0);
-    REQUIRE_THROWS_AS(h.hand->mapping.get_map(10ms), std::runtime_error);
-    // No HOP sequence can distinguish an arbitrarily late mapping read from
-    // the next operation. Runtime blocks key reuse until physical recovery.
-    REQUIRE_THROWS_AS(h.hand->mapping.set_length_and_enable(0, 0), linkerbot::hand::DeviceNotReadyError);
-    auto fresh = o30_comm::make_hand();
-    fresh.transport->on_request(
-        1, [](const Message &) { return std::vector<Message>{o30_comm::error_reply(0x401, 0x24, 0x40)}; });
-    REQUIRE_THROWS_AS(fresh.hand->mapping.set_length_and_enable(0, 0), protocol::ProtocolError);
-    REQUIRE_THROWS_AS(fresh.hand->mapping.set_map({}), protocol::ProtocolError);
+    REQUIRE_THROWS_AS(h.hand->mapping.set_length_and_enable(20, 1), protocol::ProtocolError);
 }

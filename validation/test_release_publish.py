@@ -41,11 +41,11 @@ class DraftReleaseTests(unittest.TestCase):
         case.complete_set()
         case.collect()
         before = {p.name: p.read_bytes() for p in case.assets.iterdir()}
-        verify_assets(case.assets, case.targets_path, '0.3.0', 'a' * 40, 'b' * 40)
+        verify_assets(case.assets, case.targets_path, fixtures.HAND_VERSION, 'a' * 40, 'b' * 40)
         self.assertEqual(before, {p.name: p.read_bytes() for p in case.assets.iterdir()})
         (case.assets / 'SHA256SUMS.txt').unlink()
         with self.assertRaises(ValueError):
-            verify_assets(case.assets, case.targets_path, '0.3.0', 'a' * 40, 'b' * 40)
+            verify_assets(case.assets, case.targets_path, fixtures.HAND_VERSION, 'a' * 40, 'b' * 40)
 
     def test_branch_or_automatic_dispatch_cannot_publish(self):
         argv = ['publish_release.py', '--assets', 'unused', '--version', '0.3.0',

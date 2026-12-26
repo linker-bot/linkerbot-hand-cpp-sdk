@@ -275,7 +275,7 @@ namespace {
             object[9] = 2;
             HandDeviceConfig cfg;
             cfg.model = Model::kO30;
-            cfg.side = HandSide::kUnknown;
+            cfg.side = HandSide::kRight;
             cfg.interface_name = "fake0";
             cfg.address = 0x001;
             device = std::make_unique<HandDevice>(cfg, [this] {
@@ -321,7 +321,7 @@ TEST_CASE("O30 HOP reads and switches CAN interface mode", "[comm][o30]") {
     using linkerbot::hand::ValidationError;
     HandDeviceConfig profile;
     profile.model = Model::kO30;
-    profile.side = HandSide::kUnknown;
+    profile.side = HandSide::kRight;
     REQUIRE(linkerbot::hand::declared_capabilities(profile).operations.read_can_configuration);
     REQUIRE(linkerbot::hand::declared_capabilities(profile).operations.write_can_configuration);
 

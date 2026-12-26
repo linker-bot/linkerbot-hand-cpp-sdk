@@ -17,6 +17,7 @@
 #include <linkerbot/can/fake_transport.hpp>
 #include <linkerbot/hand/discovery.hpp>
 #include <linkerbot/hand/l30/protocol.hpp>
+#include <linkerbot/hand/l30_z/protocol.hpp>
 
 #include "hand/l30/comm_helpers.hpp"
 #include "hand/o30/comm_helpers.hpp"
@@ -72,18 +73,23 @@ namespace {
     }
 
     void install_classic_identity(FakeTransport *transport, std::string code, bool offset_fragments = false,
-                                  bool l6_pcb_reply = false) {
-        transport->on_request(0x28U, [code = std::move(code), offset_fragments, l6_pcb_reply](const Message &request) {
+                                  bool l6_pcb_reply = false, bool broadcast = false) {
+        auto handler = [code = std::move(code), offset_fragments, l6_pcb_reply](const Message &request) {
             std::vector<Message> replies;
             if (request.dlc == 0) {
                 return replies;
             }
             if (request.data[0] == 0xC0) {
-                const uint8_t chunk_count = offset_fragments ? 3 : 4;
+                // A local identity request shares the reply ID and opcode.
+                auto echo = request;
+                echo.is_rx = false;
+                replies.push_back(echo);
+                const uint8_t chunk_count = offset_fragments && code.size() <= 18 ? 3 : 4;
                 for (uint8_t chunk = 0; chunk < chunk_count; ++chunk) {
                     Message reply{};
-                    reply.id = request.id;
-                    reply.dlc = 8;
+                    reply.id = 0x28U;
+                    reply.dlc = offset_fragments && chunk == 3 && code.size() < 24 ?
+                        static_cast<uint8_t>(2 + code.size() - 18) : 8;
                     reply.data[0] = 0xC0;
                     reply.data[1] = offset_fragments ? static_cast<uint8_t>(chunk * 6) : chunk;
                     for (size_t index = 0; index < 6; ++index) {
@@ -109,14 +115,16 @@ namespace {
             reply.data[first + 2] = 3;
             replies.push_back(reply);
             return replies;
-        });
+        };
+        transport->on_request(0x28U, handler);
+        if (broadcast) transport->on_request(0xffU, std::move(handler));
     }
 
-    void install_l30(FakeTransport *transport, bool collision = false) {
+    void install_l30(FakeTransport *transport, bool collision = false, uint8_t node = 1) {
         namespace protocol = linkerbot::hand::l30::protocol;
-        const std::vector<uint8_t> info{0x13, 0x00, 0x00, 0x00, 0x7B, 1, 2, 3, 2, 3, 4, 3, 4, 5, 1, 0, 'B', 'A'};
+        const std::vector<uint8_t> info{0x13, 0x00, 0x00, 0x00, 0x7B, 1, 2, 3, 2, 3, 4, 3, 4, 5, node, 0, 'B', 'A'};
         const auto device_id =
-            l30_comm::request_id(protocol::kParentConfig, protocol::kSubDeviceInfo, protocol::kAccessRead);
+            l30_comm::request_id(protocol::kParentConfig, protocol::kSubDeviceInfo, protocol::kAccessRead, node);
         auto handler = l30_comm::payload_handler(info);
         transport->on_request(device_id, [handler, collision](const Message &request) mutable {
             auto replies = handler(request);
@@ -128,7 +136,7 @@ namespace {
 
         const std::string code = "LHT30-06-123-L-B-3-A";
         transport->on_request(
-            l30_comm::request_id(protocol::kParentConfig, protocol::kSubProductCode, protocol::kAccessRead),
+            l30_comm::request_id(protocol::kParentConfig, protocol::kSubProductCode, protocol::kAccessRead, node),
             l30_comm::payload_handler(std::vector<uint8_t>(code.begin(), code.end())));
     }
 
@@ -157,6 +165,120 @@ namespace {
                           [model](const DiscoveryCandidate &candidate) { return candidate.model() == model; }));
     }
 } // namespace
+
+TEST_CASE("Classic discovery accepts a broadcast reply and skips the silent fallback list", "[discovery][socketcan]") {
+    const auto state = std::make_shared<TransportState>();
+    SocketCANDiscoverySource source{
+        [] { return std::vector{DiscoveryChannel{"fake-socketcan", "can0", TransportKind::kCan}}; },
+        [state](const std::string &, TransportKind kind) {
+            auto io = std::make_unique<TrackingFakeTransport>(state, kind);
+            install_classic_identity(io.get(), "LHL6-1-123-L", false, true, true);
+            return io;
+        }};
+    const auto report = discover_hands(discovery_config(), source);
+    REQUIRE(report.verified_candidates().size() == 1);
+    REQUIRE(report.candidates().front().model() == Model::kL6);
+    REQUIRE_FALSE(state->classic_sent.empty());
+    CHECK(state->classic_sent.front().id == 0xff);
+    CHECK(std::none_of(state->classic_sent.begin(), state->classic_sent.end(),
+                       [](const auto &frame) { return frame.id == 0x27 || frame.id == 0x7ff; }));
+}
+
+TEST_CASE("Classic discovery reports legacy and HOP peers on one wire", "[discovery][socketcan]") {
+    auto hop = std::make_shared<o30_comm::HopEndpoint>();
+    hop->seed_defaults();
+    hop->put_ascii(o30_comm::protocol::kMiProductInfo, 0xD9, 8, "right");
+    hop->enforce_wire_format = true;
+    hop->reply_is_fd = false;
+    SocketCANDiscoverySource source{
+        [] { return std::vector{DiscoveryChannel{"fake-socketcan", "can0", TransportKind::kCan}}; },
+        [hop](const std::string &, TransportKind) {
+            auto io = std::make_unique<FakeTransport>();
+            install_classic_identity(io.get(), "LHL6-1-123-L", false, true, true);
+            o30_comm::attach_hop(io.get(), hop);
+            return io;
+        }};
+    const auto report = discover_hands(discovery_config(), source);
+    REQUIRE(report.verified_candidates().size() == 2);
+    CHECK(model_count(report, Model::kL6) == 1);
+    CHECK(model_count(report, Model::kO30) == 1);
+    CHECK(hop->writes.empty());
+}
+
+TEST_CASE("L30 discovery verifies the torque variant and checks the shared write address", "[discovery][socketcan]") {
+    namespace torque = l30_z::protocol;
+    bool overlap = false;
+    SECTION("torque variant alone") {}
+    SECTION("legacy peer lies outside the requested node filter") { overlap = true; }
+    SocketCANDiscoverySource source{
+        [] { return std::vector{DiscoveryChannel{"fake-socketcan", "can0", TransportKind::kCanFd, {}, {}, false, true}}; },
+        [overlap](const std::string &, TransportKind) {
+            auto io = std::make_unique<FakeTransport>();
+            if (overlap) install_l30(io.get(), false, 16);
+            const auto reply = [&](uint8_t command, const torque::Bytes &payload) {
+                io->on_request(torque::request_id(2, command, false), [payload](const Message &request) {
+                    Message frame{};
+                    frame.id = request.id | torque::kResponseBit;
+                    frame.is_extended = frame.is_fd = true;
+                    frame.dlc = linkerbot::hand::protocol::hop::canfd_wire_bytes(payload.size() + 3);
+                    frame.data[0] = static_cast<uint8_t>(payload.size() + 1);
+                    std::copy(payload.begin(), payload.end(), frame.data.begin() + 3);
+                    return std::vector{frame};
+                });
+            };
+            reply(torque::kAddress, {2, 1});
+            reply(torque::kVersion, {1, 2, 3, 4, 5, 6, 7, 8, 9});
+            reply(torque::kProduct, {'L', '3', '0', '-', '0', '0', '1'});
+            return io;
+        }};
+    auto config = discovery_config();
+    config.l30_node_ids = {2};
+    const auto report = discover_hands(config, source);
+    REQUIRE(report.failures().empty());
+    REQUIRE(report.candidates().size() == 1);
+    const auto &candidate = report.candidates().front();
+    if (overlap) {
+        REQUIRE(candidate.status() == DiscoveryStatus::kPartial);
+        CHECK(candidate.problems().front().code() == "address_collision");
+    } else {
+        REQUIRE(candidate.status() == DiscoveryStatus::kVerified);
+        CHECK(candidate.side() == HandSide::kRight);
+        CHECK(candidate.make_config().l30_protocol == L30Protocol::kTorque);
+        CHECK(candidate.identity().firmware_version == "V4.5.6");
+    }
+}
+
+TEST_CASE("L30 rechecks a conflicting write address on recovery", "[discovery][socketcan][comm]") {
+    using namespace std::chrono_literals;
+    namespace protocol = l30::protocol;
+    namespace torque = l30_z::protocol;
+    std::atomic<bool> peer_installed{false};
+    HandDeviceConfig config;
+    config.model = Model::kL30;
+    config.side = HandSide::kLeft;
+    config.address = 16;
+    config.identity_timeout = 40ms;
+    HandDevice device(config, [&] {
+        auto io = std::make_unique<FakeTransport>();
+        install_l30(io.get(), false, 16);
+        io->on_request(l30_comm::query_id(protocol::kSubPosition, 16),
+                       l30_comm::i16_handler(l30_comm::filled_i16(50)));
+        io->on_request(l30_comm::query_id(protocol::kSubFault, 16),
+                       l30_comm::u8_handler(l30_comm::filled_u8(0)));
+        io->on_request(torque::request_id(2, torque::kAddress, false), [&](const Message &request) {
+            if (!peer_installed.load()) return std::vector<Message>{};
+            auto reply = request;
+            reply.id |= torque::kResponseBit;
+            // Any reply on the peer's exact identity route proves a conflict.
+            return std::vector{reply};
+        });
+        return io;
+    });
+    device.open();
+    peer_installed.store(true);
+    REQUIRE_THROWS_AS(device.recover(), IdentityMismatchError);
+    REQUIRE_FALSE(device.is_open());
+}
 
 TEST_CASE("SocketCAN discovery finds classic L30 and O30 identities", "[discovery][socketcan][comm]") {
     auto state = std::make_shared<TransportState>();
@@ -283,6 +405,7 @@ TEST_CASE("SocketCAN discovery verifies every classic hand model", "[discovery][
     const std::vector<Profile> profiles{{Model::kL6, "LHL6-1-123-L", false, true},
                                         {Model::kO6, "LHO6-1-123-L", false, false},
                                         {Model::kL20Lite, "LHT10-1-123-L", true, false},
+                                        {Model::kL20Lite, "LHT10-07-320-L-B-1-D", true, false},
                                         {Model::kL20, "LHT20-1-123-L", false, false}};
 
     for (const auto &profile : profiles) {
@@ -303,6 +426,7 @@ TEST_CASE("SocketCAN discovery verifies every classic hand model", "[discovery][
         REQUIRE(report.candidates().size() == 1);
         REQUIRE(report.candidates().front().status() == DiscoveryStatus::kVerified);
         REQUIRE(report.candidates().front().model() == profile.model);
+        REQUIRE(report.candidates().front().identity().product_code == profile.product_code);
     }
 }
 

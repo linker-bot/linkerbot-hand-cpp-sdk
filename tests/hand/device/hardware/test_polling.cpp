@@ -26,10 +26,10 @@ TEST_CASE("HandDevice hardware polling overloads and plans", "[hardware][device]
     auto &hand = fixture.device();
     hand.open();
     auto before = hand.get_snapshot();
-    hand.start_polling();
+    hand.start_polling({{TelemetrySemantic::kAngles, fixture.config().polling_interval}});
     REQUIRE(hand.get_health().polling_active);
     (void)require_new_angles(hand, before);
-    hand.stop_polling();
+    hand.start_polling();
     REQUIRE_FALSE(hand.get_health().polling_active);
     REQUIRE_NOTHROW(hand.stop_polling());
     before = hand.get_snapshot();
@@ -44,7 +44,8 @@ TEST_CASE("HandDevice hardware polling overloads and plans", "[hardware][device]
     // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
     REQUIRE_THROWS_AS(hand.start_polling({{static_cast<TelemetrySemantic>(255), 100ms}}), UnsupportedOperationError);
     REQUIRE_FALSE(hand.get_health().polling_active);
-    REQUIRE_NOTHROW(hand.start_polling(PollingPlan{})); // Empty plan selects the default channel.
+    REQUIRE_NOTHROW(hand.start_polling(PollingPlan{}));
+    REQUIRE_FALSE(hand.get_health().polling_active);
     hand.stop_polling();
 }
 

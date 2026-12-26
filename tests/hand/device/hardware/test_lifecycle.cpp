@@ -60,7 +60,8 @@ TEST_CASE("HandDevice hardware lifecycle and reopen", "[hardware][device][lifecy
     REQUIRE(hand.get_snapshot().angles.has_value());
     REQUIRE_NOTHROW(hand.open());
     REQUIRE(hand.get_health().connection_generation == generation);
-    hand.start_polling();
+    hand.start_polling({{TelemetrySemantic::kAngles, 100ms}});
+    REQUIRE(hand.get_health().polling_active);
     const auto events = hand.stream_handle(8);
     hand.close();
     REQUIRE(events->closed());

@@ -46,9 +46,9 @@ class ReleaseTriggerTests(unittest.TestCase):
     def test_ci_pin_drift_and_missing_pins_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            paths = [root / '.gitea/workflows/ci.yml', root / '.github/workflows/sanitizers.yml']
+            paths = [root / '.github/workflows/prebuilt-transport.yml', root / '.github/workflows/sanitizers.yml']
             for path in paths:
-                path.parent.mkdir(parents=True)
+                path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('env:\n  COMM_REF: ' + 'a' * 40 + '\n')
             self.assertEqual(ci_transport_sha(root), 'a' * 40)
             paths[1].write_text('env:\n  COMM_REF: ' + 'b' * 40 + '\n')
@@ -58,13 +58,14 @@ class ReleaseTriggerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'pin one full'):
                 ci_transport_sha(root)
 
-    def test_github_only_repository_resolves_dependency_pin(self):
+    def test_missing_prebuilt_workflow_cannot_silently_disable_the_pin_check(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             path = root / '.github/workflows/sanitizers.yml'
             path.parent.mkdir(parents=True)
             path.write_text('env:\n  COMM_REF: ' + 'a' * 40 + '\n')
-            self.assertEqual(ci_transport_sha(root), 'a' * 40)
+            with self.assertRaises(FileNotFoundError):
+                ci_transport_sha(root)
 
     def test_annotated_tag_is_peeled_to_the_actual_hand_commit(self):
         with tempfile.TemporaryDirectory() as temporary:

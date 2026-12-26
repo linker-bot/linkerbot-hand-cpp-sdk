@@ -3,6 +3,7 @@ import re
 import unicodedata
 from pathlib import Path
 from urllib.parse import unquote
+from release_package import minimum_transport_version, project_version
 from resolve_release import ci_transport_sha
 
 
@@ -56,12 +57,14 @@ def check(root):
             errors.append(f"Missing language switch in {default}")
         if Path(default).name not in (root / chinese).read_text(encoding="utf-8"):
             errors.append(f"Missing language switch in {chinese}")
-    pin = ci_transport_sha(root)
+    ci_transport_sha(root)  # Public CI and sanitizers must agree on the source pin.
+    hand_version = project_version(root)
+    transport_version = minimum_transport_version(root)
     for relative in ["README.md", "README.zh-CN.md", "docs/en/guides/windows.md", "docs/zh/guides/windows.md"]:
         text = (root / relative).read_text(encoding="utf-8")
-        if pin not in text:
-            errors.append(f"Transport pin drift: {relative}")
-        if "linkerbot-hand-cpp-sdk.git linkerbot-hand-cpp" not in text:
+        if f"git clone --branch {transport_version} https://github.com/linker-bot/linkerbot-transport-cpp.git" not in text:
+            errors.append(f"Transport version drift: {relative}")
+        if f"git clone --branch {hand_version} https://github.com/linker-bot/linkerbot-hand-cpp-sdk.git linkerbot-hand-cpp" not in text:
             errors.append(f"Noncanonical clone command: {relative}")
         if "--target tests protocol-tests" not in text:
             errors.append(f"Missing explicit offline test targets: {relative}")

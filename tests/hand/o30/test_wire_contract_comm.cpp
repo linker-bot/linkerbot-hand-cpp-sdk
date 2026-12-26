@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <linkerbot/hand/errors.hpp>
+#include <linkerbot/hand/o30/transaction.hpp>
 
 using namespace linkerbot::hand::o30;
 using namespace std::chrono_literals;
@@ -23,8 +24,8 @@ TEST_CASE("comm: O30i standard ID changes follow old or new ACK IDs", "[comm][o3
     next->request_id = 0x123;
     next->seed_defaults();
     next->put_ascii(0x41, 0x61, 8, "0.0.4");
-    next->put(0x0C, std::vector<uint8_t>(36, 0));
-    next->put(0x0D, std::vector<uint8_t>(36, 0x0B));
+    next->put(0x0C, std::vector<uint8_t>(25, 0));
+    next->put(0x0D, std::vector<uint8_t>(25, 0x0B));
     o30_comm::attach_hop(h.transport, next);
     if (raw_api) {
         h.hand->config.write_field(0, {0x23, 1});
@@ -42,7 +43,7 @@ TEST_CASE("comm: O30i standard ID changes follow old or new ACK IDs", "[comm][o3
     REQUIRE(sent.size() == 2);
     REQUIRE(sent[0].id == 0x123);
     REQUIRE(o30_comm::hop_useful(sent[0]) == std::vector<uint8_t>{0x41, 0x61, 8});
-    REQUIRE(o30_comm::hop_useful(sent[1]) == std::vector<uint8_t>{0x0C, 0, 36});
+    REQUIRE(o30_comm::hop_useful(sent[1]) == std::vector<uint8_t>{0x0C, 0, 25});
 }
 
 TEST_CASE("comm: O30i unsuccessful standard ID writes do not retarget the client", "[comm][o30][alignment][config]") {
@@ -114,7 +115,7 @@ TEST_CASE("comm: O30i rejects invalid request addresses and malformed response l
 TEST_CASE("comm: O30i ignores unrelated malformed frames and wrong transport flags", "[comm][o30][alignment][client]") {
     auto h = o30_comm::make_hand();
     h.transport->on_request(1, [](const Message &) {
-        auto valid = o30_comm::hop_reply(0x401, 1, false, 0, std::vector<uint8_t>(36, 42));
+        auto valid = o30_comm::hop_reply(0x401, 1, false, 0, std::vector<uint8_t>(25, 42));
         auto unrelated = valid;
         unrelated.data[0] = 2;
         unrelated.dlc = 3;
@@ -131,24 +132,24 @@ TEST_CASE("comm: O30i ignores unrelated malformed frames and wrong transport fla
     REQUIRE(h.hand->angle.get_blocking().angles.to_raw() == o30_comm::filled_u8(42));
 }
 
-TEST_CASE("comm: O30i duplicate fragments are accepted only when bytes agree", "[comm][o30][alignment][client]") {
+TEST_CASE("comm: O30 duplicate identity fragments are accepted only when bytes agree", "[comm][o30][alignment][client]") {
     const auto conflict = GENERATE(false, true);
-    auto h = o30_comm::make_hand();
-    h.transport->on_request(1, [conflict](const Message &) {
-        auto first = o30_comm::hop_reply(0x401, 0x20, false, 0, std::vector<uint8_t>(61, 1));
-        auto duplicate = first;
-        if (conflict) {
-            duplicate.data[3] = 2;
-        }
-        auto last = o30_comm::hop_reply(0x401, 0x20, false, 61, std::vector<uint8_t>(11, 1));
-        return std::vector<Message>{first, duplicate, last};
-    });
+    protocol::RangeResponse response(1, 0x41, 0, 72, false, false);
+    const auto first = o30_comm::hop_reply(0x401, 0x41, false, 0, std::vector<uint8_t>(61, 1));
+    using Kind = linkerbot::hand::protocol::ProgressKind;
+    REQUIRE(response.consume(first).kind == Kind::pending);
     if (conflict) {
-        REQUIRE_THROWS_AS(h.hand->angle.get_halfword(), protocol::ProtocolError);
+        auto duplicate = first;
+        duplicate.data[3] = 2;
+        REQUIRE_THROWS_AS(response.consume(duplicate), protocol::ProtocolError);
     } else {
-        for (const auto raw : h.hand->angle.get_halfword().positions) {
-            REQUIRE(raw == 0x0101);
-        }
+        REQUIRE(response.consume(first).kind == Kind::pending);
+        const auto last = o30_comm::hop_reply(0x401, 0x41, false, 61, std::vector<uint8_t>(11, 2));
+        const auto assembled = response.consume(last);
+        REQUIRE(assembled.kind == Kind::complete);
+        std::vector<uint8_t> expected(61, 1);
+        expected.insert(expected.end(), 11, 2);
+        REQUIRE(std::any_cast<std::vector<uint8_t>>(assembled.value) == expected);
     }
 }
 

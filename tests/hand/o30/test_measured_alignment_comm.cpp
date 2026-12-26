@@ -46,7 +46,7 @@ TEST_CASE("comm: O30i percentage writes and reads isolate all twenty measured ax
     const auto mapped = joint < 6 ? percent : 100.0F - percent;
     const uint8_t raw = mapped == 0 ? 0 : mapped == 25 ? 64 : mapped == 50 ? 128 : mapped == 75 ? 191 : 255;
     auto h = o30_comm::make_hand();
-    h.hop->put(0x01, std::vector<uint8_t>(36, 128));
+    h.hop->put(0x01, std::vector<uint8_t>(25, 128));
     auto target = o30_comm::filled_percent(50.0F);
     target[joint] = percent;
     if (object_overload) {
@@ -54,10 +54,12 @@ TEST_CASE("comm: O30i percentage writes and reads isolate all twenty measured ax
     } else {
         h.hand->angle.set_angles_percent(target);
     }
-    auto expected = std::vector<uint8_t>(36, 128);
+    auto expected = std::vector<uint8_t>(25, 128);
+    for (const auto gap : {1, 2, 3, 4, 15})
+        expected[gap] = 0;
     expected[slots[joint]] = raw;
     REQUIRE(h.hop->objects.at({0x01, false}) == expected);
-    REQUIRE(h.hop->writes.size() == 3);
+    REQUIRE(h.hop->writes.size() == 1);
     const auto read = h.hand->angle.get_blocking();
     REQUIRE(read.angles[joint] == Catch::Approx(float(joint < 6 ? raw : 255 - raw) * 100 / 255));
     REQUIRE(test_support::require_value(h.hand->angle.get_snapshot()).angles[joint] == read.angles[joint]);
@@ -70,7 +72,7 @@ TEST_CASE("comm: O30i sparse APIs map every mounted joint on both HOP revisions"
     const auto raw = GENERATE(uint8_t{0}, uint8_t{255});
     auto h = o30_comm::make_hand();
     h.hop->put_ascii(0x41, 0x61, 8, modern ? "0.0.4" : "0.0.3");
-    h.hop->put(0x01, std::vector<uint8_t>(36, 0xA5));
+    h.hop->put(0x01, std::vector<uint8_t>(25, 0xA5));
     if (by_sdk_index) {
         h.hand->angle.set_sparse_joints({{joint, raw}});
     } else {
@@ -79,7 +81,7 @@ TEST_CASE("comm: O30i sparse APIs map every mounted joint on both HOP revisions"
     REQUIRE(h.hop->writes.size() == 1);
     if (modern) {
         REQUIRE(o30_comm::last_payload(h.transport) == std::vector<uint8_t>{1, slots[joint], 1, raw});
-        auto expected = std::vector<uint8_t>(36, 0xA5);
+        auto expected = std::vector<uint8_t>(25, 0xA5);
         expected[slots[joint]] = raw;
         REQUIRE(h.hop->objects.at({0x01, false}) == expected);
     } else {
@@ -123,8 +125,8 @@ TEST_CASE("comm: O30i revision selects fault object without misreading valid mas
     const uint8_t mi = modern ? 0x0C : 0x0D;
     auto h = o30_comm::make_hand();
     h.hop->put_ascii(0x41, 0x61, 8, version);
-    h.hop->put(modern ? 0x0D : 0x0C, std::vector<uint8_t>(36, 0x0B));
-    std::vector<uint8_t> wire(36, 0);
+    h.hop->put(modern ? 0x0D : 0x0C, std::vector<uint8_t>(25, 0x0B));
+    std::vector<uint8_t> wire(25, 0);
     wire[21] = 4;
     h.hop->put(mi, wire, kind == ValueKind::kSetpoint);
     const auto data = h.hand->fault.get_blocking(500ms, kind);
@@ -138,7 +140,7 @@ TEST_CASE("comm: O30i revision selects fault object without misreading valid mas
         REQUIRE(data.faults[i] == (i == 16 ? 4 : 0));
     }
     REQUIRE(o30_comm::last_payload(h.transport) ==
-            std::vector<uint8_t>{static_cast<uint8_t>(mi | (kind == ValueKind::kSetpoint ? 0x80 : 0)), 0, 36});
+            std::vector<uint8_t>{static_cast<uint8_t>(mi | (kind == ValueKind::kSetpoint ? 0x80 : 0)), 0, 25});
     REQUIRE(test_support::require_value(h.hand->fault.get_snapshot()).faults == data.faults);
     REQUIRE(test_support::require_value(h.hand->get_snapshot().fault).faults == data.faults);
     h.transport->clear_sent();
@@ -160,7 +162,7 @@ TEST_CASE("comm: O30i unknown revision refuses fault reads and current writes", 
 TEST_CASE("comm: O30i legacy fault bytes do not acquire unverified bit meanings", "[comm][o30][alignment][fault]") {
     const auto value = GENERATE(uint8_t{0}, uint8_t{4}, uint8_t{0x30}, uint8_t{0xFF});
     auto h = o30_comm::make_hand();
-    h.hop->put(0x0D, std::vector<uint8_t>(36, value));
+    h.hop->put(0x0D, std::vector<uint8_t>(25, value));
     const auto data = h.hand->fault.get_blocking();
     REQUIRE(data.status(0).raw == value);
     REQUIRE(data.status(0).known_bits == 0);

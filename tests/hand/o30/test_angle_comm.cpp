@@ -24,29 +24,26 @@ using linkerbot::hand::o30::kJointCount;
 using linkerbot::hand::o30::kTipCount;
 using linkerbot::hand::o30::ValueKind;
 using linkerbot::hand::o30::protocol::kMiPosition;
-using linkerbot::hand::o30::protocol::kMiPosition16;
 using linkerbot::hand::o30::protocol::kMiSparsePosition;
 
 namespace {
     constexpr auto kTimeout = o30_comm::kTimeout;
 } // namespace
 
-// FakeTransport 角度：MI 0x01 三段写入、实际/设定值读取、稀疏 0x30、半字 0x20。
+// FakeTransport 角度：V25 整手写、实际/设定值读取及稀疏 0x30。
 
-// set_angles 全 0x80：三帧 01 00 01 80 / 01 05 0A + 10×80 / 01 10 09 + 9×80。
+// V25 整手写：一个 25 字节对象，未安装的槽均为零。
 TEST_CASE("comm: set_angles writes only mounted slots", "[comm][o30][angle]") {
     auto h = o30_comm::make_hand();
     h.hand->angle.set_angles(o30_comm::filled_u8(0x80), kTimeout);
 
     const auto sent = o30_comm::payloads(h.transport);
-    REQUIRE(sent.size() == 3);
-    REQUIRE(sent[0] == std::vector<uint8_t>({0x01, 0x00, 0x01, 0x80}));
-    auto mid = std::vector<uint8_t>{0x01, 0x05, 0x0A};
-    mid.insert(mid.end(), 10, 0x80);
-    REQUIRE(sent[1] == mid);
-    auto last = std::vector<uint8_t>{0x01, 0x10, 0x09};
-    last.insert(last.end(), 9, 0x80);
-    REQUIRE(sent[2] == last);
+    REQUIRE(sent.size() == 1);
+    auto wire = std::vector<uint8_t>{0x01, 0x00, 25, 0x80, 0, 0, 0, 0};
+    wire.insert(wire.end(), 10, 0x80);
+    wire.push_back(0);
+    wire.insert(wire.end(), 9, 0x80);
+    REQUIRE(sent.front() == wire);
     for (const auto &msg : h.transport->sent()) {
         REQUIRE(msg.id == 0x001);
         REQUIRE_FALSE(msg.is_extended);
@@ -60,11 +57,11 @@ TEST_CASE("comm: set_angles applies the direction of each joint", "[comm][o30][a
     auto h = o30_comm::make_hand();
     h.hand->angle.set_angles_percent(o30_comm::filled_percent(5.0F), kTimeout);
 
-    REQUIRE(h.hop->writes.size() == 3);
-    REQUIRE(h.hop->writes[0].payload == std::vector<uint8_t>({0x0D}));
-    REQUIRE(h.hop->writes[1].payload ==
-            std::vector<uint8_t>{0x0D, 0x0D, 0x0D, 0x0D, 0x0D, 0xF2, 0xF2, 0xF2, 0xF2, 0xF2});
-    REQUIRE(h.hop->writes[2].payload == std::vector<uint8_t>(9, 0xF2));
+    REQUIRE(h.hop->writes.size() == 1);
+    const auto &wire = h.hop->writes.front().payload;
+    REQUIRE(wire == std::vector<uint8_t>{0x0D, 0, 0, 0, 0, 0x0D, 0x0D, 0x0D, 0x0D, 0x0D,
+                                         0xF2, 0xF2, 0xF2, 0xF2, 0xF2, 0, 0xF2, 0xF2, 0xF2, 0xF2,
+                                         0xF2, 0xF2, 0xF2, 0xF2, 0xF2});
 }
 
 // 整手两种重载和三个分组接口都必须把张开/握拳编成相同的屈曲字节。
@@ -75,8 +72,8 @@ TEST_CASE("comm: all percentage angle setters use the corrected flexion endpoint
     const uint8_t flexion = percent == 0.0F ? 0xFF : 0x00;
     const uint8_t transverse = percent == 0.0F ? 0x00 : 0xFF;
     auto h = o30_comm::make_hand();
-    h.hop->put(kMiPosition, std::vector<uint8_t>(36, 0xA5));
-    auto expected = std::vector<uint8_t>(36, 0xA5);
+    h.hop->put(kMiPosition, std::vector<uint8_t>(25, 0xA5));
+    auto expected = std::vector<uint8_t>(25, 0xA5);
     if (api <= 1) {
         const auto target = o30_comm::filled_percent(percent);
         if (api == 0) {
@@ -84,6 +81,7 @@ TEST_CASE("comm: all percentage angle setters use the corrected flexion endpoint
         } else {
             h.hand->angle.set_angles_percent(Angle::from_array(target), kTimeout);
         }
+        expected.assign(25, 0);
         expected[0] = transverse;
         for (size_t slot = 5; slot < 10; ++slot) {
             expected[slot] = transverse;
@@ -94,7 +92,7 @@ TEST_CASE("comm: all percentage angle setters use the corrected flexion endpoint
         for (size_t slot = 16; slot < 25; ++slot) {
             expected[slot] = flexion;
         }
-        REQUIRE(h.hop->writes.size() == 3);
+        REQUIRE(h.hop->writes.size() == 1);
     } else {
         std::array<float, 5> five{};
         five.fill(percent);
@@ -129,8 +127,8 @@ TEST_CASE("comm: all percentage angle setters use the corrected flexion endpoint
 TEST_CASE("comm: angle readback and snapshots decode all measured joint endpoints", "[comm][o30][angle][direction]") {
     const auto kind = GENERATE(ValueKind::kActual, ValueKind::kSetpoint);
     auto h = o30_comm::make_hand();
-    h.hop->put(kMiPosition, std::vector<uint8_t>(36, 0x00), false);
-    h.hop->put(kMiPosition, std::vector<uint8_t>(36, 0xFF), true);
+    h.hop->put(kMiPosition, std::vector<uint8_t>(25, 0x00), false);
+    h.hop->put(kMiPosition, std::vector<uint8_t>(25, 0xFF), true);
     const auto data = h.hand->angle.get_blocking(kTimeout, kind);
     REQUIRE(data.kind == kind);
     const auto manager = h.hand->angle.get_snapshot();
@@ -196,17 +194,19 @@ TEST_CASE("comm: raw angle setters retain protocol bytes at both endpoints", "[c
     default:
         throw std::logic_error("invalid test vector selector");
     }
-    REQUIRE(h.hop->writes.size() == (api == 0 ? 3 : 1));
-    size_t bytes = 0;
-    for (const auto &write : h.hop->writes) {
-        REQUIRE(write.mi == 0x01);
-        for (const auto value : write.payload) {
-            REQUIRE(value == raw);
-            ++bytes;
+    REQUIRE(h.hop->writes.size() == 1);
+    const auto& write = h.hop->writes.front();
+    REQUIRE(write.mi == 0x01);
+    if (api == 0) {
+        auto expected = std::vector<uint8_t>(25, raw);
+        for (const auto slot : {1, 2, 3, 4, 15}) {
+            expected[slot] = 0;
         }
+        REQUIRE(write.payload == expected);
+    } else {
+        constexpr std::array<size_t, 5> expected_counts{5, 5, 4, 1, 1};
+        REQUIRE(write.payload == std::vector<uint8_t>(expected_counts[api - 1], raw));
     }
-    constexpr std::array<size_t, 6> expected_counts{20, 5, 5, 4, 1, 1};
-    REQUIRE(bytes == expected_counts[api]);
 }
 
 // 固定拇指横滚与四指侧摆的物理 SI，避免用 SDK 的同一张映射表生成期望值。
@@ -225,9 +225,11 @@ TEST_CASE("comm: O30 full angle writes isolate thumb roll and each abduction joi
     h.hand->angle.set_angles_percent(target, kTimeout);
 
     auto expected = original;
+    for (const auto slot : {1, 2, 3, 4, 15})
+        expected[slot] = 0;
     expected[yaw_slots[finger]] = raw;
     REQUIRE(h.hop->objects.at({kMiPosition, false}) == expected);
-    REQUIRE(h.hop->writes.size() == 3);
+    REQUIRE(h.hop->writes.size() == 1);
     const auto actual = h.hand->angle.get_blocking(kTimeout);
     REQUIRE(actual.angles.values[1 + finger] == Catch::Approx(percent).margin(0.2F));
 }
@@ -278,14 +280,14 @@ TEST_CASE("comm: set_angles rejects out of range percent", "[comm][o30][angle]")
 }
 
 // get_blocking 读 01 00 24，投影 20 关节并刷新 snapshot。
-TEST_CASE("comm: get_blocking projects 36 slots onto 20 joints", "[comm][o30][angle]") {
+TEST_CASE("comm: get_blocking projects 25 slots onto 20 joints", "[comm][o30][angle]") {
     auto h = o30_comm::make_hand();
     h.hop->put(kMiPosition, o30_comm::ramp_slots());
 
     REQUIRE_FALSE(h.hand->angle.get_snapshot().has_value());
     const auto data = h.hand->angle.get_blocking(kTimeout);
 
-    REQUIRE(o30_comm::last_payload(h.transport) == std::vector<uint8_t>({0x01, 0x00, 0x24}));
+    REQUIRE(o30_comm::last_payload(h.transport) == std::vector<uint8_t>({0x01, 0x00, 25}));
     REQUIRE(data.kind == ValueKind::kActual);
     REQUIRE(data.angles.to_raw() == o30_comm::projected_ramp());
     REQUIRE(h.hand->angle.get_snapshot().has_value());
@@ -306,18 +308,18 @@ TEST_CASE("comm: get_blocking setpoint uses RTS", "[comm][o30][angle]") {
     const auto setpoint = h.hand->angle.get_blocking(kTimeout, ValueKind::kSetpoint);
 
     const auto sent = o30_comm::payloads(h.transport);
-    REQUIRE(sent[0] == std::vector<uint8_t>({0x01, 0x00, 0x24}));
-    REQUIRE(sent[1] == std::vector<uint8_t>({0x81, 0x00, 0x24}));
+    REQUIRE(sent[0] == std::vector<uint8_t>({0x01, 0x00, 25}));
+    REQUIRE(sent[1] == std::vector<uint8_t>({0x81, 0x00, 25}));
     REQUIRE(actual.angles.to_raw() == o30_comm::projected_ramp());
     REQUIRE(setpoint.kind == ValueKind::kSetpoint);
 }
 
-// get_slots 返回完整 36 槽，含未装配位置。
-TEST_CASE("comm: get_slots returns the full 36-byte object", "[comm][o30][angle]") {
+// get_slots 返回完整 25 槽，含未装配位置。
+TEST_CASE("comm: get_slots returns the full 25-byte object", "[comm][o30][angle]") {
     auto h = o30_comm::make_hand();
     h.hop->put(kMiPosition, o30_comm::ramp_slots());
     const auto slots = h.hand->angle.get_slots(kTimeout);
-    REQUIRE(slots.size() == 36);
+    REQUIRE(slots.size() == 25);
     REQUIRE(slots[1] == 1);
     REQUIRE(slots[15] == 15);
 }
@@ -347,28 +349,8 @@ TEST_CASE("comm: set_sparse validates pairs", "[comm][o30][angle]") {
     REQUIRE(o30_comm::last_payload(h.transport) == std::vector<uint8_t>({0x30, 0x00, 0x04, 0x04, 0x80, 0x09, 0x81}));
 
     REQUIRE_THROWS_AS(h.hand->angle.set_sparse({}), linkerbot::hand::ValidationError);
-    REQUIRE_THROWS_AS(h.hand->angle.set_sparse({{36, 0}}), linkerbot::hand::ValidationError);
+    REQUIRE_THROWS_AS(h.hand->angle.set_sparse({{25, 0}}), linkerbot::hand::ValidationError);
     REQUIRE_THROWS_AS(h.hand->angle.set_sparse_joints({{20, 0}}), linkerbot::hand::ValidationError);
-}
-
-// get_halfword 发 20 00 48，小端 72 字节投影 20 关节。
-TEST_CASE("comm: get_halfword reads MI 0x20 little-endian", "[comm][o30][angle]") {
-    auto h = o30_comm::make_hand();
-    std::vector<uint8_t> wire(72, 0);
-    auto put_i16 = [&](size_t slot, uint16_t value) {
-        wire[slot * 2] = static_cast<uint8_t>(value & 0xFFU);
-        wire[slot * 2 + 1] = static_cast<uint8_t>((value >> 8U) & 0xFFU);
-    };
-    put_i16(0, 0x8000);
-    put_i16(5, 0x0002);
-    put_i16(24, 0x7FFF);
-    h.hop->put(kMiPosition16, wire);
-
-    const auto data = h.hand->angle.get_halfword(kTimeout);
-    REQUIRE(o30_comm::last_payload(h.transport) == std::vector<uint8_t>({0x20, 0x00, 0x48}));
-    REQUIRE(data.positions[0] == 0x8000);
-    REQUIRE(data.positions[1] == 0x0002);
-    REQUIRE(data.positions[19] == 0x7FFF);
 }
 
 // timeout<=0 立刻抛，不发帧。

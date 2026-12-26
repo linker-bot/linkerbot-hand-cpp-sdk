@@ -90,16 +90,12 @@ TEST_CASE("common models preserve Python telemetry freshness contracts", "[comm]
              {TelemetrySemantic::kAngles, 1000.0 / 15.0},
              {TelemetrySemantic::kMeasuredSpeeds, 100},
              {TelemetrySemantic::kConfiguredSpeeds, 100},
-             {TelemetrySemantic::kConfiguredAccelerations, 300},
              {TelemetrySemantic::kTemperatures, 3000},
              {TelemetrySemantic::kForce, 300},
              {TelemetrySemantic::kCurrents, 300},
              {TelemetrySemantic::kCurrentLimits, 100},
-             {TelemetrySemantic::kTorques, 300},
              {TelemetrySemantic::kFaults, 500},
-             {TelemetrySemantic::kVoltages, 3000},
              {TelemetrySemantic::kStallDetectionTimes, 3000},
-             {TelemetrySemantic::kStallThresholds, 3000},
              {TelemetrySemantic::kStallHoldCurrents, 3000},
          }},
     };
@@ -168,10 +164,8 @@ TEST_CASE("common models preserve Python command ACK contracts", "[comm][contrac
          {
              {CommandSemantic::kAngles, AckSupport::kRequired},
              {CommandSemantic::kSpeeds, AckSupport::kRequired},
-             {CommandSemantic::kAccelerations, AckSupport::kRequired},
              {CommandSemantic::kCurrentLimits, AckSupport::kRequired},
              {CommandSemantic::kStallDetectionTimes, AckSupport::kRequired},
-             {CommandSemantic::kStallThresholds, AckSupport::kRequired},
              {CommandSemantic::kStallHoldCurrents, AckSupport::kRequired},
          }},
     };

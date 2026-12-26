@@ -1,3 +1,4 @@
+#include "hand/support/force_value_assert.hpp"
 #include "hand/support/optional_value.hpp"
 #include "hand_device_hardware_fixture.hpp"
 #include <algorithm>
@@ -17,32 +18,36 @@ namespace {
             REQUIRE(field.raw.size() == field.sensor_names.size());
             REQUIRE(field.units.size() == field.raw.size());
             REQUIRE(field.encodings.size() == field.raw.size());
-            REQUIRE(field.valid_values.size() == field.raw.size());
+            REQUIRE((field.valid_values.empty() || field.valid_values.size() == field.raw.size()));
             bool present = false;
             for (size_t i = 0; i < field.raw.size(); ++i) {
-                if (field.raw[i]) {
-                    present = true;
-                    REQUIRE_FALSE(test_support::require_value(field.raw[i]).empty());
-                    for (const auto value : test_support::require_value(field.raw[i])) {
-                        REQUIRE(std::isfinite(value));
-                    }
-                    if (field.valid_values[i]) {
-                        REQUIRE(test_support::require_value(field.valid_values[i]).size() ==
-                                test_support::require_value(field.raw[i]).size());
+                if (!field.raw[i]) continue;
+                present = true;
+                REQUIRE_FALSE(field.raw[i]->empty());
+                for (const auto &value : *field.raw[i]) {
+                    if (field.name == "xyz") {
+                        const auto *point = std::get_if<std::array<ForceScalar, 3>>(&value);
+                        REQUIRE(point != nullptr);
+                        for (const auto &component : *point)
+                            REQUIRE(std::isfinite(linkerbot::hand::force_test_support::force_component(component)));
+                    } else {
+                        const auto scalar = linkerbot::hand::force_test_support::force_scalar(value);
+                        REQUIRE(scalar.has_value());
+                        REQUIRE(std::isfinite(*scalar));
                     }
                 }
+                if (!field.valid_values.empty() && field.valid_values[i])
+                    REQUIRE(field.valid_values[i]->size() == field.raw[i]->size());
             }
             REQUIRE(present);
             REQUIRE(sample.field(field.name) != nullptr);
             REQUIRE(sample.status(field.name) == "available");
         }
-        for (const auto &sensor : sample.sensors) {
-            REQUIRE(sensor.selected_sensor >= 1);
-            REQUIRE(sensor.selected_sensor <= 5);
-            if (sensor.available) {
+        for (const auto &sensor : sample.sensor_info) {
+            REQUIRE(sensor.selected >= 1);
+            REQUIRE(sensor.selected <= 5);
+            if (sensor.total_length) {
                 REQUIRE_FALSE(sensor.descriptor.empty());
-                REQUIRE_FALSE(sensor.fields.empty());
-                REQUIRE_FALSE(sensor.raw_data.empty());
             }
         }
     }
@@ -68,7 +73,7 @@ namespace {
             const auto sample = hand.get_force({std::string{name}}, 2s);
             require_force(sample, hand.get_health().connection_generation);
             REQUIRE(sample.field(name) != nullptr);
-            REQUIRE(sample.requested_fields == std::vector<std::string>{std::string{name}});
+            REQUIRE(sample.requested_fields() == std::vector<std::string>{std::string{name}});
             supported.emplace_back(name);
         }
         return supported;
@@ -83,13 +88,13 @@ TEST_CASE("HandDevice hardware force fields and selectors", "[hardware][device][
     if (!fields.empty()) {
         const auto all = hand.get_force(fields, 2s);
         require_force(all, hand.get_health().connection_generation);
-        REQUIRE(all.requested_fields == fields);
+        REQUIRE(all.requested_fields() == fields);
         for (const auto &name : fields) {
             REQUIRE(all.field(name) != nullptr);
         }
         const auto first = fields.front();
         const auto duplicate = hand.get_force({first, first}, 2s);
-        REQUIRE(duplicate.requested_fields == std::vector<std::string>{first});
+        REQUIRE(duplicate.requested_fields() == std::vector<std::string>{first});
         require_force(duplicate, hand.get_health().connection_generation);
     }
     for (const auto &name : {std::string{}, std::string{"FN"}, std::string{"invalid"}}) {
@@ -127,7 +132,8 @@ TEST_CASE("HandDevice hardware normal force resultant", "[hardware][device][forc
         REQUIRE(std::isfinite(value));
     }
     const auto snapshot = hand.get_snapshot();
-    REQUIRE(snapshot.normal_force_resultant.has_value());
-    REQUIRE(test_support::require_value(snapshot.normal_force_resultant).raw == result.raw);
+    REQUIRE(snapshot.force->field("fns"));
+    for (size_t i = 0; i < result.raw.size(); ++i)
+        REQUIRE(linkerbot::hand::force_test_support::force_values_equal(snapshot.force->field("fns")->raw[i], {result.raw[i]}));
     REQUIRE_THROWS_AS(hand.get_normal_force_resultant(0ms), ValidationError);
 }

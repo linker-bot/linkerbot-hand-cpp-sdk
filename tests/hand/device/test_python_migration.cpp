@@ -122,18 +122,16 @@ TEST_CASE("L30 calibration stops after the first failed ACK", "[comm][python-mig
         }
     }
 }
-TEST_CASE("O30 V25 is explicit and uses compact whole-hand objects", "[comm][python-migration][python-phase2]") {
-    for (const auto behavior : {RuntimeBehavior::kNative, RuntimeBehavior::kPython}) {
-
+TEST_CASE("O30 defaults to V25 in both runtime policies", "[comm][python-migration][python-phase2]") {
+    for (const auto behavior : {RuntimeBehavior::kNative, RuntimeBehavior::kAuto}) {
         HandDeviceConfig config;
         config.runtime_behavior = behavior;
         config.model = Model::kO30;
         config.side = HandSide::kLeft;
-        config.o30_layout = O30Layout::kPythonV25;
         config.address = 1;
         REQUIRE_FALSE(declared_capabilities(Model::kO30).supports(CommandSemantic::kTorqueLimits));
-        REQUIRE((declared_capabilities(config).supports(CommandSemantic::kTorqueLimits)));
-        REQUIRE((declared_capabilities(config).supports(CommandSemantic::kMotionTimes)));
+        REQUIRE_FALSE(declared_capabilities(config).supports(CommandSemantic::kTorqueLimits));
+        REQUIRE_FALSE(declared_capabilities(config).supports(CommandSemantic::kMotionTimes));
         auto hop = std::make_shared<o30_comm::HopEndpoint>();
         hop->seed_defaults();
         hop->put_ascii(o30::protocol::kMiProductInfo, 0xD9, 8, "left");
@@ -166,12 +164,12 @@ TEST_CASE("O30 V25 is explicit and uses compact whole-hand objects", "[comm][pyt
         raw->clear_sent();
         std::vector<double> values(20);
         std::iota(values.begin(), values.end(), 1);
-        acknowledged(device.set_torques_limits(values));
-        acknowledged(device.set_motion_times(values));
+        acknowledged(device.set_speeds(values));
+        acknowledged(device.set_current_limits(values));
         const auto sent = raw->sent();
         REQUIRE((sent.size() == 2));
-        REQUIRE((sent[0].data[0] == 6));
-        REQUIRE((sent[1].data[0] == 8));
+        REQUIRE((sent[0].data[0] == 0x02));
+        REQUIRE((sent[1].data[0] == 0x84));
         for (const auto &frame : sent) {
             REQUIRE((frame.is_fd));
             REQUIRE_FALSE(frame.is_extended);
@@ -184,29 +182,31 @@ TEST_CASE("O30 V25 is explicit and uses compact whole-hand objects", "[comm][pyt
         const auto angles = test_support::require_value(device.get_snapshot().angles);
         REQUIRE((angles.raw == std::vector<double>(20, 31)));
         REQUIRE((angles.meta.delivery == TelemetryDelivery::kCommandResponse));
-        REQUIRE_FALSE(device.get_snapshot().torque_limits);
-        REQUIRE((device.get_torques_limits().raw == std::vector<double>(20, 27)));
-        REQUIRE((device.get_motion_times().raw == std::vector<double>(20, 27)));
+        REQUIRE_FALSE(device.get_snapshot().current_limits);
+        REQUIRE((device.get_current_limits().raw == std::vector<double>(20, 27)));
         const auto snapshot = device.get_snapshot();
-        REQUIRE((test_support::require_value(snapshot.torque_limits).meta.origin ==
+        REQUIRE((test_support::require_value(snapshot.current_limits).meta.origin ==
                  TelemetryValueOrigin::kDeviceConfigured));
-        REQUIRE((snapshot.joints.front().torque_limits_raw == 27));
         device.close();
     }
 }
 TEST_CASE("V25 rejects short ACKs and invalid layout without I/O", "[comm][python-migration]") {
-    auto plan = o30::v25::transaction(1, o30::v25::object(CommandSemantic::kTorqueLimits), std::vector<uint8_t>(25, 4));
-    auto short_reply = o30::protocol::build_message(1, 6, 0, 1, {1}, false);
+    auto plan = o30::v25::transaction(1, o30::v25::object(CommandSemantic::kSpeeds), std::vector<uint8_t>(25, 4));
+    auto short_reply = o30::protocol::build_message(1, 2, 0, 1, {1}, false);
     short_reply.id = 0x401;
     REQUIRE((plan.consume(short_reply).kind == protocol::ProgressKind::pending));
-    auto remainder = o30::protocol::build_message(1, 6, 1, 24, std::vector<uint8_t>(24, 9), false);
+    REQUIRE((plan.consume(short_reply).kind == protocol::ProgressKind::pending));
+    auto conflict = short_reply;
+    conflict.data[3] = 2;
+    REQUIRE_THROWS_AS(plan.consume(conflict), ProtocolError);
+    auto remainder = o30::protocol::build_message(1, 2, 1, 24, std::vector<uint8_t>(24, 9), false);
     remainder.id = 0x401;
     REQUIRE((plan.consume(remainder).kind == protocol::ProgressKind::complete));
     REQUIRE_THROWS_AS(o30::v25::encode(std::vector<double>(20, 256)), ValidationError);
     HandDeviceConfig config;
     config.model = Model::kL6;
     config.side = HandSide::kLeft;
-    config.o30_layout = O30Layout::kPythonV25;
+    config.o30_classic_can = true;
     bool created = false;
     REQUIRE_THROWS_AS(HandDevice(config,
                                  [&] {
@@ -239,7 +239,13 @@ TEST_CASE("explicit empty polling plan can disable without changing native defau
     auto config = validation::config();
     config.empty_polling_plan_disables = true;
     validation::FakeHand device(config);
+    const auto previous = device.hand.get_snapshot();
     device.hand.start_polling();
+    REQUIRE(device.hand.get_health().polling_active);
+    const auto next = device.hand.wait_for_snapshot(previous, 1s);
+    REQUIRE(next.snapshot_sequence > previous.snapshot_sequence);
+    REQUIRE(test_support::require_value(next.angles).meta.collected_at >
+            test_support::require_value(previous.angles).meta.collected_at);
     device.hand.start_polling({});
     REQUIRE_FALSE(device.hand.get_health().polling_active);
     device.transport->clear_sent();
@@ -250,7 +256,6 @@ TEST_CASE("explicit empty polling plan can disable without changing native defau
 TEST_CASE("O30 V25 endpoint defaults match Python sides", "[comm][python-migration]") {
     HandDeviceConfig config;
     config.model = Model::kO30;
-    config.o30_layout = O30Layout::kPythonV25;
     config.side = HandSide::kLeft;
     REQUIRE((declared_capabilities(config).transport.request_id == 2));
     REQUIRE((declared_capabilities(config).transport.response_id == 0x402));
@@ -554,11 +559,10 @@ TEST_CASE("identity refresh respects a preceding torque transition guard", "[com
         (identity_ns.load() - torque_ns.load() >= std::chrono::duration_cast<std::chrono::nanoseconds>(140ms).count()));
 }
 
-TEST_CASE("V25 polling reads actual measured speeds and voltages through the Session", "[comm][python-phase1]") {
+TEST_CASE("V25 polling reads actual measured speeds and currents through the Session", "[comm][python-phase1]") {
     HandDeviceConfig config;
     config.model = Model::kO30;
     config.side = HandSide::kLeft;
-    config.o30_layout = O30Layout::kPythonV25;
     config.address = 1;
     auto hop = std::make_shared<o30_comm::HopEndpoint>();
     hop->seed_defaults();
@@ -581,13 +585,13 @@ TEST_CASE("V25 polling reads actual measured speeds and voltages through the Ses
     });
     device.open();
     raw->clear_sent();
-    device.start_polling({{TelemetrySemantic::kMeasuredSpeeds, 20ms}, {TelemetrySemantic::kVoltages, 20ms}});
+    device.start_polling({{TelemetrySemantic::kMeasuredSpeeds, 20ms}, {TelemetrySemantic::kCurrents, 20ms}});
     const auto deadline = std::chrono::steady_clock::now() + 2s;
     bool received = false;
     while (std::chrono::steady_clock::now() < deadline) {
         const auto cache = device.get_cached_snapshot();
         received = test_support::require_value(cache.measured_speeds).meta.valid &&
-                   test_support::require_value(cache.voltages).meta.valid;
+                   test_support::require_value(cache.currents).meta.valid;
         if (received) {
             break;
         }
@@ -596,7 +600,7 @@ TEST_CASE("V25 polling reads actual measured speeds and voltages through the Ses
     const auto health = device.get_health();
     device.stop_polling();
     REQUIRE((received));
-    for (const auto &name : {"speeds", "voltages"}) {
+    for (const auto &name : {"speeds", "currents"}) {
         const auto metric = std::find_if(health.channels.begin(), health.channels.end(),
                                          [&](const auto &channel) { return channel.channel == name; });
         REQUIRE((metric != health.channels.end()));
@@ -608,19 +612,5 @@ TEST_CASE("V25 polling reads actual measured speeds and voltages through the Ses
     REQUIRE((sent.size() >= 2));
     REQUIRE(
         (std::all_of(sent.begin(), sent.end(), [](const auto &frame) { return frame.is_fd && frame.data[2] == 25; })));
-    (void)device.get_torque_limits();
-    (void)device.get_motion_times();
-    std::this_thread::sleep_for(350ms);
-    const auto aged = device.get_cached_snapshot();
-    REQUIRE((test_support::require_value(aged.torque_limits).meta.stale));
-    REQUIRE((test_support::require_value(aged.motion_times).meta.stale));
-    const auto aged_health = device.get_health();
-    for (const auto &name : {"torque_limits", "motion_times"}) {
-        const auto metric = std::find_if(aged_health.channels.begin(), aged_health.channels.end(),
-                                         [&](const auto &channel) { return channel.channel == name; });
-        REQUIRE((metric != aged_health.channels.end()));
-        REQUIRE((metric->data_age.valid));
-        REQUIRE((metric->data_age.stale));
-    }
     device.close();
 }

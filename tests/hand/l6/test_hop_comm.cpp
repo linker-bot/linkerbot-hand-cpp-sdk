@@ -1,4 +1,5 @@
 #include "hand/support/optional_value.hpp"
+#include "hand/support/force_value_assert.hpp"
 #include "hop_fixture.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <future>
@@ -155,29 +156,30 @@ TEST_CASE("L6 HOP descriptor touch supports aliases reserved data and all banks"
     l6::HopL6 hand(l6::Side::kRight, std::move(transport));
     const auto sample = hand.force_sensor.get_blocking(2s);
     REQUIRE(sample.meta.valid);
-    REQUIRE(sample.sensors.size() == 5);
-    REQUIRE(sample.sensors[0].rows == 2);
-    REQUIRE(sample.sensors[0].columns == 2);
-    REQUIRE_FALSE(sample.sensors[2].available);
-    REQUIRE(test_support::require_value(sample.field("fns")->raw[0]).at(0) == 42);
-    REQUIRE(test_support::require_value(sample.field("fns")->raw[1]).at(0) == 9);
-    REQUIRE(test_support::require_value(sample.field("fts")->raw[1]).at(0) == -2);
-    REQUIRE(test_support::require_value(sample.field("fds")->raw[1]).at(0) == 45);
-    REQUIRE(sample.field("fn")->raw[0] == std::vector<double>{1, 2, 3, 4});
+    REQUIRE(sample.sensor_info.size() == 5);
+    REQUIRE(sample.sensor_info[0].rows == 2);
+    REQUIRE(sample.sensor_info[0].columns == 2);
+    REQUIRE(sample.sensor_info[2].total_length == 0);
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(sample.field("fns")->raw[0], {42}));
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(sample.field("fns")->raw[1], {9}));
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(sample.field("fts")->raw[1], {-2}));
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(sample.field("fds")->raw[1], {45}));
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(sample.field("fn")->raw[0], {1, 2, 3, 4}));
     REQUIRE(test_support::require_value(sample.field("fn")->raw[4]).size() == 260);
-    REQUIRE(sample.sensors[3].fields[0].values == std::vector<double>{1, 2, 3});
+    REQUIRE(linkerbot::hand::force_test_support::force_points_equal(
+        sample.field("xyz")->raw[3], std::vector<std::array<double, 3>>{{1, 2, 3}}));
     const auto sent = fake->sent();
     REQUIRE(std::any_of(sent.begin(), sent.end(), [](const auto &req) { return req.data[0] == 0x34; }));
     for (const auto &req : sent) {
         REQUIRE(req.data[2] <= 61);
     }
-    const auto old = test_support::require_value(hand.force_sensor.get_snapshot()).raw;
+    const auto old = test_support::require_value(hand.force_sensor.get_snapshot()).field("fn")->raw;
     {
         std::lock_guard<std::mutex> lock(firmware->mutex);
         firmware->bad_length = true;
     }
     REQUIRE_THROWS(hand.force_sensor.get_blocking(200ms));
-    REQUIRE(test_support::require_value(hand.force_sensor.get_snapshot()).raw == old);
+    REQUIRE(test_support::require_value(hand.force_sensor.get_snapshot()).field("fn")->raw == old);
     hand.stop();
 }
 TEST_CASE("L6 HOP unified dynamic force capabilities and polling stream", "[comm][l6-hop]") {
@@ -319,8 +321,8 @@ TEST_CASE("L6 HOP sensor composites serialize selection and suppress partial eve
     auto stream = hand.stream_handle();
     auto first = std::async(std::launch::async, [&] { return hand.force_sensor.get_blocking(2s); });
     auto second = std::async(std::launch::async, [&] { return hand.force_sensor.get_blocking(2s); });
-    REQUIRE(first.get().sensors.size() == 5);
-    REQUIRE(second.get().sensors.size() == 5);
+    REQUIRE(first.get().sensor_info.size() == 5);
+    REQUIRE(second.get().sensor_info.size() == 5);
     const auto sent = fake->sent();
     std::vector<uint8_t> selections;
     for (const auto &req : sent) {
@@ -333,7 +335,7 @@ TEST_CASE("L6 HOP sensor composites serialize selection and suppress partial eve
     size_t events = 0;
     while (const auto event = stream->pop()) {
         REQUIRE(event->semantic == TelemetrySemantic::kForce);
-        REQUIRE(std::get<ForceSample>(event->sample).sensors.size() == 5);
+        REQUIRE(std::get<ForceSample>(event->sample).sensor_info.size() == 5);
         ++events;
     }
     REQUIRE(events == 2);

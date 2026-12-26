@@ -17,8 +17,6 @@
 using linkerbot::can::kMaxDataLen;
 using linkerbot::hand::o30::kJointCount;
 using linkerbot::hand::o30::kSlotCount;
-using linkerbot::hand::o30::project_u16;
-using linkerbot::hand::o30::protocol::as_u16_le_slots;
 using linkerbot::hand::o30::protocol::as_u8_slots;
 using linkerbot::hand::o30::protocol::build_message;
 using linkerbot::hand::o30::protocol::canfd_wire_bytes;
@@ -38,7 +36,6 @@ using linkerbot::hand::o30::protocol::kMiCommError;
 using linkerbot::hand::o30::protocol::kMiPosition;
 using linkerbot::hand::o30::protocol::kProductInfoBytes;
 using linkerbot::hand::o30::protocol::kResponseIdOffset;
-using linkerbot::hand::o30::protocol::kU16ObjectBytes;
 using linkerbot::hand::o30::protocol::mi_of;
 using linkerbot::hand::o30::protocol::parse_frame;
 using linkerbot::hand::o30::protocol::ProtocolError;
@@ -57,7 +54,7 @@ namespace {
     }
 } // namespace
 
-// HOP 帧编解码：标准 CAN ID、EDL 截断、CAN FD 合法长度、错误帧与 36/72 字节对象。
+// HOP 帧编解码：标准 CAN ID、EDL 截断、CAN FD 合法长度、错误帧与 25/72 字节对象。
 
 // 默认请求 0x001，应答 = 请求 + 0x400；越界 11-bit 由 Client 拒绝。
 TEST_CASE("comm: default CAN IDs are standard 0x001 / 0x401", "[comm][o30][protocol]") {
@@ -79,7 +76,7 @@ TEST_CASE("comm: CTRL packs MI and RTS", "[comm][o30][protocol]") {
 
 // 读请求只有 3 字节头，DLC 就是 3；写请求补到合法 CAN FD 长度。
 TEST_CASE("comm: build_message uses standard FD frames without BRS", "[comm][o30][protocol]") {
-    const auto read = build_message(0x001, kMiPosition, 0, 36, {}, false);
+    const auto read = build_message(0x001, kMiPosition, 0, 25, {}, false);
     REQUIRE(read.id == 0x001);
     REQUIRE_FALSE(read.is_extended);
     REQUIRE(read.is_fd);
@@ -87,7 +84,7 @@ TEST_CASE("comm: build_message uses standard FD frames without BRS", "[comm][o30
     REQUIRE(read.dlc == 3);
     REQUIRE(read.data[0] == 0x01);
     REQUIRE(read.data[1] == 0x00);
-    REQUIRE(read.data[2] == 36);
+    REQUIRE(read.data[2] == 25);
 
     const auto write = build_message(0x001, kMiPosition, 0x05, 10, std::vector<uint8_t>(10, 0x80), false);
     REQUIRE(write.dlc == 16);
@@ -101,7 +98,7 @@ TEST_CASE("comm: build_message uses standard FD frames without BRS", "[comm][o30
 
 // 设定值读 CTRL 带 0x80。
 TEST_CASE("comm: setpoint read sets RTS on CTRL", "[comm][o30][protocol]") {
-    const auto msg = build_message(0x001, kMiPosition, 0, 36, {}, true);
+    const auto msg = build_message(0x001, kMiPosition, 0, 25, {}, true);
     REQUIRE(msg.data[0] == 0x81);
 }
 
@@ -152,29 +149,16 @@ TEST_CASE("comm: 4F is an error only for a different request MI", "[comm][o30][p
     REQUIRE(error_message(kErrorIllegalValue).find("illegal") != std::string::npos);
 }
 
-// 36 字节对象长度不对就抛；半字对象必须 72 字节小端。
-TEST_CASE("comm: u8 and u16 slot decoders enforce object size", "[comm][o30][protocol]") {
-    REQUIRE_THROWS_AS(as_u8_slots(std::vector<uint8_t>(35, 0)), ProtocolError);
-    REQUIRE_THROWS_AS(as_u16_le_slots(std::vector<uint8_t>(71, 0)), ProtocolError);
+// 长度不等于 25 字节时拒绝解码。
+TEST_CASE("comm: V25 byte slot decoder enforces object size", "[comm][o30][protocol]") {
+    REQUIRE_THROWS_AS(as_u8_slots(std::vector<uint8_t>(24, 0)), ProtocolError);
 
-    std::vector<uint8_t> u8(36, 0);
+    std::vector<uint8_t> u8(25, 0);
     for (size_t i = 0; i < u8.size(); ++i) {
         u8[i] = static_cast<uint8_t>(i);
     }
     REQUIRE(as_u8_slots(u8)[24] == 24);
 
-    std::vector<uint8_t> u16(kU16ObjectBytes, 0);
-    u16[0] = 0xFE;
-    u16[1] = 0xFF;
-    u16[10] = 0x02;
-    u16[11] = 0x00;
-    const auto slots = as_u16_le_slots(u16);
-    REQUIRE(slots[0] == 0xFFFE);
-    REQUIRE(slots[5] == 0x0002);
-    const auto joints = project_u16(slots);
-    REQUIRE(joints.size() == kJointCount);
-    REQUIRE(joints[0] == 0xFFFE);
-    REQUIRE(joints[1] == 0x0002);
 }
 
 // 小端 u16 与 ASCII 去尾零/空格。
@@ -185,7 +169,7 @@ TEST_CASE("comm: little-endian helpers and ASCII trim", "[comm][o30][protocol]")
     REQUIRE(kProductInfoBytes == 225);
     REQUIRE(kMaxHopPayload == 61);
     REQUIRE(kHeaderBytes == 3);
-    REQUIRE(kSlotCount == 36);
+    REQUIRE(kSlotCount == 25);
 }
 
 // timeout_ms 必须为正。

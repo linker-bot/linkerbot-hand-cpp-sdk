@@ -42,7 +42,6 @@ zeroing every axis is not a generic open pose.
 | MI02–07, 09–0B | Speed, acceleration, current, voltage, temperature, stall settings, snapshots and malformed lengths; MI06 retains actual torque reads only |
 | Current writes | CTRL04 for 0.0.3, CTRL84 for 0.0.4; reject version-dependent operations when version is unknown |
 | Faults | MI0D for 0.0.3, MI0C for 0.0.4; preserve old raw bytes instead of applying newer bit definitions |
-| MI20, MI21–26 | Little-endian halfword angles/PID, multipart reads, 20/36-slot projection and invalid enums |
 | MI31–34 tactile | Versioned metadata; 0.0.4 10×7/72-byte descriptors and 255/256/256-byte banks; 0.0.3 boundary handling; no data reads for NO_SENSOR |
 | MI35 configuration | Field/ID validation; accept old/new-address ACK and switch client address only after success, invalidating version cache |
 | MI36–3A presets | Five preset reads, raw writes and non-trigger fields; raw writes include trigger bytes |
