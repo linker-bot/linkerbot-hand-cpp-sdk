@@ -214,9 +214,8 @@ namespace linkerbot::hand::runtime {
             ErrorInfo info;
             info.code = error.code();
             info.message = error.what();
-            info.error_type = dynamic_cast<const ResponseTimeoutError *>(&error)
-                                  ? "ResponseTimeoutError"
-                                  : error_type_name(error.code());
+            info.error_type = dynamic_cast<const ResponseTimeoutError *>(&error) ? "ResponseTimeoutError"
+                                                                                 : error_type_name(error.code());
             info.context = error.context();
             return info;
         }
@@ -1450,8 +1449,9 @@ namespace linkerbot::hand::runtime {
             std::lock_guard<std::mutex> state(existing->impl_->mutex);
             existing->impl_->require_ready();
             const auto current_device = std::atomic_load(&existing->impl_->attached_device);
-            if (current_device != (construction_device ? *construction_device : nullptr))
+            if (current_device != (construction_device ? *construction_device : nullptr)) {
                 throw ValidationError("hand endpoint already has a different session owner");
+            }
             auto current_routes = existing->impl_->routes;
             std::sort(current_routes.begin(), current_routes.end());
             if (current_routes != routes || existing->impl_->inbox_capacity != capacity) {
@@ -1466,8 +1466,9 @@ namespace linkerbot::hand::runtime {
         p->session = std::move(session);
         p->identity = std::move(identity);
         if (construction_device && *construction_device) {
-            if ((*construction_device)->channel_session() != p->session)
+            if ((*construction_device)->channel_session() != p->session) {
                 throw ValidationError("hand device endpoint belongs to a different session");
+            }
             p->attached_device = *construction_device;
             p->rebind = *construction_rebind;
         }
@@ -2730,8 +2731,7 @@ namespace linkerbot::hand::runtime {
             p.session->check_recovery_allowed();
         } catch (...) {
             std::lock_guard<std::mutex> lock(p.mutex);
-            rethrow_as_hand_error(std::current_exception(), p.error_context("runtime.recover"),
-                                  ErrorCode::kTransport);
+            rethrow_as_hand_error(std::current_exception(), p.error_context("runtime.recover"), ErrorCode::kTransport);
         }
         uint64_t generation;
         std::vector<std::shared_ptr<EventSlot>> slots;
@@ -2776,11 +2776,13 @@ namespace linkerbot::hand::runtime {
         try {
             uint64_t next;
             if (auto device = std::atomic_load(&p.attached_device)) {
-                if (!p.rebind)
+                if (!p.rebind) {
                     throw UnsupportedOperationError("attached endpoint has no recovery function");
+                }
                 auto rebound = p.rebind(device, generation, Deadline::max());
-                if (!rebound || rebound->channel_session() != p.session)
+                if (!rebound || rebound->channel_session() != p.session) {
                     throw LifecycleError("rebound hand endpoint is on a different channel");
+                }
                 next = rebound->generation();
                 std::atomic_store(&p.attached_device, std::move(rebound));
             } else {

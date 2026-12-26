@@ -128,8 +128,9 @@ TEST_CASE("comm: full runtime writes touch only physical joint slots", "[comm][o
         REQUIRE(write.mi == mis[group]);
         REQUIRE(write.si == 0);
         REQUIRE(write.payload.size() == 25);
-        for (const auto gap : {1, 2, 3, 4, 15})
+        for (const auto gap : {1, 2, 3, 4, 15}) {
             REQUIRE(write.payload[gap] == 0);
+        }
     }
 }
 

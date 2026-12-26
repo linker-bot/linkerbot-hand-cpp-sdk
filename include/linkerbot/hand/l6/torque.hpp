@@ -2,10 +2,10 @@
 
 #include <algorithm>
 #include <array>
-#include <utility>
-#include <vector>
 #include <chrono>
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 namespace linkerbot::hand::l6 {
 

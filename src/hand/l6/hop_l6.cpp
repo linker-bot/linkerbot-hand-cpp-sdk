@@ -148,9 +148,11 @@ namespace linkerbot::hand::l6 {
         }
         std::vector<uint8_t> result;
         while (result.size() < length) {
-            const auto count = static_cast<uint8_t>(std::min(o6::hop::max_payload_bytes(can_fd_), length - result.size()));
-            auto sample = execute(
-                hop::transaction(request_id_, mi, static_cast<uint8_t>(si + result.size()), count, {}, rts, {}, can_fd_), deadline);
+            const auto count =
+                static_cast<uint8_t>(std::min(o6::hop::max_payload_bytes(can_fd_), length - result.size()));
+            auto sample = execute(hop::transaction(request_id_, mi, static_cast<uint8_t>(si + result.size()), count, {},
+                                                   rts, {}, can_fd_),
+                                  deadline);
             const auto &part = std::any_cast<const std::vector<uint8_t> &>(sample.value);
             result.insert(result.end(), part.begin(), part.end());
         }
@@ -194,8 +196,9 @@ namespace linkerbot::hand::l6 {
         for (auto value : values) {
             hand::protocol::hop::append_u16_le(bytes, value);
         }
-        auto sample = owner_->execute(hop::write_joints(owner_->request_id_, 0x20, bytes, true, false, "angle_targets", owner_->can_fd_),
-                                      op.deadline());
+        auto sample = owner_->execute(
+            hop::write_joints(owner_->request_id_, 0x20, bytes, true, false, "angle_targets", owner_->can_fd_),
+            op.deadline());
         if (sample.valid) {
             auto result = angles(std::any_cast<std::vector<uint8_t>>(sample.value), owner_->metadata(sample, "angles"));
             owner_->publish("angles", {TelemetrySemantic::kAngles, result}, sample);
@@ -251,9 +254,9 @@ namespace linkerbot::hand::l6 {
             throw UnsupportedOperationError("this L6 HOP channel is read-only");
         }
         auto op = owner_->operation(timeout);
-        auto sample = owner_->execute(
-            hop::write_joints(owner_->request_id_, mi_, {values.begin(), values.end()}, false, true, family_, owner_->can_fd_),
-            op.deadline());
+        auto sample = owner_->execute(hop::write_joints(owner_->request_id_, mi_, {values.begin(), values.end()}, false,
+                                                        true, family_, owner_->can_fd_),
+                                      op.deadline());
         if (sample.valid) {
             const auto raw = hop::project_bytes(std::any_cast<std::vector<uint8_t>>(sample.value));
             RawVectorSample result{{raw.begin(), raw.end()}, owner_->metadata(sample, domain_, true)};
@@ -345,29 +348,31 @@ namespace linkerbot::hand::l6 {
     }
     void HopL6::ConfigManager::save(std::chrono::milliseconds timeout) {
         auto op = owner_->operation(timeout);
-        (void)owner_->execute(hop::transaction(owner_->request_id_, 0x35, 0x1e, 1, {1}, false, "configuration", owner_->can_fd_),
-                              op.deadline());
+        (void)owner_->execute(
+            hop::transaction(owner_->request_id_, 0x35, 0x1e, 1, {1}, false, "configuration", owner_->can_fd_),
+            op.deadline());
     }
     HopCanConfiguration HopL6::ConfigManager::get_can_configuration(std::chrono::milliseconds timeout) {
         const auto op = owner_->operation(detail::hop_can_operation_budget(timeout));
         (void)op;
-        return detail::read_hop_can_configuration_blocking(*owner_->runtime_, owner_->request_id_, owner_->can_fd_, timeout);
+        return detail::read_hop_can_configuration_blocking(*owner_->runtime_, owner_->request_id_, owner_->can_fd_,
+                                                           timeout);
     }
     HopCanModeSwitchResult HopL6::ConfigManager::set_can_interface_mode(HopCanInterfaceMode mode, bool save_to_flash,
                                                                         std::chrono::milliseconds timeout) {
         const auto op = owner_->operation(detail::hop_can_operation_budget(timeout));
         (void)op;
-        return detail::set_hop_can_interface_mode_blocking(*owner_->runtime_, owner_->request_id_, owner_->can_fd_, mode,
-                                                           save_to_flash, timeout);
+        return detail::set_hop_can_interface_mode_blocking(*owner_->runtime_, owner_->request_id_, owner_->can_fd_,
+                                                           mode, save_to_flash, timeout);
     }
     ForceSample HopL6::ForceSensorManager::get_blocking(std::chrono::milliseconds timeout) {
         auto op = owner_->operation(timeout); // selection + metadata + all banks are one exclusive operation
         o30::SensorData round;
         bool has_data = false;
         for (uint8_t index = 1; index <= 5; ++index) {
-            const auto ack = owner_->execute(
-                hop::transaction(owner_->request_id_, 0x31, 0x6e, 1, {index}, false, "sensor_selection", owner_->can_fd_),
-                op.deadline());
+            const auto ack = owner_->execute(hop::transaction(owner_->request_id_, 0x31, 0x6e, 1, {index}, false,
+                                                              "sensor_selection", owner_->can_fd_),
+                                             op.deadline());
             if (std::any_cast<std::vector<uint8_t>>(ack.value) != std::vector<uint8_t>{index}) {
                 throw ProtocolError("L6 HOP sensor selection was not acknowledged");
             }

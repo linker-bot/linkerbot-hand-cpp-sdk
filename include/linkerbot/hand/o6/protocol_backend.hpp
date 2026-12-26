@@ -29,7 +29,6 @@ namespace linkerbot::hand::o6::protocol {
     inline constexpr uint8_t kStallThresholdOpcode = 0xC5;
     inline constexpr uint8_t kStallTorqueOpcode = 0xC7;
 
-
     // Some O6 firmware revisions transmit one trailing reserved byte on tactile
     // rows (DLC=7) even though the business payload remains 10 x 4. Keep the
     // descriptor shape stable while accepting both wire forms.

@@ -205,8 +205,9 @@ TEST_CASE("comm: O30i every runtime writer skips reserved slots with correct RTS
         api.write_all(*h.hand, 255);
         REQUIRE(h.hop->writes.size() == 1);
         for (const auto &write : h.hop->writes) {
-            for (const auto slot : slots)
+            for (const auto slot : slots) {
                 REQUIRE(write.payload[slot] == 255);
+            }
         }
     }
 }

@@ -31,12 +31,14 @@ namespace {
         }
         if (name.rfind("o30_", 0) == 0) {
             for (auto [key, semantic] : o30::v25::kTelemetry) {
-                if (name == std::string{"o30_read_"} + key)
+                if (name == std::string{"o30_read_"} + key) {
                     return o30::v25::transaction(1, o30::v25::object(semantic)).frames;
+                }
             }
             for (auto [key, semantic] : o30::v25::kCommands) {
-                if (name != std::string{"o30_"} + key)
+                if (name != std::string{"o30_"} + key) {
                     continue;
+                }
                 std::vector<double> values(o30::kJointCount);
                 std::iota(values.begin(), values.end(), 1.0);
                 return o30::v25::transaction(1, o30::v25::object(semantic), o30::v25::encode(values)).frames;

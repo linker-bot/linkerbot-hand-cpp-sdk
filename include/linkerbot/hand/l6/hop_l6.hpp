@@ -137,9 +137,12 @@ namespace linkerbot::hand::l6 {
             HopL6 *owner_;
         };
 
-        HopL6(Side side, std::string_view interface_name, uint32_t request_id = hop::kDefaultRequestId, bool can_fd = true);
-        HopL6(Side side, std::unique_ptr<can::CANTransport> transport, uint32_t request_id = hop::kDefaultRequestId, bool can_fd = true);
-        HopL6(Side side, std::shared_ptr<transport::Session> session, uint32_t request_id = hop::kDefaultRequestId, bool can_fd = true);
+        HopL6(Side side, std::string_view interface_name, uint32_t request_id = hop::kDefaultRequestId,
+              bool can_fd = true);
+        HopL6(Side side, std::unique_ptr<can::CANTransport> transport, uint32_t request_id = hop::kDefaultRequestId,
+              bool can_fd = true);
+        HopL6(Side side, std::shared_ptr<transport::Session> session, uint32_t request_id = hop::kDefaultRequestId,
+              bool can_fd = true);
         ~HopL6();
         HopL6(const HopL6 &) = delete;
         HopL6 &operator=(const HopL6 &) = delete;

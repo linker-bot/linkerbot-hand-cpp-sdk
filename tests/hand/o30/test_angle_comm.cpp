@@ -59,9 +59,8 @@ TEST_CASE("comm: set_angles applies the direction of each joint", "[comm][o30][a
 
     REQUIRE(h.hop->writes.size() == 1);
     const auto &wire = h.hop->writes.front().payload;
-    REQUIRE(wire == std::vector<uint8_t>{0x0D, 0, 0, 0, 0, 0x0D, 0x0D, 0x0D, 0x0D, 0x0D,
-                                         0xF2, 0xF2, 0xF2, 0xF2, 0xF2, 0, 0xF2, 0xF2, 0xF2, 0xF2,
-                                         0xF2, 0xF2, 0xF2, 0xF2, 0xF2});
+    REQUIRE(wire == std::vector<uint8_t>{0x0D, 0,    0, 0,    0,    0x0D, 0x0D, 0x0D, 0x0D, 0x0D, 0xF2, 0xF2, 0xF2,
+                                         0xF2, 0xF2, 0, 0xF2, 0xF2, 0xF2, 0xF2, 0xF2, 0xF2, 0xF2, 0xF2, 0xF2});
 }
 
 // 整手两种重载和三个分组接口都必须把张开/握拳编成相同的屈曲字节。
@@ -195,7 +194,7 @@ TEST_CASE("comm: raw angle setters retain protocol bytes at both endpoints", "[c
         throw std::logic_error("invalid test vector selector");
     }
     REQUIRE(h.hop->writes.size() == 1);
-    const auto& write = h.hop->writes.front();
+    const auto &write = h.hop->writes.front();
     REQUIRE(write.mi == 0x01);
     if (api == 0) {
         auto expected = std::vector<uint8_t>(25, raw);
@@ -225,8 +224,9 @@ TEST_CASE("comm: O30 full angle writes isolate thumb roll and each abduction joi
     h.hand->angle.set_angles_percent(target, kTimeout);
 
     auto expected = original;
-    for (const auto slot : {1, 2, 3, 4, 15})
+    for (const auto slot : {1, 2, 3, 4, 15}) {
         expected[slot] = 0;
+    }
     expected[yaw_slots[finger]] = raw;
     REQUIRE(h.hop->objects.at({kMiPosition, false}) == expected);
     REQUIRE(h.hop->writes.size() == 1);

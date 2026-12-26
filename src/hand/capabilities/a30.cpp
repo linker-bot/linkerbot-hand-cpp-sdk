@@ -10,8 +10,8 @@ namespace linkerbot::hand::capabilities_detail {
             DeviceCapabilities profile;
             profile.model = Model::kA30;
             profile.side = selected;
-            profile.transport = {TransportKind::kCanFd, {}, {}, false,
-                                 "HOP, explicit request ID; response=request|0x400"};
+            profile.transport = {
+                TransportKind::kCanFd, {}, {}, false, "HOP, explicit request ID; response=request|0x400"};
             profile.transport.mtu = 64;
             profile.operations.read_device_info = true;
             std::array<JointMotionType, a30::kJointCount> motions{};
@@ -19,8 +19,9 @@ namespace linkerbot::hand::capabilities_detail {
             motions[0] = JointMotionType::kRoll;
             std::fill(motions.begin() + 1, motions.begin() + 6, JointMotionType::kRotation);
             profile.joints = u8_joints(a30::kJointNames, motions);
-            for (auto &joint : profile.joints)
+            for (auto &joint : profile.joints) {
                 joint.percent_mapping->confidence = Confidence::kDocumented;
+            }
             const auto names = channels(profile.joints);
             constexpr auto encoding = "u8_v36_object";
             for (const auto &channel : a30::kCommands) {
@@ -41,8 +42,8 @@ namespace linkerbot::hand::capabilities_detail {
                 entry.freshness_ms = semantic == T::kAngles ? 1000.0 / 15.0 : 3000;
                 profile.telemetry.push_back(std::move(entry));
             }
-            profile.telemetry.push_back(telemetry(T::kForce, finger_channels(), ReadMode::kQuery,
-                                                  "hop_tactile_descriptor", {5}, {}));
+            profile.telemetry.push_back(
+                telemetry(T::kForce, finger_channels(), ReadMode::kQuery, "hop_tactile_descriptor", {5}, {}));
             return profile;
         });
     }

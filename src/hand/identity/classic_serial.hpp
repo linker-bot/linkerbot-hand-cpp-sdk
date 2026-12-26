@@ -2,8 +2,8 @@
 #include <algorithm>
 #include <array>
 #include <linkerbot/hand/capabilities.hpp>
-#include <linkerbot/hand/protocol/transaction.hpp>
 #include <linkerbot/hand/protocol/classic_identity.hpp>
+#include <linkerbot/hand/protocol/transaction.hpp>
 #include <optional>
 #include <string>
 
@@ -12,15 +12,17 @@ namespace linkerbot::hand::identity_probe {
         return [id, reader = protocol::classic::IdentityCollector(model == Model::kL6, model == Model::kL20Lite)](
                    const can::Message &message) mutable {
             if (message.id != id || message.is_extended || message.is_fd || message.is_brs || message.dlc == 0 ||
-                message.data[0] != l6::kSerialOpcode)
+                message.data[0] != l6::kSerialOpcode) {
                 return protocol::Progress::unmatched();
+            }
             try {
                 reader.offer(message.data.data(), message.dlc);
             } catch (const std::invalid_argument &error) {
                 throw ProtocolError(error.what());
             }
-            if (!reader.product_complete())
+            if (!reader.product_complete()) {
                 return protocol::Progress::pending();
+            }
             auto code = reader.product();
             if (code.empty() ||
                 std::any_of(code.begin(), code.end(), [](unsigned char value) { return value > 127; })) {

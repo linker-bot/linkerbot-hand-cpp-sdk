@@ -10,8 +10,8 @@
 #include <linkerbot/hand/l20/speed.hpp>
 #include <linkerbot/hand/l20/temperature.hpp>
 #include <linkerbot/hand/l20/version.hpp>
-#include <linkerbot/hand/protocol/transaction.hpp>
 #include <linkerbot/hand/o30/sensor.hpp>
+#include <linkerbot/hand/protocol/transaction.hpp>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
@@ -131,18 +131,20 @@ namespace linkerbot::hand::l20::protocol {
     // An unanswered B0 is not evidence of a matrix-only, pre-V10 device.
     struct TactileProfile {
         static constexpr uint8_t kProbe = 0xB0;
-        static constexpr std::array<const char *, 8> kNames{
-            "NO_SENSOR", "TS_GATHER", "HWK", "FL", "TS", "TSSP_JZG", "TS_UART", "TSSP_HWK"};
+        static constexpr std::array<const char *, 8> kNames{"NO_SENSOR", "TS_GATHER", "HWK",     "FL",
+                                                            "TS",        "TSSP_JZG",  "TS_UART", "TSSP_HWK"};
         std::optional<uint8_t> type;
 
         static bool needs_probe(const std::optional<std::array<unsigned, 3>> &version) {
             return !version || *version >= std::array<unsigned, 3>{1, 0, 10};
         }
         static std::optional<TactileProfile> decode(std::string_view data) {
-            if (data.empty() || static_cast<uint8_t>(data[0]) != kProbe)
+            if (data.empty() || static_cast<uint8_t>(data[0]) != kProbe) {
                 return std::nullopt;
-            if (data.size() != 2 || static_cast<uint8_t>(data[1]) >= kNames.size())
+            }
+            if (data.size() != 2 || static_cast<uint8_t>(data[1]) >= kNames.size()) {
                 throw std::invalid_argument("L20 B0 must return one defined sensor type byte");
+            }
             return TactileProfile{static_cast<uint8_t>(data[1])};
         }
 
@@ -151,14 +153,18 @@ namespace linkerbot::hand::l20::protocol {
         bool resultant() const { return type == 2; }
 
         std::array<can::Message, kForcePrefixes.size()> requests(uint32_t id) const {
-            if (type == 0)
+            if (type == 0) {
                 throw std::runtime_error("L20 reports NO_SENSOR");
-            if (!available())
-                throw std::runtime_error(std::string("L20 ") + name() +
+            }
+            if (!available()) {
+                throw std::runtime_error(
+                    std::string("L20 ") + name() +
                     " response framing is not yet verified; a legacy matrix layout must not be substituted");
+            }
             std::array<can::Message, kForcePrefixes.size()> result{};
-            for (size_t i = 0; i < result.size(); ++i)
+            for (size_t i = 0; i < result.size(); ++i) {
                 result[i] = force_request(id, kForcePrefixes[i]);
+            }
             return result;
         }
     };
@@ -169,7 +175,9 @@ namespace linkerbot::hand::l20::protocol {
             auto &sensor = result[i];
             sensor.selected = static_cast<uint8_t>(i + 1);
             sensor.type = profile.name();
-            if (!profile.available()) continue;
+            if (!profile.available()) {
+                continue;
+            }
             sensor.rows = sensor.maximum_rows = 12;
             sensor.columns = sensor.maximum_columns = 6;
             sensor.unit = "count";
@@ -192,10 +200,12 @@ namespace linkerbot::hand::l20::protocol {
         plan.exclusion_groups = {"l20.tactile"};
         plan.frames = {request};
         plan.consume = [id](const can::Message &m) {
-            if (m.id != id || m.is_extended || m.is_fd || m.is_brs || !m.dlc ||
-                m.data[0] != TactileProfile::kProbe) return common::Progress::unmatched();
-            if (m.dlc != 2 || m.data[1] >= TactileProfile::kNames.size())
+            if (m.id != id || m.is_extended || m.is_fd || m.is_brs || !m.dlc || m.data[0] != TactileProfile::kProbe) {
+                return common::Progress::unmatched();
+            }
+            if (m.dlc != 2 || m.data[1] >= TactileProfile::kNames.size()) {
                 throw ::linkerbot::hand::ProtocolError("invalid L20 B0 tactile profile response");
+            }
             return common::Progress::complete(TactileProfile{m.data[1]});
         };
         return plan;
@@ -210,16 +220,24 @@ namespace linkerbot::hand::l20::protocol {
             uint64_t duplicates = 0;
             bool conflict = false;
             if (input.data[1] == 0xff) {
-                if (!resultant) return common::Progress::unmatched();
-                if (input.dlc != 4) throw ProtocolError("invalid L20 resultant tail length");
+                if (!resultant) {
+                    return common::Progress::unmatched();
+                }
+                if (input.dlc != 4) {
+                    throw ProtocolError("invalid L20 resultant tail length");
+                }
                 const auto force = static_cast<uint16_t>(input.data[2] | (uint16_t(input.data[3]) << 8));
                 duplicates = value.normal_resultant == force;
                 conflict = value.normal_resultant && !duplicates;
                 value.normal_resultant = force;
             } else {
                 auto row = input.data[1];
-                if (row >= seen.size() && (row & 15) == 0) row >>= 4;
-                if (input.dlc != 8 || row >= seen.size()) return common::Progress::unmatched();
+                if (row >= seen.size() && (row & 15) == 0) {
+                    row >>= 4;
+                }
+                if (input.dlc != 8 || row >= seen.size()) {
+                    return common::Progress::unmatched();
+                }
                 std::array<uint8_t, ForceSensorData::kBytesPerFrame> incoming{};
                 std::copy_n(input.data.begin() + 2, incoming.size(), incoming.begin());
                 duplicates = seen[row] && value.values[row] == incoming;
@@ -232,19 +250,21 @@ namespace linkerbot::hand::l20::protocol {
                 failure.kind = common::ProgressKind::failed;
                 failure.conflicting_duplicates = 1;
                 failure.terminal_error = false;
-                failure.error = std::make_exception_ptr(ProtocolError("L20 tactile response has a conflicting duplicate"));
+                failure.error =
+                    std::make_exception_ptr(ProtocolError("L20 tactile response has a conflicting duplicate"));
                 return failure;
             }
             auto progress = std::all_of(seen.begin(), seen.end(), [](bool b) { return b; }) &&
-                            (!resultant || value.normal_resultant.has_value())
-                                ? common::Progress::complete(value) : common::Progress::pending();
+                                    (!resultant || value.normal_resultant.has_value())
+                                ? common::Progress::complete(value)
+                                : common::Progress::pending();
             progress.duplicates = duplicates;
             return progress;
         }
     };
 
     inline common::TransactionPlan read_force_sensor(uint32_t id, uint8_t prefix, const std::string &domain,
-                                                       bool resultant = false) {
+                                                     bool resultant = false) {
         common::TransactionPlan plan;
         plan.domain = domain;
         plan.exclusion_groups = {"l20.tactile"};
@@ -252,7 +272,9 @@ namespace linkerbot::hand::l20::protocol {
         plan.frames = {force_request(id, prefix)};
         plan.consume = [id, prefix, reader = FingerAssembler{}, resultant](const can::Message &input) mutable {
             if (input.id != id || input.is_extended || input.is_fd || input.is_brs || input.dlc < 2 ||
-                input.data[0] != prefix) return common::Progress::unmatched();
+                input.data[0] != prefix) {
+                return common::Progress::unmatched();
+            }
             return reader.offer(input, resultant);
         };
         return plan;
@@ -267,29 +289,36 @@ namespace linkerbot::hand::l20::protocol {
         plan.publish_after_send = true;
         plan.keys = {"force_sensor_thumb", "force_sensor_index", "force_sensor_middle", "force_sensor_ring",
                      "force_sensor_pinky"};
-        for (auto request : profile.requests(id)) plan.frames.push_back(request);
+        for (auto request : profile.requests(id)) {
+            plan.frames.push_back(request);
+        }
         plan.consume = [id, profile, readers = std::array<FingerAssembler, 5>{},
                         published = std::array<bool, 5>{}](const can::Message &input) mutable {
-            if (input.id != id || input.is_extended || input.is_fd || input.is_brs || input.dlc < 2)
+            if (input.id != id || input.is_extended || input.is_fd || input.is_brs || input.dlc < 2) {
                 return common::Progress::unmatched();
+            }
             const auto prefix = std::find(kForcePrefixes.begin(), kForcePrefixes.end(), input.data[0]);
-            if (prefix == kForcePrefixes.end()) return common::Progress::unmatched();
+            if (prefix == kForcePrefixes.end()) {
+                return common::Progress::unmatched();
+            }
             const auto finger = static_cast<size_t>(prefix - kForcePrefixes.begin());
             auto progress = readers[finger].offer(input, profile.resultant());
-            if (progress.kind != common::ProgressKind::complete) return progress;
+            if (progress.kind != common::ProgressKind::complete) {
+                return progress;
+            }
             progress.kind = common::ProgressKind::pending;
             progress.value.reset();
             if (!published[finger]) {
-                static constexpr const char *domains[]{
-                    "force_sensor_thumb", "force_sensor_index", "force_sensor_middle",
-                    "force_sensor_ring", "force_sensor_pinky"};
+                static constexpr const char *domains[]{"force_sensor_thumb", "force_sensor_index",
+                                                       "force_sensor_middle", "force_sensor_ring",
+                                                       "force_sensor_pinky"};
                 progress.updates.emplace_back(domains[finger], readers[finger].value);
                 published[finger] = true;
             }
             if (std::all_of(published.begin(), published.end(), [](bool b) { return b; })) {
                 progress.kind = common::ProgressKind::complete;
-                progress.value = AllFingersData{readers[0].value, readers[1].value, readers[2].value, readers[3].value,
-                                               readers[4].value, profile.type};
+                progress.value = AllFingersData{readers[0].value, readers[1].value, readers[2].value,
+                                                readers[3].value, readers[4].value, profile.type};
             }
             return progress;
         };

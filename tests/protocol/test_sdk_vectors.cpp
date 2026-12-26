@@ -9,7 +9,9 @@ using linkerbot::hand::protocol::ProgressKind;
 TEST_CASE("Raw vectors preserve reserved slots, packet order and device byte extremes", "[protocol]") {
     for (uint8_t code : {0x41, 0x49, 0x51, 0x59, 0x61, 1, 2, 5, 0x33, 0x35, 0x87}) {
         classic::Bytes input(classic::finger_parts(code) ? 16 : 10);
-        for (size_t i = 0; i < input.size(); ++i) input[i] = 255 - i;
+        for (size_t i = 0; i < input.size(); ++i) {
+            input[i] = 255 - i;
+        }
         auto frames = classic::write_vector(0x28, code, input);
         auto read = classic::read_vector(0x28, code);
         if (input.size() == 16) {
@@ -18,8 +20,9 @@ TEST_CASE("Raw vectors preserve reserved slots, packet order and device byte ext
         }
         auto duplicate = frames.back();
         REQUIRE(read.consume(duplicate).kind == ProgressKind::pending);
-        for (size_t i = frames.size() - 1; i > 0; --i)
+        for (size_t i = frames.size() - 1; i > 0; --i) {
             CHECK(read.consume(frames[i]).kind == ProgressKind::pending);
+        }
         auto result = read.consume(frames.front());
         REQUIRE(result.kind == ProgressKind::complete);
         CHECK(std::any_cast<classic::Bytes>(result.value) == input);

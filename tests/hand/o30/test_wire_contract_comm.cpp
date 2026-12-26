@@ -132,7 +132,8 @@ TEST_CASE("comm: O30i ignores unrelated malformed frames and wrong transport fla
     REQUIRE(h.hand->angle.get_blocking().angles.to_raw() == o30_comm::filled_u8(42));
 }
 
-TEST_CASE("comm: O30 duplicate identity fragments are accepted only when bytes agree", "[comm][o30][alignment][client]") {
+TEST_CASE("comm: O30 duplicate identity fragments are accepted only when bytes agree",
+          "[comm][o30][alignment][client]") {
     const auto conflict = GENERATE(false, true);
     protocol::RangeResponse response(1, 0x41, 0, 72, false, false);
     const auto first = o30_comm::hop_reply(0x401, 0x41, false, 0, std::vector<uint8_t>(61, 1));

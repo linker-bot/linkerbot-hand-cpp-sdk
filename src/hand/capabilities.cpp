@@ -308,8 +308,8 @@ namespace linkerbot::hand {
     std::string serialize_capabilities(const DeviceCapabilities &capabilities) {
         std::ostringstream out;
         out << std::setprecision(17) << "{\"schema_version\":{\"major\":" << capabilities.schema_version.major
-            << ",\"minor\":" << capabilities.schema_version.minor
-            << "},\"model\":" << quote(capabilities.model == Model::kUnknown ? "unknown" : model_spelling(capabilities.model))
+            << ",\"minor\":" << capabilities.schema_version.minor << "},\"model\":"
+            << quote(capabilities.model == Model::kUnknown ? "unknown" : model_spelling(capabilities.model))
             << ",\"side\":" << quote(side_name(capabilities.side))
             << ",\"transport\":{\"kind\":" << static_cast<unsigned>(capabilities.transport.kind) << ",\"request_id\":";
         if (capabilities.transport.request_id) {

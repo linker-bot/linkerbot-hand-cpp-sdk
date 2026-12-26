@@ -62,7 +62,6 @@ namespace linkerbot::hand::unified_detail {
     [[nodiscard]] CommandOutcome operate_device(l30::L30 &device, DeviceOperation operation,
                                                 std::chrono::milliseconds timeout);
 
-
     [[nodiscard]] AngleSample angle_sample(const l6::AngleData &data, const DeviceCapabilities &capabilities);
     [[nodiscard]] AngleSample angle_sample(const o6::AngleData &data, const DeviceCapabilities &capabilities);
     [[nodiscard]] AngleSample angle_sample(const l20lite::AngleData &data, const DeviceCapabilities &capabilities);

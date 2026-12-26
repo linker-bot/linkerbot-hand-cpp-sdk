@@ -88,8 +88,9 @@ namespace {
                 for (uint8_t chunk = 0; chunk < chunk_count; ++chunk) {
                     Message reply{};
                     reply.id = 0x28U;
-                    reply.dlc = offset_fragments && chunk == 3 && code.size() < 24 ?
-                        static_cast<uint8_t>(2 + code.size() - 18) : 8;
+                    reply.dlc = offset_fragments && chunk == 3 && code.size() < 24
+                                    ? static_cast<uint8_t>(2 + code.size() - 18)
+                                    : 8;
                     reply.data[0] = 0xC0;
                     reply.data[1] = offset_fragments ? static_cast<uint8_t>(chunk * 6) : chunk;
                     for (size_t index = 0; index < 6; ++index) {
@@ -117,7 +118,9 @@ namespace {
             return replies;
         };
         transport->on_request(0x28U, handler);
-        if (broadcast) transport->on_request(0xffU, std::move(handler));
+        if (broadcast) {
+            transport->on_request(0xffU, std::move(handler));
+        }
     }
 
     void install_l30(FakeTransport *transport, bool collision = false, uint8_t node = 1) {
@@ -211,10 +214,14 @@ TEST_CASE("L30 discovery verifies the torque variant and checks the shared write
     SECTION("torque variant alone") {}
     SECTION("legacy peer lies outside the requested node filter") { overlap = true; }
     SocketCANDiscoverySource source{
-        [] { return std::vector{DiscoveryChannel{"fake-socketcan", "can0", TransportKind::kCanFd, {}, {}, false, true}}; },
+        [] {
+            return std::vector{DiscoveryChannel{"fake-socketcan", "can0", TransportKind::kCanFd, {}, {}, false, true}};
+        },
         [overlap](const std::string &, TransportKind) {
             auto io = std::make_unique<FakeTransport>();
-            if (overlap) install_l30(io.get(), false, 16);
+            if (overlap) {
+                install_l30(io.get(), false, 16);
+            }
             const auto reply = [&](uint8_t command, const torque::Bytes &payload) {
                 io->on_request(torque::request_id(2, command, false), [payload](const Message &request) {
                     Message frame{};
@@ -261,12 +268,12 @@ TEST_CASE("L30 rechecks a conflicting write address on recovery", "[discovery][s
     HandDevice device(config, [&] {
         auto io = std::make_unique<FakeTransport>();
         install_l30(io.get(), false, 16);
-        io->on_request(l30_comm::query_id(protocol::kSubPosition, 16),
-                       l30_comm::i16_handler(l30_comm::filled_i16(50)));
-        io->on_request(l30_comm::query_id(protocol::kSubFault, 16),
-                       l30_comm::u8_handler(l30_comm::filled_u8(0)));
+        io->on_request(l30_comm::query_id(protocol::kSubPosition, 16), l30_comm::i16_handler(l30_comm::filled_i16(50)));
+        io->on_request(l30_comm::query_id(protocol::kSubFault, 16), l30_comm::u8_handler(l30_comm::filled_u8(0)));
         io->on_request(torque::request_id(2, torque::kAddress, false), [&](const Message &request) {
-            if (!peer_installed.load()) return std::vector<Message>{};
+            if (!peer_installed.load()) {
+                return std::vector<Message>{};
+            }
             auto reply = request;
             reply.id |= torque::kResponseBit;
             // Any reply on the peer's exact identity route proves a conflict.

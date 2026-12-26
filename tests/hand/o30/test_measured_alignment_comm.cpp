@@ -55,8 +55,9 @@ TEST_CASE("comm: O30i percentage writes and reads isolate all twenty measured ax
         h.hand->angle.set_angles_percent(target);
     }
     auto expected = std::vector<uint8_t>(25, 128);
-    for (const auto gap : {1, 2, 3, 4, 15})
+    for (const auto gap : {1, 2, 3, 4, 15}) {
         expected[gap] = 0;
+    }
     expected[slots[joint]] = raw;
     REQUIRE(h.hop->objects.at({0x01, false}) == expected);
     REQUIRE(h.hop->writes.size() == 1);

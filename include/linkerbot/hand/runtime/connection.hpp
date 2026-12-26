@@ -14,8 +14,9 @@ namespace linkerbot::hand::runtime {
         using Semantic = TelemetrySemantic;
         if (model == Model::kO30 || (hop && model != Model::kUnknown)) {
             std::vector<Semantic> result{Semantic::kAngles, Semantic::kFaults, Semantic::kStallDetectionTimes};
-            if (thresholds && model != Model::kO30)
+            if (thresholds && model != Model::kO30) {
                 result.push_back(Semantic::kStallThresholds);
+            }
             result.push_back(Semantic::kStallHoldCurrents);
             return result;
         }
@@ -52,22 +53,26 @@ namespace linkerbot::hand::runtime {
         bool active(uint64_t generation) const noexcept { return ready() && generation_ == generation; }
 
         void begin_open() noexcept {
-            if (closing())
+            if (closing()) {
                 phase_ = Phase::kInactive;
+            }
         }
         void begin_close() noexcept { phase_ = Phase::kClosing; }
         void stop_admission() noexcept {
-            if (admitting())
+            if (admitting()) {
                 phase_ = Phase::kDraining;
+            }
         }
         void invalidate() noexcept {
-            if (!closing())
+            if (!closing()) {
                 phase_ = Phase::kInactive;
+            }
         }
         uint64_t next_generation() const noexcept { return generation_ + 1; }
         bool commit() noexcept {
-            if (closing())
+            if (closing()) {
                 return false;
+            }
             ++generation_;
             phase_ = Phase::kReady;
             return true;

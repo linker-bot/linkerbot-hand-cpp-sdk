@@ -1,5 +1,5 @@
-#include "hand/support/optional_value.hpp"
 #include "hand/support/force_value_assert.hpp"
+#include "hand/support/optional_value.hpp"
 #include "hop_fixture.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <future>
@@ -166,8 +166,8 @@ TEST_CASE("L6 HOP descriptor touch supports aliases reserved data and all banks"
     REQUIRE(linkerbot::hand::force_test_support::force_values_equal(sample.field("fds")->raw[1], {45}));
     REQUIRE(linkerbot::hand::force_test_support::force_values_equal(sample.field("fn")->raw[0], {1, 2, 3, 4}));
     REQUIRE(test_support::require_value(sample.field("fn")->raw[4]).size() == 260);
-    REQUIRE(linkerbot::hand::force_test_support::force_points_equal(
-        sample.field("xyz")->raw[3], std::vector<std::array<double, 3>>{{1, 2, 3}}));
+    REQUIRE(linkerbot::hand::force_test_support::force_points_equal(sample.field("xyz")->raw[3],
+                                                                    std::vector<std::array<double, 3>>{{1, 2, 3}}));
     const auto sent = fake->sent();
     REQUIRE(std::any_of(sent.begin(), sent.end(), [](const auto &req) { return req.data[0] == 0x34; }));
     for (const auto &req : sent) {

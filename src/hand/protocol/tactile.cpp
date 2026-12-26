@@ -125,8 +125,13 @@ namespace linkerbot::hand::protocol::hop {
                 }
             }
         };
-        if (data.sensors.empty()) decode({data.info, data.payload, data.timestamp});
-        else for (const auto &reading : data.sensors) decode(reading);
+        if (data.sensors.empty()) {
+            decode({data.info, data.payload, data.timestamp});
+        } else {
+            for (const auto &reading : data.sensors) {
+                decode(reading);
+            }
+        }
         for (const auto name : kForceFields) {
             ForceFieldSample field;
             field.name = name;
@@ -147,8 +152,8 @@ namespace linkerbot::hand::protocol::hop {
                     if (semantic != name) {
                         continue;
                     }
-                    const bool integer_encoding = !quantity.encoding.empty() &&
-                                                  (quantity.encoding.front() == 'U' || quantity.encoding.front() == 'I');
+                    const bool integer_encoding = !quantity.encoding.empty() && (quantity.encoding.front() == 'U' ||
+                                                                                 quantity.encoding.front() == 'I');
                     for (const auto value : quantity.values) {
                         values.emplace_back(integer_encoding ? ForceScalar{static_cast<int64_t>(value)}
                                                              : ForceScalar{value});
@@ -164,7 +169,9 @@ namespace linkerbot::hand::protocol::hop {
                     if (!found) {
                         field.raw.emplace_back(std::nullopt);
                     } else {
-                        if (values.size() % 3 != 0) throw ProtocolError("incomplete xyz tactile point");
+                        if (values.size() % 3 != 0) {
+                            throw ProtocolError("incomplete xyz tactile point");
+                        }
                         std::vector<ForceValue> points;
                         points.reserve(values.size() / 3);
                         for (size_t j = 0; j < values.size(); j += 3) {
@@ -185,14 +192,16 @@ namespace linkerbot::hand::protocol::hop {
                     }
                 }
                 field.encodings.push_back(found ? std::optional<std::string>{encoding} : std::nullopt);
-                const bool force = name == "fn" || name == "fns" || name == "ft" || name == "fts" ||
-                                   name == "xyz" || name == "xs" || name == "ys" || name == "zs" ||
-                                   name == "x" || name == "y" || name == "z";
-                if (found && name == "t")
+                const bool force = name == "fn" || name == "fns" || name == "ft" || name == "fts" || name == "xyz" ||
+                                   name == "xs" || name == "ys" || name == "zs" || name == "x" || name == "y" ||
+                                   name == "z";
+                if (found && name == "t") {
                     field.units.emplace_back("degC");
-                else
+                } else {
                     field.units.push_back(found && force && !sensor.unit.empty()
-                                              ? std::optional<std::string>{sensor.unit} : std::nullopt);
+                                              ? std::optional<std::string>{sensor.unit}
+                                              : std::nullopt);
+                }
             }
             if (present) {
                 result.fields.push_back(std::move(field));

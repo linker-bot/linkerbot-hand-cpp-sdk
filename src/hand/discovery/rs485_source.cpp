@@ -1,10 +1,10 @@
-#include <linkerbot/hand/discovery.hpp>
 #include <algorithm>
+#include <linkerbot/hand/discovery.hpp>
 
 #ifdef LINKERBOT_HAND_HAS_RTU
+#include "../unified/detail/modbus_session.hpp"
 #include <linkerbot/hand/protocol/modbus_discovery.hpp>
 #include <linkerbot/modbus/rtu.hpp>
-#include "../unified/detail/modbus_session.hpp"
 #include <set>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -28,17 +28,19 @@ namespace linkerbot::hand {
                 std::string value(names.data() + i);
                 i += value.size() + 1;
                 if (value.size() > 3 && value.compare(0, 3, "COM") == 0 &&
-                    value.find_first_not_of("0123456789", 3) == std::string::npos)
+                    value.find_first_not_of("0123456789", 3) == std::string::npos) {
                     ports.emplace_back(std::move(value));
+                }
             }
 #elif defined(__linux__)
             std::error_code error;
             for (const auto &entry : std::filesystem::directory_iterator("/sys/class/tty", error)) {
                 const auto name = entry.path().filename().string();
-                if ((name.rfind("ttyUSB", 0) == 0 || name.rfind("ttyACM", 0) == 0 ||
-                     name.rfind("ttyS", 0) == 0 || name.rfind("ttyAMA", 0) == 0) &&
-                    std::filesystem::exists(entry.path() / "device/driver", error))
+                if ((name.rfind("ttyUSB", 0) == 0 || name.rfind("ttyACM", 0) == 0 || name.rfind("ttyS", 0) == 0 ||
+                     name.rfind("ttyAMA", 0) == 0) &&
+                    std::filesystem::exists(entry.path() / "device/driver", error)) {
                     ports.push_back("/dev/" + name);
+                }
             }
 #endif
             std::sort(ports.begin(), ports.end());
@@ -50,8 +52,9 @@ namespace linkerbot::hand {
 
     DiscoveryReport RS485DiscoverySource::scan(const DiscoveryConfig &config) {
         if (!config.backends.empty() &&
-            std::find(config.backends.begin(), config.backends.end(), "rs485") == config.backends.end())
+            std::find(config.backends.begin(), config.backends.end(), "rs485") == config.backends.end()) {
             return {};
+        }
 #ifdef LINKERBOT_HAND_HAS_RTU
         const auto started = Clock::now();
         const auto deadline = started + config.total_timeout;
@@ -60,7 +63,9 @@ namespace linkerbot::hand {
         auto serial = config.rs485.line.value_or(HandRS485Config{});
         serial.baudrate = config.rs485.baudrate;
         serial.matrix_size.reset();
-        if (!serial.late_response_guard) serial.late_response_guard = std::chrono::milliseconds(200);
+        if (!serial.late_response_guard) {
+            serial.late_response_guard = std::chrono::milliseconds(200);
+        }
         std::set<std::string> seen;
         std::vector<DiscoveryChannel> channels;
         std::vector<DiscoveryCandidate> candidates;
@@ -69,17 +74,21 @@ namespace linkerbot::hand {
             const auto name = "rs485:" + port;
             if (!config.channels.empty() &&
                 std::none_of(config.channels.begin(), config.channels.end(),
-                             [&](const auto &value) { return value == port || value == name; }))
+                             [&](const auto &value) { return value == port || value == name; })) {
                 continue;
+            }
             std::error_code error;
             const auto physical = std::filesystem::canonical(port, error);
-            if (!seen.insert(error ? port : physical.string()).second)
+            if (!seen.insert(error ? port : physical.string()).second) {
                 continue;
-            channels.emplace_back("rs485", name, port, TransportKind::kRs485, config.rs485.baudrate,
-                                  std::nullopt, false, false);
+            }
+            channels.emplace_back("rs485", name, port, TransportKind::kRs485, config.rs485.baudrate, std::nullopt,
+                                  false, false);
         }
         for (const auto &channel : channels) {
-            if (Clock::now() >= deadline) break;
+            if (Clock::now() >= deadline) {
+                break;
+            }
             const auto &name = channel.name();
             const auto &port = channel.native_name();
             try {
@@ -93,23 +102,27 @@ namespace linkerbot::hand {
                 limits.deadline = deadline;
                 limits.acquire_timeout = serial.acquire_timeout.value_or(std::chrono::seconds(1));
                 limits.send_timeout = config.send_timeout;
-                if (serial.send_timeout)
+                if (serial.send_timeout) {
                     limits.send_timeout = std::min(*limits.send_timeout, *serial.send_timeout);
+                }
                 limits.response_timeout = config.response_timeout;
                 const DiscoveryTransportSpec recipe(name, port, serial);
-                modbus::discover(units,
+                modbus::discover(
+                    units,
                     [&](auto unit, const auto &request) -> std::optional<modbus::Words> {
                         linkerbot::modbus::Client client(line, unit);
                         try {
                             return request.function == 4
-                                ? client.read_input_registers(request.address, request.count, limits)
-                                : client.read_holding_registers(request.address, request.count, limits);
+                                       ? client.read_input_registers(request.address, request.count, limits)
+                                       : client.read_holding_registers(request.address, request.count, limits);
                         } catch (const linkerbot::modbus::ResponseTimeout &) {
                             return std::nullopt;
                         } catch (const linkerbot::modbus::ExceptionResponse &) {
                             return std::nullopt;
                         } catch (const linkerbot::serial::TimeoutError &) {
-                            if (Clock::now() >= deadline) return std::nullopt;
+                            if (Clock::now() >= deadline) {
+                                return std::nullopt;
+                            }
                             throw;
                         }
                     },
@@ -119,12 +132,17 @@ namespace linkerbot::hand {
                         if (matches.size() != 1) {
                             std::string names;
                             for (const auto &match : matches) {
-                                if (!names.empty()) names += ", ";
+                                if (!names.empty()) {
+                                    names += ", ";
+                                }
                                 names += model_spelling(match.model);
                             }
-                            candidates.emplace_back(channel, TransportKind::kRs485, address, DiscoveryStatus::kPartial,
-                                DeviceIdentity{}, recipe, std::nullopt, std::vector<DiscoveryProblem>{
-                                    {"ambiguous_modbus_profile", "endpoint matches multiple Modbus identity layouts: " + names}});
+                            candidates.emplace_back(
+                                channel, TransportKind::kRs485, address, DiscoveryStatus::kPartial, DeviceIdentity{},
+                                recipe, std::nullopt,
+                                std::vector<DiscoveryProblem>{
+                                    {"ambiguous_modbus_profile",
+                                     "endpoint matches multiple Modbus identity layouts: " + names}});
                             return;
                         }
                         const auto &match = matches.front();
@@ -142,12 +160,16 @@ namespace linkerbot::hand {
                                       "probe_modbus_identity", port);
             }
         }
-        if (Clock::now() >= deadline)
+        if (Clock::now() >= deadline) {
             failures.emplace_back("scan", "timeout", "RS485 discovery total time budget exhausted");
+        }
         return {std::move(channels), std::move(candidates), std::move(failures), Clock::now() - started};
 #else
-        return {{}, {}, {DiscoveryFailure{"enumerate", "unsupported_protocol",
-            "Hand C++ was built without Modbus RTU", {}, "rs485"}}, {}};
+        return {{},
+                {},
+                {DiscoveryFailure{
+                    "enumerate", "unsupported_protocol", "Hand C++ was built without Modbus RTU", {}, "rs485"}},
+                {}};
 #endif
     }
 } // namespace linkerbot::hand

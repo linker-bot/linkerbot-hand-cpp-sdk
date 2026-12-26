@@ -1,6 +1,6 @@
-#include "detail/common.hpp"
 #include "detail/python_state.hpp"
 #include "detail/cached_snapshot.hpp"
+#include "detail/common.hpp"
 #include "detail/force.hpp"
 #include "detail/freshness.hpp"
 #include "detail/python_transactions.hpp"
@@ -83,10 +83,12 @@ namespace linkerbot::hand::unified_detail {
         }
     }
     std::string PythonState::domain(S semantic) const {
-        if (config_.rs485)
+        if (config_.rs485) {
             return "rtu/" + std::to_string(static_cast<unsigned>(semantic));
-        if (uses_object_device(config_))
+        }
+        if (uses_object_device(config_)) {
             return "object/" + std::to_string(static_cast<unsigned>(semantic));
+        }
         if (config_.model == Model::kL20Lite && force_scalar(semantic)) {
             return "python/" + std::string(python_polling_domain(semantic));
         }
@@ -303,8 +305,7 @@ namespace linkerbot::hand::unified_detail {
     void PythonState::read_failed(S semantic, bool sent, const HandError &error, bool polling,
                                   std::optional<uint64_t> revision) {
         const std::lock_guard<std::mutex> lock(mutex_);
-        if (polling && error.code() != ErrorCode::kUnsupportedOperation &&
-            (!revision || *revision == plan_sequence_)) {
+        if (polling && error.code() != ErrorCode::kUnsupportedOperation && (!revision || *revision == plan_sequence_)) {
             if (auto poll = polls_.find(semantic); poll != polls_.end()) {
                 auto &state = poll->second;
                 ++state.timeouts;
@@ -318,10 +319,11 @@ namespace linkerbot::hand::unified_detail {
             return;
         }
         const auto status = error.context().native_status.value_or(0);
-        const bool absent_hop_sensors = semantic == S::kForce && uses_object_device(config_) &&
-                                        error.code() == ErrorCode::kUnsupportedOperation;
+        const bool absent_hop_sensors =
+            semantic == S::kForce && uses_object_device(config_) && error.code() == ErrorCode::kUnsupportedOperation;
         const bool unsupported_o30_request = config_.model == Model::kO30 && semantic == S::kForce &&
-                                             error.code() == ErrorCode::kProtocol && (status & 0x03) && !(status & ~0x23);
+                                             error.code() == ErrorCode::kProtocol && (status & 0x03) &&
+                                             !(status & ~0x23);
         if (absent_hop_sensors || unsupported_o30_request || error.code() == ErrorCode::kUnsupportedFirmware ||
             ((error.code() == ErrorCode::kTimeout || error.code() == ErrorCode::kProtocol) &&
              ++failures_[semantic] >= 3)) {
@@ -414,8 +416,7 @@ namespace linkerbot::hand::unified_detail {
         auto selected = polls_.end();
         runtime::DuePoll<runtime::Deadline, S> due{now};
         for (auto it = polls_.begin(); it != polls_.end(); ++it) {
-            if ((!only || it->first == *only) && it->second.enabled &&
-                due.consider(it->second.next, it->first)) {
+            if ((!only || it->first == *only) && it->second.enabled && due.consider(it->second.next, it->first)) {
                 selected = it;
             }
         }
@@ -462,8 +463,9 @@ namespace linkerbot::hand::unified_detail {
                     const auto &state = found->second;
                     channel.polling_active = state.enabled;
                     channel.polling_paused = state.paused;
-                    channel.requested_hz =
-                        (state.enabled || state.paused) ? 1'000'000.0 / static_cast<double>(state.channel.interval.count()) : 0;
+                    channel.requested_hz = (state.enabled || state.paused)
+                                               ? 1'000'000.0 / static_cast<double>(state.channel.interval.count())
+                                               : 0;
                     const auto seconds = std::chrono::duration<double>(now - state.started).count();
                     channel.achieved_hz = seconds > 0 ? static_cast<double>(state.feedback) / seconds : 0;
                     channel.completed_reads = state.reads;
@@ -625,8 +627,9 @@ namespace linkerbot::hand::unified_detail {
                     std::vector<bool>{semantic != TelemetrySemantic::kForceFds || value <= 127});
             }
             if (std::all_of(sample.valid_values.begin(), sample.valid_values.end(),
-                            [](const auto &mask) { return mask && mask->front(); }))
+                            [](const auto &mask) { return mask && mask->front(); })) {
                 sample.valid_values.clear();
+            }
             result.fields.push_back(std::move(sample));
             return protocol::Progress::complete(std::move(result));
         };

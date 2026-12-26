@@ -216,11 +216,11 @@ namespace linkerbot::hand::detail {
         return result;
     }
 
-    template <typename Runtime> [[nodiscard]] auto hop_can_exchange(Runtime &runtime, uint32_t request_id,
-                                                                     bool brs = false) {
+    template <typename Runtime>
+    [[nodiscard]] auto hop_can_exchange(Runtime &runtime, uint32_t request_id, bool brs = false) {
         return [&runtime, request_id, brs](bool send_is_fd, uint8_t mi, uint8_t si, uint8_t edl,
-                                      const std::vector<uint8_t> &payload, bool rts, bool accept_either_format,
-                                      bool configuration_write, runtime::Deadline deadline) {
+                                           const std::vector<uint8_t> &payload, bool rts, bool accept_either_format,
+                                           bool configuration_write, runtime::Deadline deadline) {
             return exchange_hop_frame(runtime, request_id, send_is_fd, mi, si, edl, payload, rts, accept_either_format,
                                       configuration_write, deadline, brs);
         };
@@ -240,8 +240,8 @@ namespace linkerbot::hand::detail {
 
     [[nodiscard]] inline HopCanModeSwitchResult
     set_hop_can_interface_mode_blocking(runtime::DeviceRuntime &runtime, uint32_t request_id, bool wire_is_fd,
-                                        HopCanInterfaceMode mode, bool save_to_flash,
-                                        std::chrono::milliseconds timeout, bool brs = false) {
+                                        HopCanInterfaceMode mode, bool save_to_flash, std::chrono::milliseconds timeout,
+                                        bool brs = false) {
         if (timeout.count() <= 0) {
             throw ValidationError("CAN configuration timeout must be positive");
         }

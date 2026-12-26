@@ -76,8 +76,9 @@ namespace linkerbot::hand {
                 std::string message = "expected factory model ";
                 bool first = true;
                 for (auto expected : expected_models) {
-                    if (!first)
+                    if (!first) {
                         message += " or ";
+                    }
                     first = false;
                     message += expected;
                 }
@@ -92,12 +93,13 @@ namespace linkerbot::hand {
                 throw IdentityMismatchError("factory product code side does not match the configured endpoint");
             }
             const auto field = [&](size_t index, bool uppercase) -> std::optional<std::string> {
-                if (index >= parts.size() || parts[index].empty())
+                if (index >= parts.size() || parts[index].empty()) {
                     return std::nullopt;
+                }
                 return uppercase ? identity_detail::upper(parts[index]) : parts[index];
             };
-            return {trim(product_code), parts[0], parts[2], side, parts[1],
-                    field(4, true), field(5, false), field(6, true)};
+            return {trim(product_code), parts[0],       parts[2],        side,
+                    parts[1],           field(4, true), field(5, false), field(6, true)};
         }
     }
 

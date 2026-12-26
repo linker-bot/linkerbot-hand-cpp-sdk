@@ -116,8 +116,9 @@ namespace linkerbot::hand {
               shared_session_(std::move(shared_session)), attached_device_(std::move(attached_device)),
               rebind_(std::move(rebind)), expected_identity_(std::move(expected_identity)) {
             unified_detail::resolve_defaults(config_);
-            if (config_.rs485 && (transport_factory_ || shared_session_))
+            if (config_.rs485 && (transport_factory_ || shared_session_)) {
                 throw ValidationError("RS485 requires a serial port or RTU session; CAN transports cannot be used");
+            }
             unified_detail::validate_config(config_);
             declared_capabilities_ = declared_capabilities(config_);
             cached_snapshot_ = unified_detail::initial_cached_snapshot(declared_capabilities_);
@@ -170,7 +171,9 @@ namespace linkerbot::hand {
         }
 
         void stop_reconnect() {
-            if (!reconnect_worker_.joinable()) return;
+            if (!reconnect_worker_.joinable()) {
+                return;
+            }
             {
                 const std::lock_guard lock(mutex_);
                 reconnect_stop_ = true;
@@ -187,7 +190,9 @@ namespace linkerbot::hand {
             const auto tick = std::min(config_.reconnect_initial_delay, milliseconds{50});
             std::unique_lock lock(mutex_);
             while (!reconnect_stop_) {
-                if (!attempts.due && reconnect_cv_.wait_for(lock, tick, [&] { return reconnect_stop_; })) break;
+                if (!attempts.due && reconnect_cv_.wait_for(lock, tick, [&] { return reconnect_stop_; })) {
+                    break;
+                }
                 if (reconnect_blocked_ || !backend_ || (state_ != State::kReady && state_ != State::kFaulted)) {
                     attempts.finish(now(), true, false, 0);
                     continue;
@@ -211,21 +216,27 @@ namespace linkerbot::hand {
                     attempts.finish(now(), true, false, 0);
                     continue;
                 }
-                if (!attempts.due) attempts.disconnected(now(), false);
+                if (!attempts.due) {
+                    attempts.disconnected(now(), false);
+                }
                 const auto remaining = duration<double>(attempts.due.value_or(now()) - now());
-                if (reconnect_cv_.wait_for(lock, remaining, [&] { return reconnect_stop_ || generation_ != generation; }) ||
+                if (reconnect_cv_.wait_for(lock, remaining,
+                                           [&] { return reconnect_stop_ || generation_ != generation; }) ||
                     reconnect_blocked_) {
                     attempts.finish(now(), true, false, 0);
                     continue;
                 }
                 lock.unlock();
                 auto owner = weak.lock();
-                if (!owner) return;
+                if (!owner) {
+                    return;
+                }
                 attempts.begin(now(), seconds(config_.recovery_timeout), false);
                 try {
                     const auto deadline = runtime::deadline_after(config_.recovery_timeout);
-                    lifecycle(owner, "recover", [owner, deadline] { owner->recover_backend(deadline); },
-                              config_.recovery_timeout, generation);
+                    lifecycle(
+                        owner, "recover", [owner, deadline] { owner->recover_backend(deadline); },
+                        config_.recovery_timeout, generation);
                     attempts.finish(now(), true, false, 0);
                 } catch (const HandError &error) {
                     const auto code = error.code();
@@ -234,7 +245,9 @@ namespace linkerbot::hand {
                                            code == ErrorCode::kQueueFull;
                     if (!transient) {
                         const std::lock_guard guard(mutex_);
-                        if (generation_ <= generation + 1) reconnect_blocked_ = true;
+                        if (generation_ <= generation + 1) {
+                            reconnect_blocked_ = true;
+                        }
                     }
                     attempts.finish(now(), false, transient, seconds(config_.reconnect_max_delay));
                 } catch (...) {
@@ -286,7 +299,9 @@ namespace linkerbot::hand {
                 }
                 reconnect_stop_ = true;
                 reconnect_cv_.notify_all();
-                if (rtu_recovery_cancel_) rtu_recovery_cancel_->cancel();
+                if (rtu_recovery_cancel_) {
+                    rtu_recovery_cancel_->cancel();
+                }
                 invalidate_commands("close");
                 ++generation_;
                 state_.store(State::kClosing, std::memory_order_release);
@@ -301,7 +316,9 @@ namespace linkerbot::hand {
                 const std::lock_guard<std::mutex> lock(mutex_);
                 context = {operation, unified_detail::model_name(config_.model), {}, generation_};
                 if (state_ != State::kClosed) {
-                    if (rtu_recovery_cancel_) rtu_recovery_cancel_->cancel();
+                    if (rtu_recovery_cancel_) {
+                        rtu_recovery_cancel_->cancel();
+                    }
                     invalidate_commands(operation);
                     ++generation_;
                     state_.store(State::kFaulted, std::memory_order_release);
@@ -329,7 +346,9 @@ namespace linkerbot::hand {
             if (retry_generation) {
                 // A close holds this lock until its worker has joined the
                 // monitor. Never wait behind it or repeat a manual recovery.
-                if (!lock.try_lock() || generation_ != *retry_generation) return;
+                if (!lock.try_lock() || generation_ != *retry_generation) {
+                    return;
+                }
             } else if (!lock.try_lock_until(deadline)) {
                 expired();
             }
@@ -405,8 +424,9 @@ namespace linkerbot::hand {
             if (rebind_) {
                 rebind = [this](const auto &old, uint64_t generation, runtime::Deadline deadline) {
                     auto next = rebind_(old, generation, std::min(deadline, rebind_deadline_));
-                    if (next && next->channel_session() == shared_session_)
+                    if (next && next->channel_session() == shared_session_) {
                         attached_device_ = next;
+                    }
                     return next;
                 };
             }
@@ -584,8 +604,9 @@ namespace linkerbot::hand {
         void project_public_health(HandHealth &health, State state) const {
             // A failed physical route can precede the next recovery attempt.
             // Do not mask it as connected while the facade is still open.
-            if (state == State::kReady && health.connection_state == ConnectionState::kFaulted)
+            if (state == State::kReady && health.connection_state == ConnectionState::kFaulted) {
                 state = State::kFaulted;
+            }
             project_health(health, state);
             if (config_.runtime_behavior == RuntimeBehavior::kPython) {
                 if (health.channels.empty()) {
@@ -710,8 +731,9 @@ namespace linkerbot::hand {
         bool fault_identity_refresh(uint64_t generation, const HandError &error) {
             {
                 const std::lock_guard<std::mutex> lock(mutex_);
-                if (generation != generation_ || state_ != State::kReady)
+                if (generation != generation_ || state_ != State::kReady) {
                     return false;
+                }
                 invalidate_commands("refresh_device_info");
                 ++generation_;
                 state_.store(State::kFaulted, std::memory_order_release);
@@ -719,14 +741,14 @@ namespace linkerbot::hand {
                 identity_.reset();
                 verified_capabilities_.reset();
                 reconnect_blocked_ = error.code() == ErrorCode::kIdentityMismatch;
-                if (reconnect_blocked_ || !config_.auto_reconnect)
+                if (reconnect_blocked_ || !config_.auto_reconnect) {
                     polling_plan_.reset();
-                refresh_error_ =
-                    ErrorInfo{error.code(), error.what(),
-                              error.code() == ErrorCode::kIdentityMismatch ? "IdentityMismatchError"
-                              : error.code() == ErrorCode::kTransport      ? "TransportError"
-                                                                           : "DeviceNotReadyError",
-                              error.context()};
+                }
+                refresh_error_ = ErrorInfo{error.code(), error.what(),
+                                           error.code() == ErrorCode::kIdentityMismatch ? "IdentityMismatchError"
+                                           : error.code() == ErrorCode::kTransport      ? "TransportError"
+                                                                                        : "DeviceNotReadyError",
+                                           error.context()};
             }
             snapshot_cv_.notify_all();
             stream_cv_.notify_all();
@@ -766,8 +788,7 @@ namespace linkerbot::hand {
         [[nodiscard]] CommandHandle enqueue_operation(DeviceOperation operation, std::chrono::milliseconds timeout,
                                                       const char *name) {
             const auto context = capture(name);
-            if (config_.runtime_behavior == RuntimeBehavior::kPython &&
-                operation == DeviceOperation::kSaveParameters &&
+            if (config_.runtime_behavior == RuntimeBehavior::kPython && operation == DeviceOperation::kSaveParameters &&
                 context.capabilities.supports(DeviceOperation::kSaveParametersConfirmed)) {
                 operation = DeviceOperation::kSaveParametersConfirmed;
             }
@@ -795,11 +816,13 @@ namespace linkerbot::hand {
             }
             // The L30 torque protocol mandates a 200 ms delay after the disable ACK.
             auto budget = config_.command_timeout;
-            if (config_.l30_protocol == L30Protocol::kTorque && operation == DeviceOperation::kEnable)
+            if (config_.l30_protocol == L30Protocol::kTorque && operation == DeviceOperation::kEnable) {
                 budget += std::chrono::milliseconds{200};
+            }
             if (config_.runtime_behavior == RuntimeBehavior::kPython ||
-                (config_.model == Model::kO30 && operation == DeviceOperation::kClearFaults))
+                (config_.model == Model::kO30 && operation == DeviceOperation::kClearFaults)) {
                 return enqueue_operation(operation, budget, name);
+            }
             auto lease = begin_io(context, name);
             return complete_io(context, name, [&] { return context.backend->operate(operation, budget); });
         }
@@ -926,8 +949,9 @@ namespace linkerbot::hand {
 
     HandDevice::HandDevice(HandDeviceConfig config, std::shared_ptr<transport::DeviceSession> device,
                            RebindSession rebind, std::optional<DeviceIdentity> expected_identity) {
-        if (!device)
+        if (!device) {
             throw ValidationError("HandDevice attached session must not be null");
+        }
         auto session = device->channel_session();
         impl_ = Impl::create(std::move(config), TransportFactory{}, std::move(session), std::move(expected_identity),
                              std::move(device), std::move(rebind));
@@ -986,8 +1010,9 @@ namespace linkerbot::hand {
             // It takes mutex_ before inspecting state, so a thread creation
             // failure cannot expose a ready generation or leak its station.
             impl_->reconnect_blocked_ = impl_->reconnect_stop_ = false;
-            if (impl_->config_.auto_reconnect)
+            if (impl_->config_.auto_reconnect) {
                 impl_->reconnect_worker_ = std::thread(&Impl::watch_connection, impl_.get(), std::weak_ptr{impl_});
+            }
             // Advance the readable generation only after initialization state is installed.
             ++impl_->cache_generation_;
             if (impl_->config_.runtime_behavior == RuntimeBehavior::kPython && impl_->identity_) {
@@ -1009,7 +1034,9 @@ namespace linkerbot::hand {
                     impl_->backend_.reset();
                     impl_->identity_.reset();
                     impl_->verified_capabilities_.reset();
-                    if (!expected) impl_->expected_identity_.reset();
+                    if (!expected) {
+                        impl_->expected_identity_.reset();
+                    }
                     impl_->state_.store(Impl::State::kClosed, std::memory_order_release);
                     if (impl_->python_health_ && impl_->cache_generation_ == 0) {
                         impl_->python_health_->clear();
@@ -1145,7 +1172,9 @@ namespace linkerbot::hand {
         {
             const std::lock_guard<std::mutex> lock(impl_->mutex_);
             impl_->check_context(context, "verify_identity");
-            if (impl_->config_.rs485) restore = impl_->polling_plan_;
+            if (impl_->config_.rs485) {
+                restore = impl_->polling_plan_;
+            }
             impl_->invalidate_commands("verify_identity");
             ++impl_->generation_;
             impl_->state_.store(Impl::State::kOpening, std::memory_order_release);
@@ -1159,20 +1188,25 @@ namespace linkerbot::hand {
             const auto deadline = runtime::deadline_after(timeout);
             // The RTU poller runs outside the facade's I/O barrier. Join it
             // before replacing the cancelled token, and restart only after a match.
-            if (impl_->config_.rs485) context.backend->stop_polling();
+            if (impl_->config_.rs485) {
+                context.backend->stop_polling();
+            }
             if (impl_->config_.runtime_behavior == RuntimeBehavior::kPython) {
                 context.backend->drain_sends(deadline);
             }
             if (impl_->config_.rs485) {
                 const std::lock_guard<std::mutex> lock(impl_->mutex_);
-                if (impl_->generation_ != context.generation + 1)
+                if (impl_->generation_ != context.generation + 1) {
                     throw ClosedError("identity verification interrupted by shutdown");
+                }
                 context.backend->resume_admission();
             } else {
                 context.backend->resume_admission();
             }
             const auto identity_timeout = runtime::remaining(deadline);
-            if (identity_timeout.count() <= 0) throw TimeoutError("identity verification deadline expired");
+            if (identity_timeout.count() <= 0) {
+                throw TimeoutError("identity verification deadline expired");
+            }
             auto identity = context.backend->verify_identity(impl_->config_.side, identity_timeout);
             unified_detail::validate_connection_identity(
                 identity, impl_->config_,
@@ -1185,7 +1219,9 @@ namespace linkerbot::hand {
             if (impl_->generation_ != context.generation + 1) {
                 throw ClosedError("identity verification interrupted by shutdown");
             }
-            if (restore) context.backend->start_polling(*restore);
+            if (restore) {
+                context.backend->start_polling(*restore);
+            }
             impl_->verified_capabilities_ = unified_detail::capabilities_for_identity(identity, &impl_->config_);
             impl_->identity_ = identity;
             impl_->a30_mapping_unverified_ = false;
@@ -1199,13 +1235,16 @@ namespace linkerbot::hand {
                 std::rethrow_exception(original);
             } catch (const IdentityMismatchError &) {
                 mismatch = true;
-            } catch (...) {}
+            } catch (...) {
+            }
             const auto invalidate_identity = [&] {
                 {
                     const std::lock_guard<std::mutex> lock(impl_->mutex_);
                     if (impl_->generation_ == context.generation + 1) {
                         impl_->reconnect_blocked_ = mismatch;
-                        if (mismatch || !impl_->config_.auto_reconnect) impl_->polling_plan_.reset();
+                        if (mismatch || !impl_->config_.auto_reconnect) {
+                            impl_->polling_plan_.reset();
+                        }
                         impl_->state_.store(Impl::State::kFaulted, std::memory_order_release);
                     }
                 }
@@ -1242,18 +1281,23 @@ namespace linkerbot::hand {
 
     std::vector<o30::SensorInfo> HandDevice::get_sensor_info(std::chrono::milliseconds timeout) {
         constexpr const char *operation = "get_sensor_info";
-        if (timeout.count() <= 0)
+        if (timeout.count() <= 0) {
             throw ValidationError("sensor information timeout must be positive");
+        }
         const auto context = impl_->capture(operation);
         auto lease = impl_->begin_io(context, operation);
         return impl_->complete_io(context, operation, [&] {
             const auto *force = context.capabilities.telemetry_channel(TelemetrySemantic::kForce);
-            if (force && (force->raw_encoding == "o30_tactile_descriptor" ||
-                          force->raw_encoding == "hop_tactile_descriptor" || force->projection == "tactile_descriptor"))
+            if (force &&
+                (force->raw_encoding == "o30_tactile_descriptor" || force->raw_encoding == "hop_tactile_descriptor" ||
+                 force->projection == "tactile_descriptor")) {
                 return context.backend->read_sensor_info(timeout);
-            if (!force) return std::vector<o30::SensorInfo>{};
-            const auto current = context.backend->filtered_snapshot(context.capabilities.model,
-                                                                     context.capabilities.side, context.capabilities, false);
+            }
+            if (!force) {
+                return std::vector<o30::SensorInfo>{};
+            }
+            const auto current = context.backend->filtered_snapshot(
+                context.capabilities.model, context.capabilities.side, context.capabilities, false);
             std::vector<o30::SensorInfo> sensors(force->channels.size());
             for (size_t i = 0; i < sensors.size(); ++i) {
                 auto &sensor = sensors[i];
@@ -1268,7 +1312,9 @@ namespace linkerbot::hand {
                 }
                 sensor.maximum_rows = sensor.rows;
                 sensor.maximum_columns = sensor.columns;
-                if (force->raw_unit) sensor.unit = *force->raw_unit;
+                if (force->raw_unit) {
+                    sensor.unit = *force->raw_unit;
+                }
             }
             return sensors;
         });
@@ -1277,26 +1323,29 @@ namespace linkerbot::hand {
     void HandDevice::write_can_configuration(uint8_t si, const std::vector<uint8_t> &payload,
                                              std::chrono::milliseconds timeout) {
         constexpr const char *operation = "write_can_configuration";
-        if (timeout.count() <= 0)
+        if (timeout.count() <= 0) {
             throw ValidationError("CAN configuration timeout must be positive");
+        }
         const bool legacy = impl_->config_.l6_protocol != L6Protocol::kClassic;
         (void)detail::hop_can_write_rts(si, payload.data(), payload.size(), legacy);
         std::exception_ptr error;
         {
             const std::lock_guard<std::timed_mutex> lifecycle(impl_->lifecycle_mutex_);
             const auto context = impl_->capture(operation);
-            if (!context.capabilities.operations.write_can_configuration)
+            if (!context.capabilities.operations.write_can_configuration) {
                 throw UnsupportedOperationError("configured hand does not support CAN configuration writes");
+            }
             auto lease = impl_->begin_io(context, operation);
             {
                 const std::lock_guard<std::mutex> lock(impl_->mutex_);
                 impl_->check_context(context, operation);
-                if (impl_->polling_plan_)
+                if (impl_->polling_plan_) {
                     throw LifecycleError("stop polling before changing CAN ID, BRS or bitrates");
+                }
                 impl_->state_.store(Impl::State::kClosing, std::memory_order_release);
                 impl_->open_.store(false, std::memory_order_release);
-                impl_->scheduler_->invalidate(std::make_exception_ptr(
-                    DeviceNotReadyError("CAN configuration is changing")));
+                impl_->scheduler_->invalidate(
+                    std::make_exception_ptr(DeviceNotReadyError("CAN configuration is changing")));
             }
             try {
                 context.backend->write_can_configuration(si, payload, timeout);
@@ -1308,8 +1357,9 @@ namespace linkerbot::hand {
             impl_->request_close(false);
         }
         close();
-        if (error)
+        if (error) {
             std::rethrow_exception(error);
+        }
     }
 
     HopCanModeSwitchResult HandDevice::set_can_interface_mode(HopCanInterfaceMode mode, bool save_to_flash,
@@ -1355,8 +1405,8 @@ namespace linkerbot::hand {
             const std::lock_guard<std::mutex> lock(impl_->mutex_);
             impl_->check_context(context, "refresh_device_info");
             impl_->a30_mapping_unverified_ = true;
-            impl_->scheduler_->invalidate(std::make_exception_ptr(
-                UnsupportedOperationError("A30 joint mapping is being checked")));
+            impl_->scheduler_->invalidate(
+                std::make_exception_ptr(UnsupportedOperationError("A30 joint mapping is being checked")));
         }
         try {
             auto lease = impl_->begin_io(context, "refresh_device_info");
@@ -1364,7 +1414,8 @@ namespace linkerbot::hand {
                 try {
                     return context.backend->refresh_identity(
                         impl_->config_.side, runtime::remaining(deadline),
-                        [weak = std::weak_ptr{impl_}, generation = context.generation](const IdentityMismatchError &error) {
+                        [weak = std::weak_ptr{impl_},
+                         generation = context.generation](const IdentityMismatchError &error) {
                             const auto owner = weak.lock();
                             return owner && owner->fault_identity_refresh(generation, error);
                         });
@@ -1391,12 +1442,13 @@ namespace linkerbot::hand {
                 identity.meta.connection_generation = impl_->cache_generation_;
             }
             impl_->identity_ = identity;
-            if (checking_mapping) impl_->a30_mapping_unverified_ = false;
+            if (checking_mapping) {
+                impl_->a30_mapping_unverified_ = false;
+            }
             impl_->cached_source_sequence_.reset();
             return identity;
         } catch (const HandError &error) {
-            if (checking_mapping && error.code() == ErrorCode::kTimeout &&
-                context.backend->a30_mapping_verified()) {
+            if (checking_mapping && error.code() == ErrorCode::kTimeout && context.backend->a30_mapping_verified()) {
                 const std::lock_guard<std::mutex> lock(impl_->mutex_);
                 if (context.generation == impl_->generation_ && context.backend == impl_->backend_ &&
                     impl_->state_.load(std::memory_order_acquire) == Impl::State::kReady) {
@@ -1527,21 +1579,24 @@ namespace linkerbot::hand {
     CommandHandle HandDevice::save_parameters() {
         if (impl_->config_.runtime_behavior == RuntimeBehavior::kPython) {
             return impl_->enqueue_operation(DeviceOperation::kSaveParameters,
-                impl_->config_.response_timeout.value_or(std::chrono::milliseconds{200}), "save_parameters");
+                                            impl_->config_.response_timeout.value_or(std::chrono::milliseconds{200}),
+                                            "save_parameters");
         }
         return impl_->operate(DeviceOperation::kSaveParameters, "save_parameters");
     }
     CommandHandle HandDevice::submit_operation(DeviceOperation operation, std::chrono::milliseconds timeout) {
-        if (operation == DeviceOperation::kForceSetAngles)
+        if (operation == DeviceOperation::kForceSetAngles) {
             throw ValidationError("force_set_angles requires a target vector");
+        }
         return impl_->enqueue_operation(operation, timeout, "submit_operation");
     }
 
     CommandHandle HandDevice::force_set_angles(const std::vector<int32_t> &values) {
         constexpr auto op = DeviceOperation::kForceSetAngles;
         const auto context = impl_->capture("force_set_angles");
-        if (!context.capabilities.supports(op))
+        if (!context.capabilities.supports(op)) {
             throw UnsupportedOperationError("force_set_angles requires O30 with verified HOP 0.0.4");
+        }
         unified_detail::CommandRequest request;
         request.operation = op;
         request.raw_values = validate_raw_angles({values.begin(), values.end()}, context.capabilities);
@@ -1611,20 +1666,22 @@ namespace linkerbot::hand {
         const auto context = impl_->capture("get_force");
         const auto &capabilities = context.capabilities;
         const auto *force = capabilities.telemetry_channel(TelemetrySemantic::kForce);
-        const bool descriptor = force && (force->projection == "tactile_descriptor" ||
-                                           force->raw_encoding == "o30_tactile_descriptor" ||
-                                           force->raw_encoding == "hop_tactile_descriptor");
+        const bool descriptor =
+            force && (force->projection == "tactile_descriptor" || force->raw_encoding == "o30_tactile_descriptor" ||
+                      force->raw_encoding == "hop_tactile_descriptor");
         std::vector<std::string> selection = fields;
         if (fields.empty()) {
-            if (descriptor)
+            if (descriptor) {
                 selection.assign(kForceFields.begin(), kForceFields.end());
-            else
+            } else {
                 selection = {"fn", "fns"};
+            }
         }
         std::vector<std::string> requested;
         for (const auto &name : selection) {
-            if (std::find(requested.begin(), requested.end(), name) == requested.end())
+            if (std::find(requested.begin(), requested.end(), name) == requested.end()) {
                 requested.push_back(name);
+            }
         }
         auto lease = impl_->begin_io(context, "get_force");
         auto &selected = *context.backend;
@@ -1667,28 +1724,40 @@ namespace linkerbot::hand {
             const bool optional_scalar = fields.empty() && capabilities.model == Model::kL20Lite &&
                                          query == TelemetrySemantic::kForceFns && result.field("fn");
             if (remaining.count() <= 0) {
-                if (optional_scalar) break;
+                if (optional_scalar) {
+                    break;
+                }
                 throw TimeoutError("get_force total timeout expired");
             }
-            if (optional_scalar) remaining = std::min(remaining, impl_->config_.transaction_timeout);
+            if (optional_scalar) {
+                remaining = std::min(remaining, impl_->config_.transaction_timeout);
+            }
             ForceSample sample;
             try {
                 sample = std::get<ForceSample>(
                     impl_->complete_io(context, "get_force", [&] { return selected.read(query, remaining); }));
             } catch (const TimeoutError &) {
-                if (optional_scalar) continue;
+                if (optional_scalar) {
+                    continue;
+                }
                 throw;
             } catch (const UnsupportedOperationError &) {
-                if (optional_scalar) continue;
+                if (optional_scalar) {
+                    continue;
+                }
                 throw;
             } catch (const UnsupportedFirmwareError &) {
-                if (optional_scalar) continue;
+                if (optional_scalar) {
+                    continue;
+                }
                 throw;
             } catch (const DeviceNotReadyError &) {
                 // The native runtime can quarantine this scalar route after a
                 // missed reply. Do not bypass quarantine or hide a lost device.
                 impl_->finish_io(context, "get_force");
-                if (optional_scalar && !selected.disconnected()) continue;
+                if (optional_scalar && !selected.disconnected()) {
+                    continue;
+                }
                 throw;
             }
             sample.meta.connection_generation = generation;
@@ -1721,13 +1790,19 @@ namespace linkerbot::hand {
         // response above, then expose only the same ordered fields as Python.
         std::vector<ForceFieldSample> selected_fields;
         for (const auto name : kForceFields) {
-            if (std::find(requested.begin(), requested.end(), name) == requested.end()) continue;
+            if (std::find(requested.begin(), requested.end(), name) == requested.end()) {
+                continue;
+            }
             const auto found = std::find_if(result.fields.begin(), result.fields.end(),
                                             [name](const auto &field) { return field.name == name; });
-            if (found != result.fields.end() && found->meta.valid) selected_fields.push_back(std::move(*found));
+            if (found != result.fields.end() && found->meta.valid) {
+                selected_fields.push_back(std::move(*found));
+            }
         }
         result.fields = std::move(selected_fields);
-        if (result.fields.empty()) throw UnsupportedOperationError("no requested force fields are available");
+        if (result.fields.empty()) {
+            throw UnsupportedOperationError("no requested force fields are available");
+        }
         unified_detail::complete_force_meta(result, generation, capabilities);
         return result;
     }
@@ -2055,8 +2130,8 @@ namespace linkerbot::hand {
     }
 
     void HandDevice::recover() {
-        recover_for(impl_->config_.runtime_behavior == RuntimeBehavior::kPython ?
-                    impl_->config_.recovery_timeout : impl_->config_.shutdown_timeout);
+        recover_for(impl_->config_.runtime_behavior == RuntimeBehavior::kPython ? impl_->config_.recovery_timeout
+                                                                                : impl_->config_.shutdown_timeout);
     }
 
     void HandDevice::recover_for(std::chrono::milliseconds timeout) {
@@ -2109,8 +2184,9 @@ namespace linkerbot::hand {
             restore = impl_->polling_plan_;
             expected_identity = ::linkerbot::hand::detail::checked_value(
                 impl_->expected_identity_, "missing runtime state: impl_->expected_identity_");
-            if (impl_->config_.rs485)
+            if (impl_->config_.rs485) {
                 rtu_recovery_token = impl_->rtu_recovery_cancel_.emplace().token();
+            }
             impl_->invalidate_commands("recover");
             ++impl_->generation_;
             impl_->state_.store(Impl::State::kRecovering, std::memory_order_release);
@@ -2129,8 +2205,8 @@ namespace linkerbot::hand {
         const bool python = impl_->config_.runtime_behavior == RuntimeBehavior::kPython;
         const auto recovery_deadline = runtime::deadline_after(impl_->config_.recovery_timeout);
         const auto execution_deadline = python && !impl_->config_.rs485
-            ? recovery_deadline
-            : std::min(caller_preparation_deadline, recovery_deadline);
+                                            ? recovery_deadline
+                                            : std::min(caller_preparation_deadline, recovery_deadline);
         const auto preparation_deadline = std::min({execution_deadline, caller_preparation_deadline,
                                                     runtime::deadline_after(impl_->config_.shutdown_timeout)});
         std::unique_lock<std::shared_mutex> drain(impl_->io_mutex_, std::defer_lock);
@@ -2165,16 +2241,18 @@ namespace linkerbot::hand {
         for (uint32_t attempt = 0; attempt < impl_->config_.recovery_attempts; ++attempt) {
             try {
                 if (python && attempt != 0) {
-                    selected.wait_quiet(retry_quiet, execution_deadline,
-                                        [&] { return impl_->generation_ != recovery_generation; }, rtu_recovery_token);
+                    selected.wait_quiet(
+                        retry_quiet, execution_deadline, [&] { return impl_->generation_ != recovery_generation; },
+                        rtu_recovery_token);
                 } else if (attempt != 0 && impl_->config_.recovery_backoff.count() > 0) {
-                    const auto until = std::min(runtime::deadline_after(impl_->config_.recovery_backoff),
-                                                execution_deadline);
+                    const auto until =
+                        std::min(runtime::deadline_after(impl_->config_.recovery_backoff), execution_deadline);
                     std::unique_lock lock(impl_->mutex_);
                     if (impl_->reconnect_cv_.wait_until(lock, until, [&] {
                             return impl_->reconnect_stop_ || impl_->generation_ != recovery_generation;
-                        }))
+                        })) {
                         throw ClosedError("recovery was cancelled during backoff");
+                    }
                 }
                 if (!python && runtime::Clock::now() >= execution_deadline) {
                     last_error = std::make_exception_ptr(TimeoutError("recovery execution deadline expired"));
@@ -2267,8 +2345,9 @@ namespace linkerbot::hand {
             if (impl_->generation_ == recovery_generation) {
                 impl_->identity_.reset();
                 impl_->verified_capabilities_.reset();
-                if (impl_->reconnect_blocked_ || (!python && !impl_->config_.auto_reconnect))
+                if (impl_->reconnect_blocked_ || (!python && !impl_->config_.auto_reconnect)) {
                     impl_->polling_plan_.reset();
+                }
                 impl_->snapshot_sequence_ = 0;
                 impl_->last_snapshot_time_.reset();
                 impl_->state_.store(Impl::State::kFaulted, std::memory_order_release);

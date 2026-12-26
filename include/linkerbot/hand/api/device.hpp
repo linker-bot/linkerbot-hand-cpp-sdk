@@ -42,8 +42,8 @@ namespace linkerbot::hand {
         // attached devices. The caller owns its channel lease.
         using RebindSession = std::function<std::shared_ptr<transport::DeviceSession>(
             const std::shared_ptr<transport::DeviceSession> &, uint64_t, std::chrono::steady_clock::time_point)>;
-        HandDevice(HandDeviceConfig config, std::shared_ptr<transport::DeviceSession> device,
-                   RebindSession rebind, std::optional<DeviceIdentity> expected_identity = {});
+        HandDevice(HandDeviceConfig config, std::shared_ptr<transport::DeviceSession> device, RebindSession rebind,
+                   std::optional<DeviceIdentity> expected_identity = {});
         ~HandDevice();
 
         HandDevice(const HandDevice &) = delete;

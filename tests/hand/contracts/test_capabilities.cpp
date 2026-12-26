@@ -26,8 +26,8 @@
 using namespace linkerbot::hand;
 
 namespace {
-    constexpr std::array<Model, 7> kModels = {Model::kL6,  Model::kO6,  Model::kL20Lite,
-                                              Model::kL20, Model::kL30, Model::kO30, Model::kA30};
+    constexpr std::array<Model, 7> kModels = {Model::kL6,  Model::kO6,  Model::kL20Lite, Model::kL20,
+                                              Model::kL30, Model::kO30, Model::kA30};
 
     std::vector<std::string_view> expected_joint_names(Model model) {
         switch (model) {
@@ -46,10 +46,9 @@ namespace {
                     "ring_root",  "middle_root", "middle_tip", "pinky_root",     "pinky_tip", "pinky_abd",
                     "middle_abd", "index_abd",   "index_root", "index_tip",      "wrist"};
         case Model::kA30:
-            return {"thumb_roll", "thumb_yaw", "index_yaw", "middle_yaw", "ring_yaw", "pinky_yaw",
-                    "thumb_cmc", "index_mcp", "middle_mcp", "ring_mcp", "pinky_mcp", "thumb_mcp",
-                    "index_pip", "middle_pip", "ring_pip", "pinky_pip", "thumb_ip", "index_dip",
-                    "middle_dip", "ring_dip", "pinky_dip"};
+            return {"thumb_roll", "thumb_yaw",  "index_yaw", "middle_yaw", "ring_yaw",   "pinky_yaw", "thumb_cmc",
+                    "index_mcp",  "middle_mcp", "ring_mcp",  "pinky_mcp",  "thumb_mcp",  "index_pip", "middle_pip",
+                    "ring_pip",   "pinky_pip",  "thumb_ip",  "index_dip",  "middle_dip", "ring_dip",  "pinky_dip"};
         case Model::kO30:
             return {"thumb_rotation", "thumb_roll",  "index_abd",    "middle_abd",   "ring_abd",
                     "pinky_abd",      "thumb_root1", "index_root1",  "middle_root1", "ring_root1",

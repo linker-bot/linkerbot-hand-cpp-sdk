@@ -1,13 +1,13 @@
 #pragma once
 
 #include <algorithm>
-#include <functional>
 #include <chrono>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <optional>
-#include <tuple>
 #include <string>
+#include <tuple>
 #include <variant>
 #include <vector>
 
@@ -21,8 +21,9 @@ namespace linkerbot::hand {
     template <typename Channel, typename Rate, typename Faster>
     void merge_force_query(std::map<Channel, Rate> &queries, Channel channel, Rate rate, Faster faster) {
         auto [it, added] = queries.try_emplace(channel, rate);
-        if (!added && faster(rate, it->second))
+        if (!added && faster(rate, it->second)) {
             it->second = rate;
+        }
     }
 
     // name, physical channel, supported (unknown until discovery), firmware
@@ -35,8 +36,7 @@ namespace linkerbot::hand {
         bool firmware = false;
     };
 
-    inline ForceRates resolve_force_rates(double automatic, const std::vector<ForceRateRequest> &fields,
-                                          bool strict) {
+    inline ForceRates resolve_force_rates(double automatic, const std::vector<ForceRateRequest> &fields, bool strict) {
         ForceRates result;
         bool available = false, firmware = false;
         for (const auto &[name, query, supported, rejected, selected, explicit_rate] : fields) {
@@ -45,8 +45,9 @@ namespace linkerbot::hand {
             firmware |= selected && rejected;
             const auto hz = selected && allowed && automatic > explicit_rate ? automatic : explicit_rate;
             result.fields.emplace(name, hz);
-            if (hz <= 0)
+            if (hz <= 0) {
                 continue;
+            }
             if (!allowed) {
                 if (strict) {
                     result.unsupported = "force_" + name;
@@ -67,11 +68,13 @@ namespace linkerbot::hand {
     // Use the same conversion for direct C++ callers and the Python SDK.
     inline std::chrono::microseconds polling_interval_from_hz(double hz) {
         using namespace std::chrono;
-        if (!std::isfinite(hz) || hz <= 0)
+        if (!std::isfinite(hz) || hz <= 0) {
             throw PollingPlanError("polling Hz must be finite and positive");
+        }
         const auto seconds = duration<double>(1.0 / hz);
-        if (seconds >= steady_clock::duration::max())
+        if (seconds >= steady_clock::duration::max()) {
             throw PollingPlanError("polling Hz is not representable");
+        }
         return std::max(microseconds{1}, ceil<microseconds>(seconds));
     }
 

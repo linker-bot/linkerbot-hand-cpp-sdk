@@ -11,19 +11,22 @@ namespace linkerbot::hand {
     HandDeviceConfig endpoint_config(std::string_view model, HandSide side, std::string_view protocol,
                                      std::string channel, TransportKind wire, std::optional<uint32_t> address) {
         HandDeviceConfig config;
-        for (auto candidate : supported_models())
+        for (auto candidate : supported_models()) {
             if (model_spelling(candidate) == model) {
                 config.model = candidate;
                 break;
             }
-        if (config.model == Model::kUnknown)
+        }
+        if (config.model == Model::kUnknown) {
             throw ValidationError("unknown hand model " + std::string(model));
+        }
         const auto &rule = identity_probe::rule_for(config.model);
         config.side = side;
         config.interface_name = std::move(channel);
         config.address = address;
-        if (protocol.empty())
+        if (protocol.empty()) {
             protocol = rule.hop_only() ? "hop" : "legacy";
+        }
         if (protocol == "hop" && rule.supports_hop() && wire != TransportKind::kRs485) {
             using Family = identity_probe::HopFamily;
             const bool fd = wire == TransportKind::kCanFd;
@@ -35,13 +38,16 @@ namespace linkerbot::hand {
                 config.o6_protocol = fd ? O6Protocol::kHopV004 : O6Protocol::kHopV004Can;
                 break;
             case Family::kA30:
-                if (!address) throw ValidationError("A30 requires an explicit hop_request_id");
+                if (!address) {
+                    throw ValidationError("A30 requires an explicit hop_request_id");
+                }
                 config.a30_classic_can = !fd;
                 break;
             case Family::kO30:
                 config.o30_classic_can = !fd;
                 break;
-            case Family::kNone: throw ValidationError("missing HOP protocol family");
+            case Family::kNone:
+                throw ValidationError("missing HOP protocol family");
             }
         } else if (protocol == "modbus_rtu" && rule.modbus && wire == TransportKind::kRs485) {
             config.rs485.emplace();
@@ -64,9 +70,7 @@ namespace linkerbot::hand::unified_detail {
         }
     } // namespace
 
-    [[nodiscard]] const char *model_name(Model model) noexcept {
-        return model_spelling(model);
-    }
+    [[nodiscard]] const char *model_name(Model model) noexcept { return model_spelling(model); }
 
     [[nodiscard]] uint32_t classic_address(HandSide side) {
         switch (side) {
@@ -123,8 +127,10 @@ namespace linkerbot::hand::unified_detail {
             throw ValidationError("runtime durations must fit the monotonic clock");
         }
         if (config.auto_reconnect && (config.reconnect_initial_delay.count() <= 0 ||
-            config.reconnect_initial_delay > config.reconnect_max_delay || config.reconnect_max_delay > maximum_duration))
+                                      config.reconnect_initial_delay > config.reconnect_max_delay ||
+                                      config.reconnect_max_delay > maximum_duration)) {
             throw ValidationError("invalid reconnect interval");
+        }
         if (config.recovery_timeout.count() <= 0 || config.recovery_quiet.count() < 0) {
             throw ValidationError("recovery_timeout must be positive and recovery_quiet nonnegative");
         }
@@ -147,16 +153,17 @@ namespace linkerbot::hand::unified_detail {
 
         // Also validates that enum values are known without performing I/O.
         const auto profile = declared_capabilities(config);
-        if (config.hop_brs &&
-            (profile.transport.kind != TransportKind::kCanFd ||
-             !uses_object_device(config) || config.model == Model::kL30))
+        if (config.hop_brs && (profile.transport.kind != TransportKind::kCanFd || !uses_object_device(config) ||
+                               config.model == Model::kL30)) {
             throw ValidationError("HOP BRS requires a HOP CAN FD endpoint");
+        }
 
         if (config.rs485) {
             (void)classic_address(config.side);
             if (config.host_address || config.auto_start_periodic_reports || config.angle_mapping_path ||
-                config.l6_protocol != L6Protocol::kClassic || resolve_o6_protocol(config) != O6Protocol::kClassic)
+                config.l6_protocol != L6Protocol::kClassic || resolve_o6_protocol(config) != O6Protocol::kClassic) {
                 throw ValidationError("RS485 cannot use CAN protocol options or angle mapping files");
+            }
             return;
         }
 
@@ -231,8 +238,8 @@ namespace linkerbot::hand::unified_detail {
         case TelemetrySemantic::kTorques:
             return model == Model::kL6 || model == Model::kO30 || model == Model::kA30;
         case TelemetrySemantic::kMeasuredSpeeds:
-            return model == Model::kL20Lite || model == Model::kL20 || model == Model::kL30 ||
-                   model == Model::kO30 || model == Model::kA30;
+            return model == Model::kL20Lite || model == Model::kL20 || model == Model::kL30 || model == Model::kO30 ||
+                   model == Model::kA30;
         case TelemetrySemantic::kVoltages:
             return model == Model::kO30 || model == Model::kA30;
         default:

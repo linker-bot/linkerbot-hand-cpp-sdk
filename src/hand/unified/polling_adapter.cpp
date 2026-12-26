@@ -66,13 +66,15 @@ namespace linkerbot::hand::unified_detail {
                 selected[o6::SensorSource::kCurrent] = std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
                 break;
             case TelemetrySemantic::kTemperatures:
-                selected[o6::SensorSource::kTemperature] = std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
+                selected[o6::SensorSource::kTemperature] =
+                    std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
                 break;
             case TelemetrySemantic::kFaults:
                 selected[o6::SensorSource::kFault] = std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
                 break;
             case TelemetrySemantic::kForce:
-                selected[o6::SensorSource::kForceSensor] = std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
+                selected[o6::SensorSource::kForceSensor] =
+                    std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
                 break;
             default:
                 throw UnsupportedOperationError("telemetry is not pollable on O6");
@@ -86,22 +88,28 @@ namespace linkerbot::hand::unified_detail {
         for (const auto &channel : plan) {
             switch (channel.semantic) {
             case TelemetrySemantic::kMeasuredSpeeds:
-                selected[l20lite::SensorSource::kSpeed] = std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
+                selected[l20lite::SensorSource::kSpeed] =
+                    std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
                 break;
             case TelemetrySemantic::kAngles:
-                selected[l20lite::SensorSource::kAngle] = std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
+                selected[l20lite::SensorSource::kAngle] =
+                    std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
                 break;
             case TelemetrySemantic::kCurrents:
-                selected[l20lite::SensorSource::kCurrent] = std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
+                selected[l20lite::SensorSource::kCurrent] =
+                    std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
                 break;
             case TelemetrySemantic::kTemperatures:
-                selected[l20lite::SensorSource::kTemperature] = std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
+                selected[l20lite::SensorSource::kTemperature] =
+                    std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
                 break;
             case TelemetrySemantic::kFaults:
-                selected[l20lite::SensorSource::kFault] = std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
+                selected[l20lite::SensorSource::kFault] =
+                    std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
                 break;
             case TelemetrySemantic::kForce:
-                selected[l20lite::SensorSource::kForceSensor] = std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
+                selected[l20lite::SensorSource::kForceSensor] =
+                    std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
                 break;
             case TelemetrySemantic::kForceFns:
             case TelemetrySemantic::kForceFts:
@@ -135,13 +143,15 @@ namespace linkerbot::hand::unified_detail {
                 selected[l20::SensorSource::kCurrent] = std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
                 break;
             case TelemetrySemantic::kTemperatures:
-                selected[l20::SensorSource::kTemperature] = std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
+                selected[l20::SensorSource::kTemperature] =
+                    std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
                 break;
             case TelemetrySemantic::kFaults:
                 selected[l20::SensorSource::kFault] = std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
                 break;
             case TelemetrySemantic::kForce:
-                selected[l20::SensorSource::kForceSensor] = std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
+                selected[l20::SensorSource::kForceSensor] =
+                    std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
                 break;
             default:
                 throw UnsupportedOperationError("telemetry is not pollable on L20");
@@ -164,13 +174,15 @@ namespace linkerbot::hand::unified_detail {
                 selected[l30::SensorSource::kCurrent] = std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
                 break;
             case TelemetrySemantic::kTemperatures:
-                selected[l30::SensorSource::kTemperature] = std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
+                selected[l30::SensorSource::kTemperature] =
+                    std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
                 break;
             case TelemetrySemantic::kFaults:
                 selected[l30::SensorSource::kFault] = std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
                 break;
             case TelemetrySemantic::kForce:
-                selected[l30::SensorSource::kForceSensor] = std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
+                selected[l30::SensorSource::kForceSensor] =
+                    std::chrono::ceil<std::chrono::milliseconds>(channel.interval);
                 break;
             default:
                 throw UnsupportedOperationError("telemetry is not pollable on L30");

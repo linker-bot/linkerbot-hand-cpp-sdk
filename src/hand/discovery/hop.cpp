@@ -31,8 +31,8 @@ namespace linkerbot::hand::protocol::hop {
                         const DiscoveryExchange &exchange) {
             ObjectRange range(kProduct, start, length, false);
             const transport::RouteRule route{expected_response_id(id), can::kStandardIdMask, false};
-            const auto headers = fd ? std::vector<ObjectRange::Header>{{kProduct, start, length}}
-                                    : range.classic_reads();
+            const auto headers =
+                fd ? std::vector<ObjectRange::Header>{{kProduct, start, length}} : range.classic_reads();
             unsigned first_fragments = 0;
             bool saw_product = false;
             std::string malformed;
@@ -40,42 +40,50 @@ namespace linkerbot::hand::protocol::hop {
                 const auto &header = headers[index];
                 const auto stage = fd ? std::nullopt : std::optional<size_t>{index};
                 const bool check_collision = product && index == 0;
-                exchange(read_request(id, header[1], header[2], fd, brs), route,
-                         [&](const can::Message &reply) {
-                    if (reply.id != route.value || !matches_wire(reply, fd))
+                exchange(read_request(id, header[1], header[2], fd, brs), route, [&](const can::Message &reply) {
+                    if (reply.id != route.value || !matches_wire(reply, fd)) {
                         return false;
+                    }
                     const auto *data = reply.data.data();
                     if (product) {
-                        if (!reply.dlc || data[0] != kProduct || (reply.dlc > 1 && data[1] >= length))
+                        if (!reply.dlc || data[0] != kProduct || (reply.dlc > 1 && data[1] >= length)) {
                             return false;
+                        }
                         saw_product = true;
-                        if (check_collision && reply.dlc >= kHeaderBytes && data[1] == start)
+                        if (check_collision && reply.dlc >= kHeaderBytes && data[1] == start) {
                             ++first_fragments;
+                        }
                     } else if (!reply.dlc || (data[0] != kProduct && mi_of(data[0]) != 0x4f)) {
                         return false;
                     }
                     try {
-                        if (product)
+                        if (product) {
                             range.offer(data, reply.dlc, stage);
-                        else
+                        } else {
                             range.offer_response(data, reply.dlc, false, stage);
+                        }
                     } catch (const std::invalid_argument &error) {
                         malformed = error.what();
                         return !check_collision;
                     }
                     return !check_collision && (fd ? range.complete() : range.stage_complete(index));
                 });
-                if (first_fragments > 1)
+                if (first_fragments > 1) {
                     return {{}, "address_collision", "multiple product responses used the same HOP endpoint"};
-                if (product && !saw_product)
+                }
+                if (product && !saw_product) {
                     return {};
-                if (product && first_fragments == 0 && malformed.empty())
+                }
+                if (product && first_fragments == 0 && malformed.empty()) {
                     return {{}, "product_code_incomplete", "HOP product response is missing its first fragment"};
-                if (!malformed.empty())
+                }
+                if (!malformed.empty()) {
                     return {{}, "protocol_error", std::move(malformed)};
+                }
                 if (!(fd ? range.complete() : range.stage_complete(index))) {
-                    if (product)
+                    if (product) {
                         return {{}, "product_code_incomplete", "incomplete HOP product response"};
+                    }
                     return {{}, "identity_timeout", "HOP product model responded but complete identity timed out"};
                 }
             }
@@ -92,8 +100,9 @@ namespace linkerbot::hand::protocol::hop {
                 return result;
             }
             if (product.payload.empty()) {
-                if (!broadcast_seen)
+                if (!broadcast_seen) {
                     return std::nullopt;
+                }
                 result.problem_code = "identity_timeout";
                 result.problem_message = "HOP broadcast responded but directed product query timed out";
                 return result;
@@ -123,8 +132,9 @@ namespace linkerbot::hand::protocol::hop {
                 }
                 return false;
             };
-            if (!offer(product.payload))
+            if (!offer(product.payload)) {
                 return result;
+            }
             while (!reader.done()) {
                 const auto field = reader.request();
                 auto value = read(id, fd, brs, field.si, field.length, false, exchange);
@@ -133,8 +143,9 @@ namespace linkerbot::hand::protocol::hop {
                     result.problem_message = std::move(value.error);
                     return result;
                 }
-                if (!offer(value.payload))
+                if (!offer(value.payload)) {
                     return result;
+                }
             }
 
             if (!reader.reported_side()) {
@@ -147,53 +158,63 @@ namespace linkerbot::hand::protocol::hop {
     } // namespace
 
     transport::RouteKey discovery_route(const can::Message &message) {
-        if (!message.is_extended && message.id >= kResponseIdOffset && message.id <= kLastReply &&
-            message.dlc >= 2 && message.data[0] == kProduct && message.data[1] == kProtocolName)
+        if (!message.is_extended && message.id >= kResponseIdOffset && message.id <= kLastReply && message.dlc >= 2 &&
+            message.data[0] == kProduct && message.data[1] == kProtocolName) {
             return {kBroadcast, false};
+        }
         return {message.id, message.is_extended};
     }
 
     std::vector<transport::RouteKey> discovery_routes(const can::Message &request,
-                                                       const transport::RouteRule &response) {
-        if (request.id == kBroadcast)
+                                                      const transport::RouteRule &response) {
+        if (request.id == kBroadcast) {
             return {{kBroadcast, false}};
+        }
         // A directed name read can receive a split fragment or an error on
         // its ordinary endpoint as well as a grouped name reply.
-        if (request.data[1] == kProtocolName)
+        if (request.data[1] == kProtocolName) {
             return {{response.value, false}, {kBroadcast, false}};
+        }
         return {{response.value, response.extended}};
     }
 
     std::vector<uint32_t> discovery_id_override(const std::vector<uint32_t> &legacy_ids) {
-        if (std::equal(legacy_ids.begin(), legacy_ids.end(), kLegacyDiscoveryIds.begin(), kLegacyDiscoveryIds.end()))
+        if (std::equal(legacy_ids.begin(), legacy_ids.end(), kLegacyDiscoveryIds.begin(), kLegacyDiscoveryIds.end())) {
             return {};
+        }
         return legacy_ids;
     }
 
-    void discover(bool fd, bool brs, const std::vector<uint32_t> &directed_ids,
-                  const DiscoveryExchange &exchange, const DiscoverySink &emit) {
+    void discover(bool fd, bool brs, const std::vector<uint32_t> &directed_ids, const DiscoveryExchange &exchange,
+                  const DiscoverySink &emit) {
         if (!directed_ids.empty()) {
-            for (const auto id : directed_ids)
-                if (auto result = identify(id, fd, brs, exchange, false))
+            for (const auto id : directed_ids) {
+                if (auto result = identify(id, fd, brs, exchange, false)) {
                     emit(std::move(*result));
+                }
+            }
             return;
         }
 
-        struct Reply { unsigned count = 0; bool valid = false; };
+        struct Reply {
+            unsigned count = 0;
+            bool valid = false;
+        };
         std::map<uint32_t, Reply> replies;
         const transport::RouteRule route{kResponseIdOffset, kResponseIdOffset, false};
         const uint8_t length = fd ? 8 : 3;
         exchange(read_request(kBroadcast, kProtocolName, length, fd, brs), route, [&](const can::Message &reply) {
             const auto *data = reply.data.data();
-            if (!matches_wire(reply, fd) || reply.id < kResponseIdOffset || reply.id > kLastReply ||
-                reply.dlc < 2 || data[0] != kProduct || data[1] != kProtocolName)
+            if (!matches_wire(reply, fd) || reply.id < kResponseIdOffset || reply.id > kLastReply || reply.dlc < 2 ||
+                data[0] != kProduct || data[1] != kProtocolName) {
                 return false;
+            }
             auto &response = replies[reply.id - kResponseIdOffset];
             ++response.count;
             try {
                 const auto frame = decode_fragment(data, reply.dlc);
                 response.valid = frame.edl == length &&
-                    identity_detail::upper(hand::detail::text(frame.payload, 0, length)) == "HOP";
+                                 identity_detail::upper(hand::detail::text(frame.payload, 0, length)) == "HOP";
             } catch (const std::invalid_argument &) {
                 response.valid = false;
             } catch (const ProtocolError &) {
@@ -203,18 +224,21 @@ namespace linkerbot::hand::protocol::hop {
         });
 
         if (replies.empty()) {
-            for (const auto id : kFallback)
-                if (auto result = identify(id, fd, brs, exchange, false))
+            for (const auto id : kFallback) {
+                if (auto result = identify(id, fd, brs, exchange, false)) {
                     emit(std::move(*result));
+                }
+            }
             return;
         }
         for (const auto &[id, response] : replies) {
-            if (response.count > 1)
+            if (response.count > 1) {
                 emit({id, Model::kUnknown, {}, "address_collision", "multiple replies used the same HOP endpoint"});
-            else if (!response.valid)
+            } else if (!response.valid) {
                 emit({id, Model::kUnknown, {}, "protocol_error", "invalid HOP broadcast response"});
-            else if (auto result = identify(id, fd, brs, exchange, true))
+            } else if (auto result = identify(id, fd, brs, exchange, true)) {
                 emit(std::move(*result));
+            }
         }
     }
 } // namespace linkerbot::hand::protocol::hop

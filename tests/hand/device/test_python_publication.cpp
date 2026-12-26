@@ -2,8 +2,8 @@
 #include "../../../src/hand/unified/detail/python_state.hpp"
 #include "../../../src/hand/unified/detail/python_transactions.hpp"
 #include "../../../validation/fake_classic_hand.hpp"
-#include "hand/support/optional_value.hpp"
 #include "hand/support/force_value_assert.hpp"
+#include "hand/support/optional_value.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <future>
 #include <linkerbot/hand/l20/protocol_backend.hpp>

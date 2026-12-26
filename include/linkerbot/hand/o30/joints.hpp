@@ -109,7 +109,6 @@ namespace linkerbot::hand::o30 {
     [[nodiscard]] std::array<uint8_t, kJointCount> project_u8(const std::array<uint8_t, kSlotCount> &slots);
     [[nodiscard]] std::array<uint8_t, kSlotCount> expand_u8(const std::array<uint8_t, kJointCount> &joints);
 
-
     // Flexion helper: 0 % -> raw 0xFF, 100 % -> raw 0x00.
     // Use indexed helpers for rotation, roll and abduction (increasing raw).
     // Finite out-of-range helper inputs clamp;

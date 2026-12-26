@@ -122,7 +122,9 @@ namespace linkerbot::hand::l20 {
 
     void ForceSensorManager::set_firmware_version(std::optional<std::array<unsigned, 3>> version) {
         const bool probe = protocol::TactileProfile::needs_probe(version);
-        if (probe_required_.exchange(probe) != probe) runtime_->invalidate("tactile_profile");
+        if (probe_required_.exchange(probe) != probe) {
+            runtime_->invalidate("tactile_profile");
+        }
     }
 
     protocol::TactileProfile ForceSensorManager::tactile_profile(std::chrono::milliseconds timeout) {
@@ -130,8 +132,12 @@ namespace linkerbot::hand::l20 {
     }
 
     protocol::TactileProfile ForceSensorManager::tactile_profile(runtime::Deadline deadline) {
-        if (!probe_required_) return {};
-        if (const auto cached = runtime_->snapshot_as<protocol::TactileProfile>("tactile_profile")) return *cached;
+        if (!probe_required_) {
+            return {};
+        }
+        if (const auto cached = runtime_->snapshot_as<protocol::TactileProfile>("tactile_profile")) {
+            return *cached;
+        }
         return runtime_->query<protocol::TactileProfile>(protocol::read_tactile_profile(arbitration_id_), deadline);
     }
 
@@ -144,7 +150,9 @@ namespace linkerbot::hand::l20 {
         }
         const auto deadline = runtime::deadline_after(timeout_ms);
         const auto profile = tactile_profile(deadline);
-        if (!profile.available()) throw UnsupportedOperationError(std::string("L20 sensor is unavailable: ") + profile.name());
+        if (!profile.available()) {
+            throw UnsupportedOperationError(std::string("L20 sensor is unavailable: ") + profile.name());
+        }
         if (unified_detail::RuntimeAccess::uses_response_windows(*runtime_)) {
             const auto call = channel_.enter();
             auto operation = runtime_->operation("python.tactile.batch", deadline);
@@ -175,7 +183,9 @@ namespace linkerbot::hand::l20 {
     void ForceSensorManager::send_sense_request() {
         const auto deadline = runtime::deadline_after(std::chrono::milliseconds(200));
         const auto profile = tactile_profile(deadline);
-        if (!profile.available()) throw UnsupportedOperationError(std::string("L20 sensor is unavailable: ") + profile.name());
+        if (!profile.available()) {
+            throw UnsupportedOperationError(std::string("L20 sensor is unavailable: ") + profile.name());
+        }
         channel_.request(protocol::read_force_sensor_all(arbitration_id_, profile), deadline);
     }
 

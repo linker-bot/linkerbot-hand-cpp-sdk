@@ -26,8 +26,9 @@ namespace linkerbot::hand::unified_detail {
                known_identity_field_changed(expected.serial_number, current.serial_number) ||
                known_identity_field_changed(expected.device_uid, current.device_uid) ||
                std::any_of(expected.hop_fields.begin(), expected.hop_fields.end(), [&](const auto &entry) {
-                   if (entry.second.second.empty())
+                   if (entry.second.second.empty()) {
                        return false;
+                   }
                    const auto field = current.hop_fields.find(entry.first);
                    return field == current.hop_fields.end() || field->second.second != entry.second.second;
                });
@@ -57,9 +58,12 @@ namespace linkerbot::hand::unified_detail {
             operations.clear_faults = false;
             operations.force_set_angles = false;
             auto &acks = operations.acknowledged_operations;
-            acks.erase(std::remove_if(acks.begin(), acks.end(), [](DeviceOperation operation) {
-                return operation == DeviceOperation::kClearFaults || operation == DeviceOperation::kForceSetAngles;
-            }), acks.end());
+            acks.erase(std::remove_if(acks.begin(), acks.end(),
+                                      [](DeviceOperation operation) {
+                                          return operation == DeviceOperation::kClearFaults ||
+                                                 operation == DeviceOperation::kForceSetAngles;
+                                      }),
+                       acks.end());
         }
         return capabilities;
     }
@@ -97,12 +101,12 @@ namespace linkerbot::hand::unified_detail {
 
         // Match the explicit Python profile on both CAN and CAN FD. Compact
         // O30 omits the threshold object; A30 reads all three stall channels.
-        const bool python_hop = config.runtime_behavior == RuntimeBehavior::kPython &&
-                                (config.model == Model::kA30 || config.model == Model::kO30 ||
-                                 config.l6_protocol != L6Protocol::kClassic ||
-                                 config.o6_protocol != O6Protocol::kClassic);
-        const auto baseline = config.rs485 ? std::vector{TelemetrySemantic::kAngles, TelemetrySemantic::kFaults} :
-            baseline_semantics(config.model, python_hop);
+        const bool python_hop =
+            config.runtime_behavior == RuntimeBehavior::kPython &&
+            (config.model == Model::kA30 || config.model == Model::kO30 || config.l6_protocol != L6Protocol::kClassic ||
+             config.o6_protocol != O6Protocol::kClassic);
+        const auto baseline = config.rs485 ? std::vector{TelemetrySemantic::kAngles, TelemetrySemantic::kFaults}
+                                           : baseline_semantics(config.model, python_hop);
         if (baseline.empty() || baseline.front() != TelemetrySemantic::kAngles) {
             throw ProtocolError("connection baseline must begin with angle telemetry", context);
         }

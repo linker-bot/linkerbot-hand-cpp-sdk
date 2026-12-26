@@ -21,23 +21,27 @@ namespace {
             REQUIRE((field.valid_values.empty() || field.valid_values.size() == field.raw.size()));
             bool present = false;
             for (size_t i = 0; i < field.raw.size(); ++i) {
-                if (!field.raw[i]) continue;
+                if (!field.raw[i]) {
+                    continue;
+                }
                 present = true;
                 REQUIRE_FALSE(field.raw[i]->empty());
                 for (const auto &value : *field.raw[i]) {
                     if (field.name == "xyz") {
                         const auto *point = std::get_if<std::array<ForceScalar, 3>>(&value);
                         REQUIRE(point != nullptr);
-                        for (const auto &component : *point)
+                        for (const auto &component : *point) {
                             REQUIRE(std::isfinite(linkerbot::hand::force_test_support::force_component(component)));
+                        }
                     } else {
                         const auto scalar = linkerbot::hand::force_test_support::force_scalar(value);
                         REQUIRE(scalar.has_value());
                         REQUIRE(std::isfinite(*scalar));
                     }
                 }
-                if (!field.valid_values.empty() && field.valid_values[i])
+                if (!field.valid_values.empty() && field.valid_values[i]) {
                     REQUIRE(field.valid_values[i]->size() == field.raw[i]->size());
+                }
             }
             REQUIRE(present);
             REQUIRE(sample.field(field.name) != nullptr);
@@ -133,7 +137,9 @@ TEST_CASE("HandDevice hardware normal force resultant", "[hardware][device][forc
     }
     const auto snapshot = hand.get_snapshot();
     REQUIRE(snapshot.force->field("fns"));
-    for (size_t i = 0; i < result.raw.size(); ++i)
-        REQUIRE(linkerbot::hand::force_test_support::force_values_equal(snapshot.force->field("fns")->raw[i], {result.raw[i]}));
+    for (size_t i = 0; i < result.raw.size(); ++i) {
+        REQUIRE(linkerbot::hand::force_test_support::force_values_equal(snapshot.force->field("fns")->raw[i],
+                                                                        {result.raw[i]}));
+    }
     REQUIRE_THROWS_AS(hand.get_normal_force_resultant(0ms), ValidationError);
 }

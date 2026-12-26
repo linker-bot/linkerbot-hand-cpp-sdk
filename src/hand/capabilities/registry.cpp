@@ -1,5 +1,5 @@
-#include <linkerbot/hand/capabilities.hpp>
 #include <linkerbot/hand/api/config.hpp>
+#include <linkerbot/hand/capabilities.hpp>
 #include <linkerbot/hand/identity.hpp>
 
 #include "profiles.hpp"
@@ -31,7 +31,9 @@ namespace linkerbot::hand {
         static const auto variants = [] {
             std::vector<DeviceCapabilities> result;
             for (const auto &rule : identity_probe::model_rules()) {
-                if (!rule.six_axis_hop_only()) continue;
+                if (!rule.six_axis_hop_only()) {
+                    continue;
+                }
                 for (auto hand : {HandSide::kLeft, HandSide::kRight, HandSide::kUnknown}) {
                     HandDeviceConfig config{};
                     config.model = rule.model;
@@ -41,8 +43,11 @@ namespace linkerbot::hand {
             }
             return result;
         }();
-        for (const auto &profile : variants)
-            if (profile.model == model && profile.side == side) return profile;
+        for (const auto &profile : variants) {
+            if (profile.model == model && profile.side == side) {
+                return profile;
+            }
+        }
         throw std::invalid_argument("unknown hand model");
     }
 

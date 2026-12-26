@@ -68,7 +68,6 @@ namespace linkerbot::hand::o30 {
         get_slots(std::chrono::milliseconds timeout_ms = std::chrono::milliseconds{100},
                   ValueKind kind = ValueKind::kActual);
 
-
         [[nodiscard]] std::optional<AngleData> get_snapshot() const;
 
     private:

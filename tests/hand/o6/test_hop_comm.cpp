@@ -1,5 +1,5 @@
-#include "hand/support/optional_value.hpp"
 #include "hand/support/force_value_assert.hpp"
+#include "hand/support/optional_value.hpp"
 #include "hop_fixture.hpp"
 #include <algorithm>
 #include <atomic>
@@ -107,8 +107,9 @@ TEST_CASE("Default six-axis HOP selects the same byte layout as Python", "[comm]
 
             const auto check_ack = [](CommandHandle h) {
                 REQUIRE(h.wait_for(2s));
-                if (h.error())
+                if (h.error()) {
                     std::rethrow_exception(h.error());
+                }
                 REQUIRE(h.stage() == CommandStage::kAcknowledged);
             };
             wire->clear_sent();
@@ -121,9 +122,9 @@ TEST_CASE("Default six-axis HOP selects the same byte layout as Python", "[comm]
             CHECK(sent[0].data[1] == 5);
             CHECK(sent[0].data[2] == (fd ? 10 : 1));
             CHECK(sent[0].data[3] == 11);
-            if (fd)
+            if (fd) {
                 CHECK(sent[0].data[8] == 91);
-            else {
+            } else {
                 CHECK(sent[1].data[1] == 10);
                 CHECK(sent[1].data[2] == 5);
                 CHECK(sent[1].data[3] == 91);
@@ -152,8 +153,9 @@ TEST_CASE("Default six-axis HOP selects the same byte layout as Python", "[comm]
                     CHECK(sent[i].data[0] == 0xa1);
                     CHECK(sent[i].data[1] == (fd ? 10 : std::array{10, 20, 24, 28}[i]));
                     CHECK(sent[i].data[2] == (fd ? 20 : std::array{2, 4, 4, 2}[i]));
-                    if (!fd)
+                    if (!fd) {
                         CHECK(sent[i].dlc <= 8);
+                    }
                 }
                 CHECK(device.get_position_kp(1s).raw.at(1) == 34);
                 check_ack(device.set_position_kd(target));
@@ -185,13 +187,15 @@ TEST_CASE("Six-axis HOP never publishes incomplete or conflicting position feedb
         HandDevice device(cfg, [&] {
             auto wire = firmware->transport();
             wire->on_request(1, [firmware, conflict](const Message &message) {
-                if (message.data[0] != 0x01 || message.dlc <= 3)
+                if (message.data[0] != 0x01 || message.dlc <= 3) {
                     return firmware->handle(message);
+                }
                 auto tail = message;
                 tail.data[1] = 10;
                 auto part = firmware->response(tail, {1, 2, 3, 4, 5});
-                if (!conflict)
+                if (!conflict) {
                     return std::vector{part};
+                }
                 auto other = part;
                 other.data[3] = 3;
                 return std::vector{part, other};
@@ -416,8 +420,10 @@ TEST_CASE("HOP broadcast discovers a nondefault O6 address and opens it", "[comm
         std::atomic<unsigned> broadcasts{0}, fallbacks{0};
         std::vector<TransportKind> opened;
         SocketCANDiscoverySource source{
-            [=] { return std::vector<DiscoveryChannel>{
-                DiscoveryChannel{"socketcan", "fake0", kind, 1'000'000U, {}, true, fd}}; },
+            [=] {
+                return std::vector<DiscoveryChannel>{
+                    DiscoveryChannel{"socketcan", "fake0", kind, 1'000'000U, {}, true, fd}};
+            },
             [&](const std::string &, TransportKind mode) -> std::unique_ptr<linkerbot::can::CANTransport> {
                 opened.push_back(mode);
                 auto transport = firmware->transport(id);
@@ -428,8 +434,9 @@ TEST_CASE("HOP broadcast discovers a nondefault O6 address and opens it", "[comm
                 });
                 for (const uint32_t fallback : {0x027, 0x028, 0x001, 0x002}) {
                     transport->on_request(fallback, [&](const auto &request) {
-                        if (request.data[0] == 0x41)
+                        if (request.data[0] == 0x41) {
                             ++fallbacks;
+                        }
                         return std::vector<linkerbot::can::Message>{};
                     });
                 }

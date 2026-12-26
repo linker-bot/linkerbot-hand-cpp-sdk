@@ -267,8 +267,11 @@ namespace linkerbot::hand::unified_detail {
                 field.sensor_names.emplace_back(capability.sensor_names.at(index++));
                 std::vector<ForceValue> values;
                 result.matrix_shapes.push_back({finger.values.size(), finger.values.front().size()});
-                for (const auto &row : finger.values)
-                    for (const auto value : row) values.emplace_back(static_cast<int64_t>(value));
+                for (const auto &row : finger.values) {
+                    for (const auto value : row) {
+                        values.emplace_back(static_cast<int64_t>(value));
+                    }
+                }
                 field.raw.push_back(std::move(values));
                 field.units.push_back(capability.raw_unit ? std::optional<std::string>{*capability.raw_unit}
                                                           : std::nullopt);
@@ -293,8 +296,11 @@ namespace linkerbot::hand::unified_detail {
                     fns.units.assign(5, "count");
                     fns.encodings.assign(5, "uint16");
                     for (const auto *finger : {&data.thumb, &data.index, &data.middle, &data.ring, &data.pinky}) {
-                        if (!finger->normal_resultant) throw ProtocolError("incomplete L20 HWK tactile sample");
-                        fns.raw.emplace_back(std::vector<ForceValue>{ForceValue{static_cast<int64_t>(*finger->normal_resultant)}});
+                        if (!finger->normal_resultant) {
+                            throw ProtocolError("incomplete L20 HWK tactile sample");
+                        }
+                        fns.raw.emplace_back(
+                            std::vector<ForceValue>{ForceValue{static_cast<int64_t>(*finger->normal_resultant)}});
                     }
                     result.fields.push_back(std::move(fns));
                 }
@@ -305,7 +311,9 @@ namespace linkerbot::hand::unified_detail {
                 }
             }
             if constexpr (std::is_same_v<AllFingers, l20::AllFingersData>) {
-                if (!result.field("fns")) result.unsupported_fields.emplace_back("fns");
+                if (!result.field("fns")) {
+                    result.unsupported_fields.emplace_back("fns");
+                }
             }
             return result;
         }

@@ -10,25 +10,28 @@ namespace linkerbot::hand::detail {
     }
 
     template <typename Exchange>
-    void discover_hop_sensors(runtime::DeviceRuntime &runtime, protocol::hop::SensorCache &cache,
-                              bool can_fd, Exchange exchange) {
+    void discover_hop_sensors(runtime::DeviceRuntime &runtime, protocol::hop::SensorCache &cache, bool can_fd,
+                              Exchange exchange) {
         const auto current = hop_sensor_generation(runtime);
-        if (cache.generation == current)
+        if (cache.generation == current) {
             return;
+        }
         cache.generation.reset();
         protocol::hop::SensorDiscovery reader(can_fd, false);
-        while (!reader.done())
+        while (!reader.done()) {
             reader.offer(exchange(reader.request()));
-        if (hop_sensor_generation(runtime) != current)
+        }
+        if (hop_sensor_generation(runtime) != current) {
             throw ProtocolError("HOP connection changed during sensor discovery");
+        }
         cache.metadata = reader.metadata();
         cache.generation = current;
     }
 
     // The caller holds one device operation until all five measurements are complete.
     template <typename Select, typename Read>
-    o30::SensorData read_hop_sensors(runtime::DeviceRuntime &runtime, protocol::hop::SensorCache &cache,
-                                     bool can_fd, Select select, Read read, bool batch_fd = false) {
+    o30::SensorData read_hop_sensors(runtime::DeviceRuntime &runtime, protocol::hop::SensorCache &cache, bool can_fd,
+                                     Select select, Read read, bool batch_fd = false) {
         namespace hop = hand::protocol::hop;
         const auto current = hop_sensor_generation(runtime);
         const auto exchange = [&](const hop::SensorRequest &request) {
@@ -40,13 +43,15 @@ namespace linkerbot::hand::detail {
             hop::SensorRound::Sensors sensors;
             for (size_t i = 0; i < sensors.size(); ++i) {
                 const auto &info = cache.metadata[i];
-                if (info.flags & 1)
+                if (info.flags & 1) {
                     throw ProtocolError("HOP sensor is in validity-mask mode, not measurement mode");
+                }
                 sensors[i] = {info.type, info.total_length};
             }
             hop::SensorRound reader(sensors, can_fd && batch_fd);
-            if (reader.requests().empty())
+            if (reader.requests().empty()) {
                 throw UnsupportedOperationError("HOP reports no available fingertip sensors");
+            }
             o30::SensorData round;
             round.sensors.resize(sensors.size());
             size_t index = 0;
@@ -59,8 +64,9 @@ namespace linkerbot::hand::detail {
                 reading.timestamp = runtime.response_provenance().received_at;
                 round.timestamp = reading.timestamp;
             }
-            if (hop_sensor_generation(runtime) != current)
+            if (hop_sensor_generation(runtime) != current) {
                 throw ProtocolError("HOP connection changed during sensor read");
+            }
             for (size_t i = 0; i < sensors.size(); ++i) {
                 auto &reading = round.sensors[i];
                 reading.info = cache.metadata[i];

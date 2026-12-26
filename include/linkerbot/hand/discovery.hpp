@@ -481,10 +481,10 @@ namespace linkerbot::hand {
 
     // Probe one already-owned CAN wire. The owner keeps the physical channel
     // and uses the returned identity to open its own logical device later.
-    [[nodiscard]] std::vector<DiscoveryCandidate> discover_on_device(
-        const DiscoveryConfig &config, const DiscoveryChannel &channel,
-        const std::shared_ptr<transport::DeviceSession> &device,
-        const std::optional<std::vector<uint32_t>> &hop_ids = {}, bool hop_brs = false);
+    [[nodiscard]] std::vector<DiscoveryCandidate>
+    discover_on_device(const DiscoveryConfig &config, const DiscoveryChannel &channel,
+                       const std::shared_ptr<transport::DeviceSession> &device,
+                       const std::optional<std::vector<uint32_t>> &hop_ids = {}, bool hop_brs = false);
 
     // Uses the default PlatformDiscoverySource. On unsupported platforms the
     // report contains an enumeration failure instead of mutating host state.

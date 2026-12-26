@@ -94,8 +94,7 @@ namespace linkerbot::hand::unified_detail {
         virtual std::shared_ptr<void> prepare_command(runtime::CancellationToken cancellation,
                                                       const std::function<bool()> &valid) = 0;
         virtual void wait_quiet(std::chrono::milliseconds quiet, runtime::Deadline deadline,
-                                const std::function<bool()> &cancelled,
-                                runtime::CancellationToken cancellation) = 0;
+                                const std::function<bool()> &cancelled, runtime::CancellationToken cancellation) = 0;
         virtual void close() = 0;
         virtual void cancel_commands() = 0;
         virtual void assert_external_lifecycle() const = 0;

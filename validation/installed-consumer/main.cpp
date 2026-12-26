@@ -1,6 +1,6 @@
 #include "../fake_classic_hand.hpp"
-#include <can_transport.hpp> // exported compatibility include path
 #include <algorithm>
+#include <can_transport.hpp> // exported compatibility include path
 #include <chrono>
 #include <cstdint>
 #include <filesystem>

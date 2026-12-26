@@ -1,6 +1,6 @@
-#include <linkerbot/hand/discovery.hpp>
 #include <cstdint>
 #include <iostream>
+#include <linkerbot/hand/discovery.hpp>
 #include <stdexcept>
 #include <variant>
 
@@ -8,7 +8,9 @@ using namespace linkerbot::hand;
 using namespace std::chrono_literals;
 
 void require(bool passed, const char *message) {
-    if (!passed) throw std::runtime_error(message);
+    if (!passed) {
+        throw std::runtime_error(message);
+    }
 }
 
 int main(int argc, char **argv) try {
@@ -22,7 +24,9 @@ int main(int argc, char **argv) try {
     config.response_timeout = 40ms;
     config.total_timeout = 4s;
     const auto report = discover_hands(config);
-    for (const auto &f : report.failures()) std::cerr << f.operation() << ": " << f.message() << '\n';
+    for (const auto &f : report.failures()) {
+        std::cerr << f.operation() << ": " << f.message() << '\n';
+    }
     require(report.verified_candidates().size() == 1, "expected one verified virtual hand");
     const auto &candidate = report.candidates().front();
     require(candidate.model() == Model::kL6 && candidate.address().request_id() == 247, "wrong model/address");
@@ -35,7 +39,7 @@ int main(int argc, char **argv) try {
     const auto baseline = hand->get_cached_snapshot();
     require(baseline.device_info && baseline.device_info->meta.valid, "identity missing from RS485 cache");
     require(baseline.angles && baseline.angles->meta.valid &&
-            baseline.angles->raw == std::vector<double>{12, 34, 56, 78, 90, 120},
+                baseline.angles->raw == std::vector<double>{12, 34, 56, 78, 90, 120},
             "position missing from RS485 cache");
     require(hand->get_angles(300ms).raw == std::vector<double>{12, 34, 56, 78, 90, 120}, "wrong baseline");
     require(hand->get_faults(300ms).raw_registers[0] == 0x100, "lost upper Modbus fault bits");
@@ -53,7 +57,8 @@ int main(int argc, char **argv) try {
     try {
         duplicate->open();
         throw std::runtime_error("same station should not open twice");
-    } catch (const DeviceNotReadyError &) {}
+    } catch (const DeviceNotReadyError &) {
+    }
     const auto handle = hand->set_angles({20, 31, 42, 53, 64, 75});
     require(handle.wait_for(500ms) && handle.stage() == CommandStage::kAcknowledged, "missing Modbus write ACK");
     require(hand->get_angles(300ms).raw == std::vector<double>{20, 31, 42, 53, 64, 75}, "write not read back");
@@ -63,15 +68,16 @@ int main(int argc, char **argv) try {
                 std::get<int64_t>(fn->raw.back()->front()) == 5,
             "bad force matrix selection");
     const auto cached_force = hand->get_cached_snapshot().force;
-    require(cached_force && cached_force->field("fn") && cached_force->field("fn")->meta.sequence == fn->meta.sequence &&
-                fn->meta.sequence > 0,
+    require(cached_force && cached_force->field("fn") &&
+                cached_force->field("fn")->meta.sequence == fn->meta.sequence && fn->meta.sequence > 0,
             "active and cached RS485 force field sequences differ");
     require(force.field("fn") && hand->get_capabilities().force_field("fns").supported == false,
             "unexpected force field support for L6");
     try {
         (void)hand->get_force({"fns"}, 300ms);
         throw std::runtime_error("explicit FnS should be unsupported");
-    } catch (const UnsupportedOperationError &) {}
+    } catch (const UnsupportedOperationError &) {
+    }
     const auto sensors = hand->get_sensor_info(300ms);
     require(sensors.size() == 5 && sensors.front().type == "UNKNOWN" && sensors.front().rows > 0,
             "RS485 should report the geometry observed during the read");
@@ -94,7 +100,8 @@ int main(int argc, char **argv) try {
     try {
         require(missing.error() != nullptr, "missing write timeout");
         std::rethrow_exception(missing.error());
-    } catch (const ResponseTimeoutError &) {}
+    } catch (const ResponseTimeoutError &) {
+    }
     const auto previous = hand->get_health().connection_generation;
     hand->recover();
     require(hand->get_health().connection_generation > previous, "no logical recovery generation advance");

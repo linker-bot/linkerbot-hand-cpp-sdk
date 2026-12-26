@@ -1,15 +1,15 @@
-#include "detail/common.hpp"
+#include "detail/backend.hpp"
 #include "../detail/hop_can_mode.hpp"
 #include "../discovery/l30_peer.hpp"
-#include "detail/backend.hpp"
 #include "detail/cached_snapshot.hpp"
+#include "detail/common.hpp"
 #include "detail/connection_initializer.hpp"
 #include "detail/force.hpp"
-#include <linkerbot/hand/o30/v25.hpp>
 #include "detail/python_stage_scheduling.hpp"
 #include "detail/python_state.hpp"
 #include "detail/python_transactions.hpp"
 #include "detail/read_coordinator.hpp"
+#include <linkerbot/hand/o30/v25.hpp>
 
 #include "detail/command_handle_access.hpp"
 #include "detail/command_scheduler.hpp"
@@ -144,13 +144,18 @@ namespace linkerbot::hand::unified_detail {
                 // L30 writes these targets without an ACK. Its managers publish
                 // the local configuration after the send completes.
                 const bool has_command_cache = std::is_same_v<Device, l30::L30> && !request.operation &&
-                    (request.semantic == CommandSemantic::kSpeeds || request.semantic == CommandSemantic::kCurrentLimits);
+                                               (request.semantic == CommandSemantic::kSpeeds ||
+                                                request.semantic == CommandSemantic::kCurrentLimits);
                 auto dispatch = [handle, callback = request.dispatched](uint64_t frames, runtime::Deadline at) mutable {
-                    if (callback) callback(frames, at);
-                    else command_detail::CommandHandleAccess::mark_dispatched(handle, frames, at);
+                    if (callback) {
+                        callback(frames, at);
+                    } else {
+                        command_detail::CommandHandleAccess::mark_dispatched(handle, frames, at);
+                    }
                 };
                 auto progress = std::make_shared<Progress>();
-                auto observe = [progress, handle, request, deadline, dispatch, has_command_cache, guard = dispatch_guard_,
+                auto observe = [progress, handle, request, deadline, dispatch, has_command_cache,
+                                guard = dispatch_guard_,
                                 settle](const transport::SendResult &sent, bool final_send) mutable {
                     const std::lock_guard<std::mutex> lock(progress->mutex);
                     command_detail::CommandHandleAccess::record_send_result(handle, sent);
@@ -181,21 +186,27 @@ namespace linkerbot::hand::unified_detail {
                 // An object write on Classic CAN dispatches on the last range.
                 auto final_send = [this, operation = request.operation](const runtime::TransactionPlan &plan) {
                     if constexpr (std::is_same_v<Device, ObjectDevice>) {
-                        if (plan.frames.empty()) return false;
+                        if (plan.frames.empty()) {
+                            return false;
+                        }
                         const auto &data = plan.frames.back().data;
                         if (config_.model == Model::kO30) {
-                            if (operation == DeviceOperation::kSaveParameters)
+                            if (operation == DeviceOperation::kSaveParameters) {
                                 return true;
-                            if (operation == DeviceOperation::kForceSetAngles && data[0] != o30::protocol::kMiPosition)
+                            }
+                            if (operation == DeviceOperation::kForceSetAngles &&
+                                data[0] != o30::protocol::kMiPosition) {
                                 return false;
+                            }
                             return data[1] + data[2] == o30::v25::kWireSize;
                         }
-                        if (config_.model == Model::kA30)
+                        if (config_.model == Model::kA30) {
                             return data[1] + data[2] == a30::kWireSize;
+                        }
                         if (uses_six_axis_objects(config_) && !operation) {
                             namespace hop = protocol::hop;
-                            const auto last_slot = *std::max_element(o6::hop::kJointSlots.begin(),
-                                                                    o6::hop::kJointSlots.end());
+                            const auto last_slot =
+                                *std::max_element(o6::hop::kJointSlots.begin(), o6::hop::kJointSlots.end());
                             return data[1] + data[2] == (last_slot + 1) * hop::six_width(hop::mi_of(data[0]));
                         }
                         return operation != DeviceOperation::kEnable || data[2] == 1;
@@ -229,10 +240,11 @@ namespace linkerbot::hand::unified_detail {
                             std::move(observe), std::move(final_send), request.cancellation,
                             [&] {
                                 if (request.operation) {
-                                    if constexpr (std::is_same_v<Device, ObjectDevice>)
+                                    if constexpr (std::is_same_v<Device, ObjectDevice>) {
                                         outcome = device_->operate(*request.operation, deadline, bounded.raw_values);
-                                    else
+                                    } else {
                                         outcome = operate_device(*device_, *request.operation, bounded.timeout);
+                                    }
                                     return;
                                 }
                                 outcome = submit_command(*device_, bounded);
@@ -449,7 +461,8 @@ namespace linkerbot::hand::unified_detail {
                     dispatch_guard_->wait(deadline, {});
                     std::vector<o30::SensorInfo> result;
                     with_windows([&] {
-                        result = l20::protocol::sensor_info(device_->force_sensor.tactile_profile(runtime::remaining(deadline)));
+                        result = l20::protocol::sensor_info(
+                            device_->force_sensor.tactile_profile(runtime::remaining(deadline)));
                     });
                     return result;
                 }
@@ -481,7 +494,8 @@ namespace linkerbot::hand::unified_detail {
                     if (config_.model == Model::kO30 || uses_six_axis_objects(config_)) {
                         auto &runtime = *device_->runtime();
                         const bool fd = capabilities_.transport.kind == TransportKind::kCanFd;
-                        const auto op = runtime.operation(runtime::deadline_after(detail::hop_can_operation_budget(timeout)));
+                        const auto op =
+                            runtime.operation(runtime::deadline_after(detail::hop_can_operation_budget(timeout)));
                         return detail::read_hop_can_configuration_blocking(
                             runtime, capabilities_.transport.request_id.value(), fd, timeout, config_.hop_brs);
                     }
@@ -503,9 +517,11 @@ namespace linkerbot::hand::unified_detail {
                     if (config_.model == Model::kO30 || uses_six_axis_objects(config_)) {
                         auto &runtime = *device_->runtime();
                         const bool fd = capabilities_.transport.kind == TransportKind::kCanFd;
-                        const auto op = runtime.operation(runtime::deadline_after(detail::hop_can_operation_budget(timeout)));
+                        const auto op =
+                            runtime.operation(runtime::deadline_after(detail::hop_can_operation_budget(timeout)));
                         return detail::set_hop_can_interface_mode_blocking(
-                            runtime, capabilities_.transport.request_id.value(), fd, mode, save_to_flash, timeout, config_.hop_brs);
+                            runtime, capabilities_.transport.request_id.value(), fd, mode, save_to_flash, timeout,
+                            config_.hop_brs);
                     }
                 }
                 throw UnsupportedOperationError("CAN configuration is not supported by this device");
@@ -698,8 +714,9 @@ namespace linkerbot::hand::unified_detail {
             DeviceIdentity initialize_identity(HandSide side, std::chrono::milliseconds timeout) override {
                 DeviceIdentity result;
                 with_windows([&] { result = identity_direct(side, timeout); }, {}, true);
-                verify_l30_peer(*device_->runtime(), config_, runtime::Deadline{
-                    runtime::Clock::duration{execution_deadline_.load(std::memory_order_acquire)}});
+                verify_l30_peer(
+                    *device_->runtime(), config_,
+                    runtime::Deadline{runtime::Clock::duration{execution_deadline_.load(std::memory_order_acquire)}});
                 return result;
             }
             void start_polling(const PollingPlan &plan) override {
@@ -740,7 +757,9 @@ namespace linkerbot::hand::unified_detail {
                         } catch (const UnsupportedFirmwareError &) {
                             return;
                         } catch (const UnsupportedOperationError &) {
-                            if (config_.model != Model::kA30) throw;
+                            if (config_.model != Model::kA30) {
+                                throw;
+                            }
                             // A failed identity refresh leaves the A30 map
                             // unverified until the user retries that read.
                             return;
@@ -752,9 +771,7 @@ namespace linkerbot::hand::unified_detail {
                 start_device_polling(*device_, plan);
             }
 
-            bool disconnected() const override {
-                return device_->runtime()->wait_for_fault(runtime::Clock::now());
-            }
+            bool disconnected() const override { return device_->runtime()->wait_for_fault(runtime::Clock::now()); }
             void assert_external_lifecycle() const override { device_->runtime()->assert_external_lifecycle(); }
             void stop_admission() override {
                 if (python_) {
@@ -980,7 +997,9 @@ namespace linkerbot::hand::unified_detail {
                         if (semantic != TelemetrySemantic::kForce) {
                             force->sensor_info.clear();
                             force->matrix_shapes.clear();
-                            if (!force->fields.empty()) force->meta = force->fields.front().meta;
+                            if (!force->fields.empty()) {
+                                force->meta = force->fields.front().meta;
+                            }
                         }
                     }
                     if (const auto *force = std::get_if<ForceSample>(&result)) {
@@ -1136,8 +1155,9 @@ namespace linkerbot::hand::unified_detail {
     std::unique_ptr<DeviceBackend> make_backend(const HandDeviceConfig &config,
                                                 const HandDevice::TransportFactory &transport_factory,
                                                 const std::shared_ptr<transport::Session> &shared_session) {
-        if (config.rs485)
+        if (config.rs485) {
             return make_modbus_backend(config);
+        }
         auto session = shared_session;
         std::shared_ptr<transport::Session> owned_session;
         if (transport_factory) {

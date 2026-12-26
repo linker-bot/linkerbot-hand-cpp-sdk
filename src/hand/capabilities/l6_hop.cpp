@@ -1,7 +1,7 @@
-#include "profile_helpers.hpp"
-#include "profiles.hpp"
 #include "../unified/detail/common.hpp"
 #include "../unified/detail/modbus_profile.hpp"
+#include "profile_helpers.hpp"
+#include "profiles.hpp"
 #include <linkerbot/hand/api/config.hpp>
 #include <linkerbot/hand/identity.hpp>
 #include <linkerbot/hand/l6/hop_protocol.hpp>
@@ -21,8 +21,8 @@ namespace linkerbot::hand {
             namespace hop = protocol::hop;
             const bool l6 = config.l6_protocol != L6Protocol::kClassic;
             const bool python = config.runtime_behavior == RuntimeBehavior::kPython;
-            const bool can_fd = l6 ? config.l6_protocol == L6Protocol::kHopV004
-                                   : config.o6_protocol == O6Protocol::kHopV004;
+            const bool can_fd =
+                l6 ? config.l6_protocol == L6Protocol::kHopV004 : config.o6_protocol == O6Protocol::kHopV004;
             DeviceCapabilities result;
             result.model = config.model;
             result.side = config.side;
@@ -85,20 +85,22 @@ namespace linkerbot::hand {
                 for (const auto &item : hop::kSixWrites) {
                     if (result.command(item.semantic) ||
                         (!l6 && (item.semantic == C::kPositionKp || item.semantic == C::kPositionKd ||
-                                 item.semantic == C::kTorques)))
+                                 item.semantic == C::kTorques))) {
                         continue;
+                    }
                     const auto encoding = hop::six_width(item.mi) == 2 ? "u16_le_hop_object" : "u8";
                     result.commands.push_back(command(item.semantic, names, u8_range(), encoding, std::nullopt,
                                                       std::nullopt, Confidence::kUnknown, AckSupport::kRequired));
                 }
                 for (const auto &item : hop::kSixReads) {
                     if (result.telemetry_channel(item.semantic) ||
-                        (!l6 && (item.semantic == T::kPositionKp || item.semantic == T::kPositionKd)))
+                        (!l6 && (item.semantic == T::kPositionKp || item.semantic == T::kPositionKd))) {
                         continue;
+                    }
                     const auto encoding = hop::six_width(item.mi) == 2 ? "u16_le_hop_object" : "u8";
                     result.telemetry.push_back(telemetry(item.semantic, names, ReadMode::kQuery, encoding, {6},
-                                                        u8_range(), std::nullopt, std::nullopt,
-                                                        Confidence::kUnknown, !item.configured));
+                                                         u8_range(), std::nullopt, std::nullopt, Confidence::kUnknown,
+                                                         !item.configured));
                 }
             }
             result.telemetry.front().unit_confidence = Confidence::kDocumented;
@@ -119,8 +121,9 @@ namespace linkerbot::hand {
     } // namespace
 
     DeviceCapabilities declared_capabilities(const HandDeviceConfig &config) {
-        if (config.rs485)
+        if (config.rs485) {
             return unified_detail::modbus_capabilities(config);
+        }
         if (config.o6_protocol == O6Protocol::kAuto || config.runtime_behavior == RuntimeBehavior::kAuto) {
             auto resolved = config;
             unified_detail::resolve_defaults(resolved);
@@ -136,12 +139,13 @@ namespace linkerbot::hand {
         }
         const bool python = config.runtime_behavior == RuntimeBehavior::kPython;
         if (config.model != Model::kUnknown && config.o6_protocol == O6Protocol::kClassic &&
-            identity_probe::rule_for(config.model).six_axis_hop_only())
-            throw ValidationError(std::string(model_spelling(config.model)) + " requires HOP over Classic CAN or CAN FD");
+            identity_probe::rule_for(config.model).six_axis_hop_only()) {
+            throw ValidationError(std::string(model_spelling(config.model)) +
+                                  " requires HOP over Classic CAN or CAN FD");
+        }
         if (config.l6_protocol != L6Protocol::kClassic &&
             (config.model == Model::kUnknown ||
-             !(python ? identity_probe::rule_for(config.model).uses_l6_hop_profile()
-                      : config.model == Model::kL6))) {
+             !(python ? identity_probe::rule_for(config.model).uses_l6_hop_profile() : config.model == Model::kL6))) {
             throw ValidationError("L6 HOP protocol is only valid for L6");
         }
         if (config.o6_protocol != O6Protocol::kClassic &&
@@ -149,21 +153,25 @@ namespace linkerbot::hand {
              identity_probe::rule_for(config.model).hop_family != identity_probe::HopFamily::kSixAxis)) {
             throw ValidationError("O6-style HOP protocol requires a compatible six-axis model");
         }
-        if (config.o30_classic_can && config.model != Model::kO30)
+        if (config.o30_classic_can && config.model != Model::kO30) {
             throw ValidationError("O30 Classic CAN is only valid for O30");
-        if (config.a30_classic_can && config.model != Model::kA30)
+        }
+        if (config.a30_classic_can && config.model != Model::kA30) {
             throw ValidationError("A30 classic CAN is only valid for A30");
+        }
         if (config.l30_protocol != L30Protocol::kLegacy &&
-            (config.l30_protocol != L30Protocol::kTorque || config.model != Model::kL30))
+            (config.l30_protocol != L30Protocol::kTorque || config.model != Model::kL30)) {
             throw ValidationError("invalid L30 protocol selection");
+        }
         if (config.o6_protocol != O6Protocol::kClassic ||
             (config.l6_protocol != L6Protocol::kClassic && config.runtime_behavior == RuntimeBehavior::kPython)) {
             return make_byte_hop_capabilities(config);
         }
         if (config.model == Model::kA30) {
             if (!config.address || *config.address > 0x3feU ||
-                (config.side != HandSide::kLeft && config.side != HandSide::kRight))
+                (config.side != HandSide::kLeft && config.side != HandSide::kRight)) {
                 throw ValidationError("A30 requires an explicit side and HOP request ID within 0..0x3FE");
+            }
             auto result = capabilities_detail::a30_profile(config.side);
             result.transport.request_id = *config.address;
             result.transport.response_id = *config.address | 0x400U;
@@ -175,18 +183,21 @@ namespace linkerbot::hand {
         }
         if (config.l30_protocol == L30Protocol::kTorque) {
             auto result = capabilities_detail::torque_profile(config.side);
-            if (config.address && (*config.address < 1 || *config.address > 31))
+            if (config.address && (*config.address < 1 || *config.address > 31)) {
                 throw ValidationError("L30 node ID must be within 1..31");
+            }
             result.transport.node_id = static_cast<uint8_t>(config.address.value_or(1));
             return result;
         }
         if (config.l6_protocol == L6Protocol::kClassic) {
             auto result = declared_capabilities(config.model, config.side);
-            if (python && result.operations.save_parameters_confirmed)
+            if (python && result.operations.save_parameters_confirmed) {
                 result.operations.acknowledged_operations.push_back(DeviceOperation::kSaveParameters);
+            }
             if (config.model == Model::kO30) {
-                if (config.side != HandSide::kLeft && config.side != HandSide::kRight)
+                if (config.side != HandSide::kLeft && config.side != HandSide::kRight) {
                     throw ValidationError("O30 requires an explicit side");
+                }
                 const auto request_id = config.address.value_or(config.side == HandSide::kLeft ? 2U : 1U);
                 if (request_id > 0x3FE) {
                     throw ValidationError("O30 V25 request ID must be 0..0x3FE");

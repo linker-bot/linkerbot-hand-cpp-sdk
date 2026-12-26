@@ -139,7 +139,6 @@ namespace linkerbot::hand::o30::protocol {
 
     [[nodiscard]] std::array<uint8_t, kSlotCount> as_u8_slots(const std::vector<uint8_t> &payload);
 
-
     [[nodiscard]] std::string decode_ascii(const std::vector<uint8_t> &payload);
 
     [[nodiscard]] uint16_t read_u16_le(const uint8_t *data);

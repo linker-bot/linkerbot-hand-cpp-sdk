@@ -1,5 +1,5 @@
-#include "hand/support/optional_value.hpp"
 #include "hand/support/force_value_assert.hpp"
+#include "hand/support/optional_value.hpp"
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
@@ -10,8 +10,8 @@
 #include <linkerbot/hand/o30/events.hpp>
 #include <linkerbot/hand/o6/events.hpp>
 
-#include "../../../src/hand/unified/detail/model_adapters.hpp"
 #include "../../../src/hand/unified/detail/event_stream.hpp"
+#include "../../../src/hand/unified/detail/model_adapters.hpp"
 
 using namespace linkerbot::hand;
 
@@ -137,6 +137,7 @@ TEST_CASE("unified snapshot exposes normal force resultants", "[comm][device][sn
     const auto *fns = snapshot.force->field("fns");
     REQUIRE(fns != nullptr);
     REQUIRE(fns->raw.size() == 5);
-    for (size_t i = 0; i < 5; ++i)
+    for (size_t i = 0; i < 5; ++i) {
         REQUIRE(linkerbot::hand::force_test_support::force_values_equal(fns->raw[i], {static_cast<double>(i + 1)}));
+    }
 }

@@ -11,8 +11,8 @@
 namespace linkerbot::hand {
     enum class Model : uint8_t { kUnknown, kL6, kO6, kL20Lite, kL20, kL30, kO30, kA30 };
 
-    inline constexpr std::array<Model, 7> kSupportedModels{Model::kL6,  Model::kO6,  Model::kL20Lite,
-                                                           Model::kL20, Model::kL30, Model::kO30, Model::kA30};
+    inline constexpr std::array<Model, 7> kSupportedModels{Model::kL6,  Model::kO6,  Model::kL20Lite, Model::kL20,
+                                                           Model::kL30, Model::kO30, Model::kA30};
 
     [[nodiscard]] constexpr const auto &supported_models() noexcept { return kSupportedModels; }
 
@@ -277,8 +277,8 @@ namespace linkerbot::hand {
         [[nodiscard]] bool acknowledged(DeviceOperation operation) const noexcept;
     };
 
-    inline constexpr std::array<std::string_view, 15> kForceFields{
-        "fn", "fns", "ft", "fts", "fd", "fds", "px", "xyz", "xs", "ys", "zs", "t", "x", "y", "z"};
+    inline constexpr std::array<std::string_view, 15> kForceFields{"fn", "fns", "ft", "fts", "fd", "fds", "px", "xyz",
+                                                                   "xs", "ys",  "zs", "t",   "x",  "y",   "z"};
 
     struct ForceFieldCapability {
         std::string_view name;

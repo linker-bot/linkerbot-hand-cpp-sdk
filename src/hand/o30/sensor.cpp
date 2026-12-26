@@ -32,8 +32,9 @@ namespace linkerbot::hand::o30 {
             try {
                 const hand::protocol::hop::TactileLayout layout(text);
                 const auto &last = layout.fields().back();
-                if (last.offset + last.length != expected || expected > 767)
+                if (last.offset + last.length != expected || expected > 767) {
                     throw protocol::ProtocolError("tactile descriptor length does not match total_length");
+                }
             } catch (const std::invalid_argument &error) {
                 throw protocol::ProtocolError(error.what());
             }

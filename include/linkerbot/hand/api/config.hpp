@@ -11,7 +11,9 @@
 
 #include <linkerbot/hand/capabilities.hpp>
 
-namespace linkerbot::modbus { class RtuSession; }
+namespace linkerbot::modbus {
+    class RtuSession;
+}
 
 namespace linkerbot::hand {
     // Auto uses the shared SDK policy. kNative keeps the original L6 HOP halfword layout.
@@ -153,7 +155,7 @@ namespace linkerbot::hand {
     };
 
     // Shared configuration for discovery and direct connections; no I/O.
-    [[nodiscard]] HandDeviceConfig endpoint_config(std::string_view model, HandSide side,
-                                                    std::string_view protocol, std::string channel,
-                                                    TransportKind wire, std::optional<uint32_t> address = {});
+    [[nodiscard]] HandDeviceConfig endpoint_config(std::string_view model, HandSide side, std::string_view protocol,
+                                                   std::string channel, TransportKind wire,
+                                                   std::optional<uint32_t> address = {});
 } // namespace linkerbot::hand

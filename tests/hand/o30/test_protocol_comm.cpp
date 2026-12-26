@@ -158,7 +158,6 @@ TEST_CASE("comm: V25 byte slot decoder enforces object size", "[comm][o30][proto
         u8[i] = static_cast<uint8_t>(i);
     }
     REQUIRE(as_u8_slots(u8)[24] == 24);
-
 }
 
 // 小端 u16 与 ASCII 去尾零/空格。

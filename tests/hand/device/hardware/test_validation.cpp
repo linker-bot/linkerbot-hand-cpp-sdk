@@ -1,5 +1,5 @@
-#include "hand_device_api_catalog.hpp"
 #include "../../../../validation/fake_classic_hand.hpp"
+#include "hand_device_api_catalog.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 

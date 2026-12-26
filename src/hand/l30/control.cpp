@@ -5,7 +5,8 @@
 namespace linkerbot::hand::l30 {
 
     namespace {
-        void send_control_write(Client &client, const protocol::ControlStep &step, std::chrono::milliseconds timeout_ms) {
+        void send_control_write(Client &client, const protocol::ControlStep &step,
+                                std::chrono::milliseconds timeout_ms) {
             if (timeout_ms.count() <= 0) {
                 throw ValidationError("timeout_ms must be positive");
             }
@@ -29,7 +30,8 @@ namespace linkerbot::hand::l30 {
 
     void ControlManager::calibrate(std::chrono::milliseconds timeout_ms) {
         auto operation = client_->operation(timeout_ms);
-        for (const auto &step : protocol::control_sequence("calibrate"))
+        for (const auto &step : protocol::control_sequence("calibrate")) {
             send_control_write(*client_, step, operation.remaining());
+        }
     }
 } // namespace linkerbot::hand::l30

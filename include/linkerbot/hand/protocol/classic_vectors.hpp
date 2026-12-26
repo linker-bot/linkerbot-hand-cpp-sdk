@@ -8,9 +8,7 @@
 namespace linkerbot::hand::protocol::classic {
     // Preserve the device bytes (including 255) until the caller applies its range policy.
     using Bytes = std::vector<uint8_t>;
-    inline constexpr auto finish = [](const auto &raw) {
-        return Progress::complete(Bytes(raw.begin(), raw.end()));
-    };
+    inline constexpr auto finish = [](const auto &raw) { return Progress::complete(Bytes(raw.begin(), raw.end())); };
 
     // A bare query can return live measurements even if a write to the
     // same opcode updates a setting. Never infer the read view from TX.
@@ -50,10 +48,11 @@ namespace linkerbot::hand::protocol::classic {
 
     // Select only SDK layouts. User-defined layouts cannot index our fixed-size arrays.
     inline const l20::FrameParts *finger_parts(uint8_t opcode) {
-        for (auto parts : {&l20::kAngleFrames, &l20::kSpeedFrames, &l20::kCurrentFrames,
-                           &l20::kFaultFrames, &l20::kTemperatureFrames}) {
-            if (parts->front().cmd == opcode)
+        for (auto parts : {&l20::kAngleFrames, &l20::kSpeedFrames, &l20::kCurrentFrames, &l20::kFaultFrames,
+                           &l20::kTemperatureFrames}) {
+            if (parts->front().cmd == opcode) {
                 return parts;
+            }
         }
         return nullptr;
     }
@@ -61,28 +60,32 @@ namespace linkerbot::hand::protocol::classic {
     using Banks = std::array<l20lite::FramePart, 2>;
     inline const Banks *bank_parts(uint8_t opcode) {
         using namespace l20lite;
-        static constexpr Banks banks[] = {
-            {kAngleFrameA, kAngleFrameB}, {kCurrentFrameA, kCurrentFrameB},
-            {kSpeedFrameA, kSpeedFrameB}, {kAccelFrameA, kAccelFrameB},
-            {kTempFrameA, kTempFrameB}, {kFaultFrameA, kFaultFrameB}};
-        for (const auto &parts : banks)
-            if (parts.front().cmd == opcode)
+        static constexpr Banks banks[] = {{kAngleFrameA, kAngleFrameB}, {kCurrentFrameA, kCurrentFrameB},
+                                          {kSpeedFrameA, kSpeedFrameB}, {kAccelFrameA, kAccelFrameB},
+                                          {kTempFrameA, kTempFrameB},   {kFaultFrameA, kFaultFrameB}};
+        for (const auto &parts : banks) {
+            if (parts.front().cmd == opcode) {
                 return &parts;
+            }
+        }
         return nullptr;
     }
 
     inline TransactionPlan read_vector(uint32_t id, uint8_t opcode) {
-        if (auto parts = finger_parts(opcode))
+        if (auto parts = finger_parts(opcode)) {
             return l20::protocol::read_joints(id, *parts, "raw", finish);
-        if (auto parts = bank_parts(opcode))
+        }
+        if (auto parts = bank_parts(opcode)) {
             return l20lite::protocol::read_dual_frame(id, parts->front(), parts->back(), "raw",
-                                                       l20lite::kVectorInterFrameDelay, finish);
+                                                      l20lite::kVectorInterFrameDelay, finish);
+        }
         throw std::invalid_argument("unknown classic vector opcode");
     }
 
-    template<size_t N> inline std::array<uint8_t, N> checked(const Bytes &values) {
-        if (values.size() != N)
+    template <size_t N> inline std::array<uint8_t, N> checked(const Bytes &values) {
+        if (values.size() != N) {
             throw std::invalid_argument("invalid classic vector size");
+        }
         std::array<uint8_t, N> result{};
         std::copy(values.begin(), values.end(), result.begin());
         return result;
@@ -93,9 +96,12 @@ namespace linkerbot::hand::protocol::classic {
             auto raw = checked<l20::kJointCount>(values);
             return l20::joint_messages(id, *parts, &raw);
         }
-        if (auto parts = bank_parts(opcode))
+        if (auto parts = bank_parts(opcode)) {
             return l20lite::protocol::write_dual_frame(id, parts->front(), parts->back(), "raw",
-                    l20lite::kVectorInterFrameDelay, checked<l20lite::kJointCount>(values)).frames;
+                                                       l20lite::kVectorInterFrameDelay,
+                                                       checked<l20lite::kJointCount>(values))
+                .frames;
+        }
         throw std::invalid_argument("unknown classic vector opcode");
     }
 }

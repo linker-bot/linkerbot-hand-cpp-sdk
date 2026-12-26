@@ -1,15 +1,15 @@
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <linkerbot/can/fake_transport.hpp>
 #include <linkerbot/hand/a30/protocol.hpp>
 #include <linkerbot/hand/api/device.hpp>
+#include <linkerbot/hand/l30_z/protocol.hpp>
 #include <linkerbot/hand/l6/hop_protocol.hpp>
 #include <linkerbot/hand/o30/v25.hpp>
-#include <linkerbot/hand/l30_z/protocol.hpp>
 #include <linkerbot/hand/protocol/fault_flags.hpp>
 #include <linkerbot/hand/protocol/hop_sensors.hpp>
 #include <linkerbot/hand/protocol/modbus_registers.hpp>
-#include <atomic>
 
 using namespace linkerbot::hand;
 using namespace std::chrono_literals;
@@ -47,16 +47,18 @@ namespace {
         } else if (mi == 0) {
             reply.data[3] = mapped ? 1 : 0;
         } else if (mi == 1) {
-            for (size_t i = 0; i < count; ++i)
+            for (size_t i = 0; i < count; ++i) {
                 reply.data[3 + i] = static_cast<uint8_t>(offset + i + (request.dlc > 3 ? 1 : 0));
+            }
         }
         return {reply};
     }
 
     void require_ack(CommandHandle handle) {
         REQUIRE(handle.wait_for(2s));
-        if (handle.error())
+        if (handle.error()) {
             std::rethrow_exception(handle.error());
+        }
         REQUIRE(handle.stage() == CommandStage::kAcknowledged);
     }
 }
@@ -121,8 +123,9 @@ TEST_CASE("A30 rejects unsupported mapping before baseline I/O", "[comm][object-
         auto wire = std::make_unique<FakeTransport>();
         wire->on_request(2, [&](const Message &request) {
             const auto mi = hop::mi_of(request.data[0]);
-            if (mi != 0x41 && mi != 0)
+            if (mi != 0x41 && mi != 0) {
                 ++accessed;
+            }
             return object_reply(request, true);
         });
         return wire;
@@ -147,11 +150,21 @@ TEST_CASE("L30 torque control keeps ACK counters independent and never echoes po
             const bool write = request.id & z::kWriteBit;
             z::Bytes body;
             if (!write) {
-                if (command == z::kAddress) body = {6, 0};
-                if (command == z::kVersion) body = {1,2,3, 4,5,6, 7,8,9};
-                if (command == z::kProduct) body = {'X', 'Y', 'Z'};
-                if (command == z::kPosition) body.resize(34);
-                if (command == z::kFault) body.resize(17);
+                if (command == z::kAddress) {
+                    body = {6, 0};
+                }
+                if (command == z::kVersion) {
+                    body = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+                }
+                if (command == z::kProduct) {
+                    body = {'X', 'Y', 'Z'};
+                }
+                if (command == z::kPosition) {
+                    body.resize(34);
+                }
+                if (command == z::kFault) {
+                    body.resize(17);
+                }
             }
             Message response{};
             response.id = request.id | z::kResponseBit;
@@ -160,16 +173,20 @@ TEST_CASE("L30 torque control keeps ACK counters independent and never echoes po
             response.data[0] = body.size() + 1;
             response.data[1] = request.data[1];
             std::copy(body.begin(), body.end(), response.data.begin() + 3);
-            if (!write) return std::vector<Message>{response};
+            if (!write) {
+                return std::vector<Message>{response};
+            }
             auto stale = response;
             stale.data[1] ^= 0x10;
             stale.data[2] = 0xf0;
             return std::vector<Message>{stale, response};
         };
-        for (auto command : {z::kAddress, z::kVersion, z::kProduct, z::kPosition, z::kFault})
+        for (auto command : {z::kAddress, z::kVersion, z::kProduct, z::kPosition, z::kFault}) {
             wire->on_request(z::request_id(6, command, false), reply);
-        for (auto command : {z::kPosition, z::kTorque, z::kEnable})
+        }
+        for (auto command : {z::kPosition, z::kTorque, z::kEnable}) {
             wire->on_request(z::request_id(6, command, true), reply);
+        }
         return transport;
     });
     device.open();
@@ -259,18 +276,21 @@ TEST_CASE("HOP no-sensor metadata is reused until the connection recovers", "[co
         auto transport = std::make_unique<FakeTransport>();
         wire = transport.get();
         wire->on_request(2, [selected = uint8_t{0}](const Message &request) mutable {
-            if (request.data[0] != 0x31)
+            if (request.data[0] != 0x31) {
                 return object_reply(request, false);
+            }
             auto reply = request;
             reply.id |= 0x400;
             reply.dlc = hop::canfd_wire_bytes(3 + request.data[2]);
-            if (request.data[1] == 0x6e && request.dlc > 3)
+            if (request.data[1] == 0x6e && request.dlc > 3) {
                 selected = request.data[3];
+            }
             reply.data[3] = selected;
-            if (request.data[1] == 0)
+            if (request.data[1] == 0) {
                 std::copy_n("NO_SENSOR", 9, reply.data.begin() + 3);
-            else if (request.data[1] == 108)
+            } else if (request.data[1] == 108) {
                 reply.data[3] = 0;
+            }
             return std::vector<Message>{reply};
         });
         return transport;
@@ -312,8 +332,9 @@ TEST_CASE("HOP page reads preserve order and do not expose incomplete rounds", "
     for (size_t index = 0; index < requests.size(); ++index) {
         REQUIRE_THROWS_AS(round.payloads(), std::logic_error);
         const auto &request = requests[index];
-        if (request.si == 0x6e && !request.write)
+        if (request.si == 0x6e && !request.write) {
             REQUIRE_THROWS_AS(round.offer(index, {1}), std::invalid_argument);
+        }
         REQUIRE(round.offer(index, hop::Bytes(request.length, request.finger)) == (index + 1 == requests.size()));
     }
     REQUIRE(round.payloads()[0].empty());
@@ -361,8 +382,9 @@ TEST_CASE("RS485 identity uses the complete profile and only stable reconnect fi
 
     mb::Words uid(23);
     const std::string code = "LHL25-03-983-R-B-2-D";
-    for (size_t i = 0; i < code.size(); ++i)
+    for (size_t i = 0; i < code.size(); ++i) {
         uid[12 + i / 2] |= static_cast<uint16_t>(code[i]) << (8 * (i % 2));
+    }
     const auto factory = mb::decode_identity("L20", uid);
     REQUIRE(factory);
     CHECK(factory->side == IdentitySide::kRight);
@@ -459,9 +481,8 @@ TEST_CASE("V25 and L6 HOP use Classic CAN only on explicit selection", "[comm][o
         HandDevice device(config, [&] {
             auto transport = std::make_unique<FakeTransport>();
             wire = transport.get();
-            wire->on_request(2, [compact](const Message &request) {
-                return object_reply(request, false, compact ? "O30" : "L6");
-            });
+            wire->on_request(
+                2, [compact](const Message &request) { return object_reply(request, false, compact ? "O30" : "L6"); });
             return transport;
         });
         device.open();
@@ -477,8 +498,9 @@ TEST_CASE("V25 and L6 HOP use Classic CAN only on explicit selection", "[comm][o
         const auto mode = device.set_can_interface_mode(HopCanInterfaceMode::kCan20, false);
         CHECK_FALSE(mode.write_sent);
         CHECK_FALSE(mode.active_wire_is_fd);
-        if (compact)
+        if (compact) {
             CHECK(angles.raw.at(1) == 5);
+        }
         wire->clear_sent();
         require_ack(device.set_angles(std::vector<int32_t>(angles.raw.size(), compact ? 17 : 1000)));
         const auto sent = wire->sent();
@@ -512,12 +534,15 @@ TEST_CASE("O30 V25 orders fault clear before angle writes and checks the firmwar
         wire = transport.get();
         wire->on_request(2, [&](const Message &request) {
             auto response = object_reply(request, false, "O30");
-            if (!modern && request.data[0] == 0x41 && request.data[1] == 0x61)
+            if (!modern && request.data[0] == 0x41 && request.data[1] == 0x61) {
                 response.front().data[7] = '3';
-            if (request.dlc > 3 && request.data[0] == 0x0C && fail_clear)
+            }
+            if (request.dlc > 3 && request.data[0] == 0x0C && fail_clear) {
                 return std::vector<Message>{};
-            if (request.dlc > 3 && request.data[0] == 0x35 && request.data[1] == 0x1E)
+            }
+            if (request.dlc > 3 && request.data[0] == 0x35 && request.data[1] == 0x1E) {
                 response.front().data[3] = 0; // Flash-save confirmation.
+            }
             return response;
         });
         return transport;
@@ -556,8 +581,9 @@ TEST_CASE("O30 V25 orders fault clear before angle writes and checks the firmwar
             bytes.insert(bytes.end(), request.data.begin() + 3, request.data.begin() + 3 + width);
         }
         REQUIRE(bytes.size() == 25);
-        for (size_t i = 0; i < bytes.size(); ++i)
+        for (size_t i = 0; i < bytes.size(); ++i) {
             CHECK(bytes[i] == ((i >= 1 && i <= 4) || i == 15 ? 0 : target));
+        }
     };
 
     require_ack(device.clear_faults());
@@ -585,8 +611,8 @@ TEST_CASE("O30 V25 orders fault clear before angle writes and checks the firmwar
 TEST_CASE("Named hand faults retain protocol-specific meanings and ordering", "[object-profile][fault-flags]") {
     const auto lookup = [](std::string_view family) -> const FaultProfile & {
         const auto &profiles = fault_profiles();
-        const auto it = std::find_if(profiles.begin(), profiles.end(),
-                                     [&](const auto &profile) { return family == profile.name; });
+        const auto it =
+            std::find_if(profiles.begin(), profiles.end(), [&](const auto &profile) { return family == profile.name; });
         REQUIRE(it != profiles.end());
         return *it;
     };

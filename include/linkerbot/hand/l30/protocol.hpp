@@ -171,7 +171,7 @@ namespace linkerbot::hand::l30::protocol {
     };
     inline const std::vector<ControlStep> &control_sequence(std::string_view operation) {
         static const ControlStep disable{"disable", kParentControl, kSubDisable, empty_request_payload(),
-                                          kEmptyRequestBytes};
+                                         kEmptyRequestBytes};
         static const std::vector<ControlStep> off{disable};
         static const std::vector<ControlStep> on{
             {"enable", kParentControl, kSubEnable, empty_request_payload(), kEmptyRequestBytes}};
@@ -179,9 +179,15 @@ namespace linkerbot::hand::l30::protocol {
             {"calibrate_disable", disable.parent, disable.subcommand, disable.payload, disable.wire_bytes},
             {"calibrate_unlock", kParentConfig, kSubConfigUnlock, {6, 0, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC}, 12},
             {"calibrate", kParentConfig, kSubCalibrate, empty_request_payload(), kEmptyRequestBytes}};
-        if (operation == "enable") return on;
-        if (operation == "disable") return off;
-        if (operation == "calibrate") return calibration;
+        if (operation == "enable") {
+            return on;
+        }
+        if (operation == "disable") {
+            return off;
+        }
+        if (operation == "calibrate") {
+            return calibration;
+        }
         throw std::invalid_argument("unsupported L30 control operation");
     }
 

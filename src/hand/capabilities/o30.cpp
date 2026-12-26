@@ -37,9 +37,8 @@ namespace linkerbot::hand::capabilities_detail {
             profile.operations.save_parameters = true;
             profile.operations.clear_faults = true;
             profile.operations.force_set_angles = true;
-            profile.operations.acknowledged_operations = {DeviceOperation::kSaveParameters,
-                                                          DeviceOperation::kClearFaults,
-                                                          DeviceOperation::kForceSetAngles};
+            profile.operations.acknowledged_operations = {
+                DeviceOperation::kSaveParameters, DeviceOperation::kClearFaults, DeviceOperation::kForceSetAngles};
             profile.operations.read_can_configuration = true;
             profile.operations.write_can_configuration = true;
             profile.joints = joints;

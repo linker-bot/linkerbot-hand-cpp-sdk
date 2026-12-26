@@ -39,8 +39,8 @@ namespace linkerbot::hand::unified_detail {
         bool v25() const { return caps_.model == Model::kO30; }
         bool torque() const { return caps_.model == Model::kL30; }
         Bytes exchange(uint8_t command, runtime::Deadline deadline, const Bytes &values = {});
-        Bytes transfer(uint8_t mi, size_t offset, size_t length, bool configured,
-                       runtime::Deadline deadline, const Bytes &values = {}, bool batch_fd = false);
+        Bytes transfer(uint8_t mi, size_t offset, size_t length, bool configured, runtime::Deadline deadline,
+                       const Bytes &values = {}, bool batch_fd = false);
         ForceSample force(runtime::Deadline deadline);
         void publish(TelemetrySemantic semantic, std::vector<double> values, bool command = false);
         void project(HandSnapshot &snapshot, TelemetrySemantic semantic, const runtime::Sample &sample) const;

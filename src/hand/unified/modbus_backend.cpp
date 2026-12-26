@@ -11,13 +11,13 @@
 #include "detail/modbus_session.hpp"
 #include "detail/model_adapters.hpp"
 #include "detail/python_state.hpp"
+#include <atomic>
+#include <cctype>
+#include <condition_variable>
 #include <linkerbot/hand/conversion.hpp>
 #include <linkerbot/hand/modbus_device.hpp>
 #include <linkerbot/hand/protocol/modbus_discovery.hpp>
 #include <linkerbot/modbus/dispatcher.hpp>
-#include <atomic>
-#include <cctype>
-#include <condition_variable>
 #include <map>
 #include <set>
 #include <thread>
@@ -59,24 +59,30 @@ namespace linkerbot::hand::unified_detail {
     } // namespace
 
     std::shared_ptr<Session> session_for(const HandDeviceConfig &config) {
-        if (config.rs485->session) return config.rs485->session;
+        if (config.rs485->session) {
+            return config.rs485->session;
+        }
         // Share one physical FIFO and serial port across different units.
         const auto &serial = *config.rs485;
         auto guard = serial.late_response_guard;
-        if (!guard && config.runtime_behavior == RuntimeBehavior::kPython)
+        if (!guard && config.runtime_behavior == RuntimeBehavior::kPython) {
             guard = 200ms;
+        }
         linkerbot::modbus::RtuConfig options;
         options.serial.port = config.interface_name;
         options.serial.baud_rate = config.rs485->baudrate;
         options.serial.data_bits = serial.data_bits;
         using linkerbot::serial::Parity;
         using linkerbot::serial::StopBits;
-        if (serial.parity != 'N' && serial.parity != 'E' && serial.parity != 'O')
+        if (serial.parity != 'N' && serial.parity != 'E' && serial.parity != 'O') {
             throw ValidationError("unsupported serial parity");
-        if (serial.stop_bits != 1 && serial.stop_bits != 2)
+        }
+        if (serial.stop_bits != 1 && serial.stop_bits != 2) {
             throw ValidationError("unsupported serial stop bits");
-        options.serial.parity = serial.parity == 'N' ? Parity::kNone
-                              : serial.parity == 'E' ? Parity::kEven : Parity::kOdd;
+        }
+        options.serial.parity = serial.parity == 'N'   ? Parity::kNone
+                                : serial.parity == 'E' ? Parity::kEven
+                                                       : Parity::kOdd;
         options.serial.stop_bits = serial.stop_bits == 1 ? StopBits::kOne : StopBits::kTwo;
         if (serial.rts_high_during_send) {
             options.serial.rs485 = linkerbot::serial::Rs485Mode::kKernel;
@@ -102,16 +108,21 @@ namespace linkerbot::hand::unified_detail {
         const auto path = std::filesystem::canonical(config.interface_name, error);
         auto key = error ? config.interface_name : path.string();
 #ifdef _WIN32
-        if (key.rfind("\\\\.\\", 0) == 0) key.erase(0, 4);
-        std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+        if (key.rfind("\\\\.\\", 0) == 0) {
+            key.erase(0, 4);
+        }
+        std::transform(key.begin(), key.end(), key.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
 #endif
         const std::lock_guard lock(mutex);
-        for (auto it = lines.begin(); it != lines.end();)
+        for (auto it = lines.begin(); it != lines.end();) {
             it = it->second.session.expired() ? lines.erase(it) : std::next(it);
+        }
         if (const auto found = lines.find(key); found != lines.end()) {
             if (auto existing = found->second.session.lock()) {
-                if (found->second.line != settings)
+                if (found->second.line != settings) {
                     throw ValidationError("RS485 line already has different serial settings");
+                }
                 return existing;
             }
         }
@@ -122,26 +133,34 @@ namespace linkerbot::hand::unified_detail {
 
     namespace {
         std::shared_ptr<void> claim_station(const std::shared_ptr<Session> &session, uint8_t unit) {
-            struct Stations { std::mutex mutex; std::unordered_map<const Session *, std::set<uint8_t>> active; };
+            struct Stations {
+                std::mutex mutex;
+                std::unordered_map<const Session *, std::set<uint8_t>> active;
+            };
             struct Lease {
                 std::shared_ptr<Stations> registry;
                 std::shared_ptr<Session> session;
                 uint8_t unit;
                 bool held = false;
                 ~Lease() {
-                    if (!held) return;
+                    if (!held) {
+                        return;
+                    }
                     std::lock_guard lock(registry->mutex);
                     auto it = registry->active.find(session.get());
                     it->second.erase(unit);
-                    if (it->second.empty()) registry->active.erase(it);
+                    if (it->second.empty()) {
+                        registry->active.erase(it);
+                    }
                 }
             };
             static auto registry = std::make_shared<Stations>();
             auto lease = std::make_shared<Lease>(Lease{registry, session, unit});
             {
                 const std::lock_guard lock(registry->mutex);
-                if (!registry->active[session.get()].insert(unit).second)
+                if (!registry->active[session.get()].insert(unit).second) {
                     throw DeviceNotReadyError("RS485 unit is already open in this session");
+                }
                 lease->held = true;
             }
             return lease;
@@ -162,17 +181,23 @@ namespace linkerbot::hand::unified_detail {
                              config.side == HandSide::kLeft ? IdentitySide::kLeft : IdentitySide::kRight) {}
 
             ~ModbusBackend() override { close(); }
-            void set_python_health(const std::shared_ptr<PythonHealthMetrics> &health) override { state_.set_health(health); }
+            void set_python_health(const std::shared_ptr<PythonHealthMetrics> &health) override {
+                state_.set_health(health);
+            }
             void set_python_capabilities(const DeviceCapabilities &caps) override { state_.configure(caps); }
             void finish_initialization() override { state_.initialized(); }
 
             DeviceIdentity verify_identity(HandSide side, std::chrono::milliseconds timeout) override {
-                const auto admission = std::chrono::ceil<std::chrono::milliseconds>(
-                    config_.rs485->acquire_timeout.value_or(config_.runtime_behavior == RuntimeBehavior::kPython ? 1s : 0s));
+                const auto admission =
+                    std::chrono::ceil<std::chrono::milliseconds>(config_.rs485->acquire_timeout.value_or(
+                        config_.runtime_behavior == RuntimeBehavior::kPython ? 1s : 0s));
                 const auto deadline = bounded(admission + timeout);
                 const auto token = cancellation();
                 auto lease = gate_->acquire(false, deadline, token);
-                auto reading = rtu_response(timeout, [&] { return registers_.identify({deadline, token, timeout, config_.rs485->acquire_timeout, config_.rs485->send_timeout}); });
+                auto reading = rtu_response(timeout, [&] {
+                    return registers_.identify(
+                        {deadline, token, timeout, config_.rs485->acquire_timeout, config_.rs485->send_timeout});
+                });
                 auto identity = modbus::device_identity(config_.model, unit_, reading, side);
                 identity.meta = metadata(T::kAngles);
                 identity.meta.sequence = state_.publish("python/identity", publication(identity, identity.meta));
@@ -181,39 +206,55 @@ namespace linkerbot::hand::unified_detail {
 
             CommandHandle submit(const CommandRequest &request) override {
                 static std::atomic<uint64_t> direct_id{1};
-                const auto family = request.operation ? CommandFamily::kDiscreteOperation : command_family(request.semantic);
-                auto handle = request.completion ? *request.completion :
-                              CommandHandle(direct_id++, family, AckSupport::kRequired);
+                const auto family =
+                    request.operation ? CommandFamily::kDiscreteOperation : command_family(request.semantic);
+                auto handle = request.completion ? *request.completion
+                                                 : CommandHandle(direct_id++, family, AckSupport::kRequired);
                 const auto window = response_window();
-                const auto admission = std::chrono::ceil<std::chrono::milliseconds>(
-                    config_.rs485->acquire_timeout.value_or(config_.runtime_behavior == RuntimeBehavior::kPython ? 1s : 0s));
+                const auto admission =
+                    std::chrono::ceil<std::chrono::milliseconds>(config_.rs485->acquire_timeout.value_or(
+                        config_.runtime_behavior == RuntimeBehavior::kPython ? 1s : 0s));
                 const auto deadline = std::min(request.deadline.value_or(Deadline::max()), bounded(admission + window));
                 const auto token = request.completion ? request.cancellation : cancellation();
-                const auto lease = request.execution_lease ? request.execution_lease :
-                                   gate_->acquire(true, deadline, token, request.generation_valid);
+                const auto lease = request.execution_lease
+                                       ? request.execution_lease
+                                       : gate_->acquire(true, deadline, token, request.generation_valid);
                 token.throw_if_cancelled();
-                if (request.generation_valid && !request.generation_valid())
+                if (request.generation_valid && !request.generation_valid()) {
                     throw ClosedError("RS485 command generation ended");
+                }
                 const auto started = Clock::now();
                 auto result = rtu_io([&] {
                     if (request.operation) {
-                        if (*request.operation != DeviceOperation::kClearFaults)
+                        if (*request.operation != DeviceOperation::kClearFaults) {
                             throw UnsupportedOperationError("operation is unavailable on this Modbus hand");
-                        return registers_.clear_faults({deadline, token, window, config_.rs485->acquire_timeout, config_.rs485->send_timeout});
+                        }
+                        return registers_.clear_faults(
+                            {deadline, token, window, config_.rs485->acquire_timeout, config_.rs485->send_timeout});
                     }
-                    const auto entry = std::find_if(std::begin(kModbusCommands), std::end(kModbusCommands),
-                        [&](const auto &entry) { return entry.second == request.semantic; });
-                    if (entry == std::end(kModbusCommands))
+                    const auto entry =
+                        std::find_if(std::begin(kModbusCommands), std::end(kModbusCommands),
+                                     [&](const auto &entry) { return entry.second == request.semantic; });
+                    if (entry == std::end(kModbusCommands)) {
                         throw UnsupportedOperationError("command is unavailable on this Modbus hand");
-                    return registers_.write(entry->first, {request.raw_values.begin(), request.raw_values.end()}, {deadline, token, window, config_.rs485->acquire_timeout, config_.rs485->send_timeout});
+                    }
+                    return registers_.write(
+                        entry->first, {request.raw_values.begin(), request.raw_values.end()},
+                        {deadline, token, window, config_.rs485->acquire_timeout, config_.rs485->send_timeout});
                 });
                 if (result.request_dispatched) {
-                    if (request.dispatched) request.dispatched(1, result.completed_at);
-                    else command_detail::CommandHandleAccess::mark_dispatched(handle, 1, result.completed_at);
+                    if (request.dispatched) {
+                        request.dispatched(1, result.completed_at);
+                    } else {
+                        command_detail::CommandHandleAccess::mark_dispatched(handle, 1, result.completed_at);
+                    }
                 }
                 rtu_response(window, [&] { result.rethrow_if_error(); });
-                if (request.acknowledged) request.acknowledged();
-                else command_detail::CommandHandleAccess::mark_acknowledged(handle);
+                if (request.acknowledged) {
+                    request.acknowledged();
+                } else {
+                    command_detail::CommandHandleAccess::mark_acknowledged(handle);
+                }
                 state_.health_metrics().completed(started, result.completed_at);
                 return handle;
             }
@@ -247,15 +288,19 @@ namespace linkerbot::hand::unified_detail {
                 visit_snapshot_samples(result, [&](auto &target, T semantic) {
                     if (const auto value = view.samples.find(state_.domain(semantic)); value != view.samples.end()) {
                         using Sample = typename std::decay_t<decltype(target)>::value_type;
-                        if (auto sample = std::get_if<Sample>(&std::any_cast<const TelemetrySample &>(value->second.value)))
+                        if (auto sample =
+                                std::get_if<Sample>(&std::any_cast<const TelemetrySample &>(value->second.value))) {
                             target = *sample;
+                        }
                     }
                 });
                 for (const auto semantic : {T::kForceFns, T::kForceFts, T::kForceFds, T::kForcePx}) {
                     if (const auto value = view.samples.find(state_.domain(semantic)); value != view.samples.end()) {
-                        if (!result.force) result.force.emplace();
-                        merge_force_samples(*result.force,
-                            std::get<ForceSample>(std::any_cast<const TelemetrySample &>(value->second.value)));
+                        if (!result.force) {
+                            result.force.emplace();
+                        }
+                        merge_force_samples(*result.force, std::get<ForceSample>(std::any_cast<const TelemetrySample &>(
+                                                               value->second.value)));
                     }
                 }
                 state_.project(result, view, caps);
@@ -297,7 +342,9 @@ namespace linkerbot::hand::unified_detail {
 
             void start_polling(const PollingPlan &plan) override {
                 const std::lock_guard lifecycle(poll_lifecycle_mutex_);
-                if (!state_.replace(plan)) return;
+                if (!state_.replace(plan)) {
+                    return;
+                }
                 std::lock_guard lock(poll_mutex_);
                 ++poll_revision_;
                 if (!poll_.joinable() && state_.next_poll()) {
@@ -313,7 +360,9 @@ namespace linkerbot::hand::unified_detail {
                     polling_ = false;
                     changed_.notify_one();
                 }
-                if (poll_.joinable()) poll_.join();
+                if (poll_.joinable()) {
+                    poll_.join();
+                }
                 state_.stop_polling();
             }
             void stop_admission() override { cancel_commands(); }
@@ -332,31 +381,35 @@ namespace linkerbot::hand::unified_detail {
             void recover(Deadline deadline, runtime::CancellationToken cancellation) override {
                 stop_polling();
                 const auto old = session_->health();
-                if (old.faulted || !old.open)
+                if (old.faulted || !old.open) {
                     recover_line(old.generation, deadline, cancellation);
+                }
                 ++logical_recoveries_;
                 std::atomic_store(&cancellation_, std::make_shared<transport::CancellationSource>());
                 state_.reset();
             }
             void set_execution_deadline(Deadline deadline) override { limit_ = deadline; }
-            void drain_sends(Deadline deadline) override {
-                const auto lease = gate_->acquire(true, deadline);
-            }
+            void drain_sends(Deadline deadline) override { const auto lease = gate_->acquire(true, deadline); }
             std::shared_ptr<void> prepare_command(runtime::CancellationToken token,
                                                   const std::function<bool()> &valid) override {
                 return gate_->acquire(true, limit_.load(), token, valid);
             }
-            void wait_quiet(std::chrono::milliseconds quiet, Deadline deadline,
-                            const std::function<bool()> &cancelled, runtime::CancellationToken cancellation) override {
+            void wait_quiet(std::chrono::milliseconds quiet, Deadline deadline, const std::function<bool()> &cancelled,
+                            runtime::CancellationToken cancellation) override {
                 const auto until = Clock::now() + quiet;
                 while (Clock::now() < until) {
-                    if (cancelled && cancelled()) throw ClosedError("RS485 recovery was cancelled");
-                    if (Clock::now() >= deadline) throw TimeoutError("RS485 recovery quiet window expired");
+                    if (cancelled && cancelled()) {
+                        throw ClosedError("RS485 recovery was cancelled");
+                    }
+                    if (Clock::now() >= deadline) {
+                        throw TimeoutError("RS485 recovery quiet window expired");
+                    }
                     std::this_thread::sleep_until(std::min({until, deadline, Clock::now() + 5ms}));
                 }
                 const auto line = session_->health();
-                if (line.faulted && Clock::now() < deadline && (!cancelled || !cancelled()))
+                if (line.faulted && Clock::now() < deadline && (!cancelled || !cancelled())) {
                     recover_line(line.generation, deadline, cancellation);
+                }
             }
             bool disconnected() const override {
                 const auto line = session_->health();
@@ -372,7 +425,8 @@ namespace linkerbot::hand::unified_detail {
 #else
                     // Preserve the supported older standalone Transport build.
                     cancellation.throw_if_cancelled();
-                    if (Clock::now() >= deadline) throw TimeoutError("RS485 recovery deadline expired");
+                    if (Clock::now() >= deadline)
+                        throw TimeoutError("RS485 recovery deadline expired");
                     return session_->recover(generation);
 #endif
                 });
@@ -394,8 +448,9 @@ namespace linkerbot::hand::unified_detail {
                 } catch (const ResponseTimeoutError &) {
                     throw;
                 } catch (const TimeoutError &error) {
-                    if (session_->health().faulted)
+                    if (session_->health().faulted) {
                         throw ResponseTimeoutError(error.what(), {}, window, config_.recovery_quiet);
+                    }
                     throw;
                 }
             }
@@ -408,8 +463,9 @@ namespace linkerbot::hand::unified_detail {
                 return object_metadata(sample, caps_, semantic);
             }
             template <typename Value> static runtime::Sample publication(Value value, const SampleMeta &meta) {
-                return {std::move(value), true, *meta.collected_at, meta.connection_generation,
-                        meta.connection_generation, meta.sequence, protocol::Origin::response};
+                return {
+                    std::move(value),           true,          *meta.collected_at,        meta.connection_generation,
+                    meta.connection_generation, meta.sequence, protocol::Origin::response};
             }
             TelemetrySample read_value(T semantic, Deadline deadline, bool polling) {
                 const auto started = Clock::now();
@@ -419,14 +475,21 @@ namespace linkerbot::hand::unified_detail {
                                                [&] { return acquire(semantic, deadline, token); });
                     auto meta = metadata(semantic);
                     std::visit([&](auto &value) { value.meta = meta; }, sample);
-                    if (auto angles = std::get_if<AngleSample>(&sample))
+                    if (auto angles = std::get_if<AngleSample>(&sample)) {
                         angles->meta.within_declared_range = raw_angles_within_declared_range(angles->raw, caps_);
-                    if (auto force = std::get_if<ForceSample>(&sample))
-                        for (auto &field : force->fields) field.meta = meta;
+                    }
+                    if (auto force = std::get_if<ForceSample>(&sample)) {
+                        for (auto &field : force->fields) {
+                            field.meta = meta;
+                        }
+                    }
                     const auto sequence = state_.publish(state_.domain(semantic), publication(sample, meta));
                     std::visit([&](auto &value) { value.meta.sequence = sequence; }, sample);
-                    if (auto force = std::get_if<ForceSample>(&sample))
-                        for (auto &field : force->fields) field.meta.sequence = sequence;
+                    if (auto force = std::get_if<ForceSample>(&sample)) {
+                        for (auto &field : force->fields) {
+                            field.meta.sequence = sequence;
+                        }
+                    }
                     state_.health_metrics().completed(started, *meta.collected_at);
                     if (state_.read_succeeded(semantic, polling)) {
                         std::lock_guard lock(poll_mutex_);
@@ -440,35 +503,49 @@ namespace linkerbot::hand::unified_detail {
                 }
             }
             TelemetrySample acquire(T semantic, Deadline deadline, runtime::CancellationToken token) {
-                if (!caps_.supports(semantic)) throw UnsupportedOperationError("unsupported Modbus telemetry");
+                if (!caps_.supports(semantic)) {
+                    throw UnsupportedOperationError("unsupported Modbus telemetry");
+                }
                 if (semantic == T::kForce) {
-                    auto matrices = registers_.read_tactile({deadline, token, {}, config_.rs485->acquire_timeout, config_.rs485->send_timeout}, config_.rs485->matrix_size,
-                        [&] { return gate_->acquire(false, deadline, token); }, response_window());
+                    auto matrices = registers_.read_tactile(
+                        {deadline, token, {}, config_.rs485->acquire_timeout, config_.rs485->send_timeout},
+                        config_.rs485->matrix_size, [&] { return gate_->acquire(false, deadline, token); },
+                        response_window());
                     ForceSample sample;
                     ForceFieldSample field;
                     field.name = "fn";
                     const auto *channel = caps_.telemetry_channel(T::kForce);
                     const auto &fingers = channel->channels;
                     field.sensor_names.assign(fingers.begin(), fingers.end());
-                    field.units.assign(fingers.size(), channel->raw_unit ? std::optional<std::string>{*channel->raw_unit} : std::nullopt);
+                    field.units.assign(fingers.size(), channel->raw_unit
+                                                           ? std::optional<std::string>{*channel->raw_unit}
+                                                           : std::nullopt);
                     field.encodings.assign(fingers.size(), std::string(channel->raw_encoding));
-                    if (channel->raw_scale_note) field.scale_note = std::string(*channel->raw_scale_note);
+                    if (channel->raw_scale_note) {
+                        field.scale_note = std::string(*channel->raw_scale_note);
+                    }
                     for (size_t i = 0; i < matrices.size(); ++i) {
                         sample.matrix_shapes.push_back({matrices[i].size(), matrices[i].front().size()});
                         std::vector<ForceValue> flattened;
-                        for (const auto &row : matrices[i])
-                            for (const auto value : row) flattened.emplace_back(static_cast<int64_t>(value));
+                        for (const auto &row : matrices[i]) {
+                            for (const auto value : row) {
+                                flattened.emplace_back(static_cast<int64_t>(value));
+                            }
+                        }
                         field.raw.emplace_back(std::move(flattened));
                     }
                     sample.fields.push_back(std::move(field));
                     return sample;
                 }
                 const auto entry = std::find_if(std::begin(kModbusReads), std::end(kModbusReads),
-                    [&](const auto &entry) { return entry.second == semantic; });
-                if (entry == std::end(kModbusReads)) throw UnsupportedOperationError("unsupported Modbus telemetry");
+                                                [&](const auto &entry) { return entry.second == semantic; });
+                if (entry == std::end(kModbusReads)) {
+                    throw UnsupportedOperationError("unsupported Modbus telemetry");
+                }
                 const auto lease = gate_->acquire(false, deadline, token);
-                const auto values = registers_.read(entry->first,
-                    {deadline, token, response_window(), config_.rs485->acquire_timeout, config_.rs485->send_timeout});
+                const auto values =
+                    registers_.read(entry->first, {deadline, token, response_window(), config_.rs485->acquire_timeout,
+                                                   config_.rs485->send_timeout});
                 switch (semantic) {
                 case T::kAngles: {
                     auto value = raw_sample<AngleSample>(values);
@@ -486,19 +563,34 @@ namespace linkerbot::hand::unified_detail {
                     }
                     return value;
                 }
-                case T::kMeasuredSpeeds: return raw_sample<MeasuredSpeedSample>(values);
-                case T::kConfiguredSpeeds: return raw_sample<ConfiguredSpeedSample>(values);
-                case T::kConfiguredAngles: return raw_sample<ConfiguredAngleSample>(values);
-                case T::kConfiguredTorques: return raw_sample<ConfiguredTorqueSample>(values);
-                case T::kTorques: return raw_sample<TorqueSample>(values);
-                case T::kCurrents: return raw_sample<CurrentSample>(values);
-                case T::kCurrentLimits: return raw_sample<CurrentLimitSample>(values);
-                case T::kTemperatures: return raw_sample<TemperatureSample>(values);
-                case T::kTemperatureLimits: return raw_sample<TemperatureLimitSample>(values);
-                case T::kStallThresholds: return raw_sample<StallThresholdSample>(values);
-                case T::kStallDetectionTimes: return raw_sample<StallDetectionTimeSample>(values);
-                case T::kStallHoldTorques: return raw_sample<StallHoldTorqueSample>(values);
-                case T::kForceFns: case T::kForceFts: case T::kForceFds: case T::kForcePx: {
+                case T::kMeasuredSpeeds:
+                    return raw_sample<MeasuredSpeedSample>(values);
+                case T::kConfiguredSpeeds:
+                    return raw_sample<ConfiguredSpeedSample>(values);
+                case T::kConfiguredAngles:
+                    return raw_sample<ConfiguredAngleSample>(values);
+                case T::kConfiguredTorques:
+                    return raw_sample<ConfiguredTorqueSample>(values);
+                case T::kTorques:
+                    return raw_sample<TorqueSample>(values);
+                case T::kCurrents:
+                    return raw_sample<CurrentSample>(values);
+                case T::kCurrentLimits:
+                    return raw_sample<CurrentLimitSample>(values);
+                case T::kTemperatures:
+                    return raw_sample<TemperatureSample>(values);
+                case T::kTemperatureLimits:
+                    return raw_sample<TemperatureLimitSample>(values);
+                case T::kStallThresholds:
+                    return raw_sample<StallThresholdSample>(values);
+                case T::kStallDetectionTimes:
+                    return raw_sample<StallDetectionTimeSample>(values);
+                case T::kStallHoldTorques:
+                    return raw_sample<StallHoldTorqueSample>(values);
+                case T::kForceFns:
+                case T::kForceFts:
+                case T::kForceFds:
+                case T::kForcePx: {
                     ForceSample sample;
                     ForceFieldSample field;
                     field.name = entry->first + 6;
@@ -506,15 +598,21 @@ namespace linkerbot::hand::unified_detail {
                     const auto *channel = caps_.telemetry_channel(semantic);
                     const auto &fingers = channel->channels;
                     field.sensor_names.assign(fingers.begin(), fingers.end());
-                    field.units.assign(fingers.size(), channel->raw_unit ? std::optional<std::string>{*channel->raw_unit} : std::nullopt);
+                    field.units.assign(fingers.size(), channel->raw_unit
+                                                           ? std::optional<std::string>{*channel->raw_unit}
+                                                           : std::nullopt);
                     field.encodings.assign(fingers.size(), std::string(channel->raw_encoding));
-                    if (channel->raw_scale_note) field.scale_note = std::string(*channel->raw_scale_note);
-                    for (const auto value : values)
+                    if (channel->raw_scale_note) {
+                        field.scale_note = std::string(*channel->raw_scale_note);
+                    }
+                    for (const auto value : values) {
                         field.raw.emplace_back(std::vector<ForceValue>{ForceValue{static_cast<int64_t>(value)}});
+                    }
                     sample.fields.push_back(std::move(field));
                     return sample;
                 }
-                default: throw UnsupportedOperationError("unsupported Modbus telemetry");
+                default:
+                    throw UnsupportedOperationError("unsupported Modbus telemetry");
                 }
             }
             void run_polls() {
@@ -527,18 +625,23 @@ namespace linkerbot::hand::unified_detail {
                         changed_.wait(lock, changed);
                         continue;
                     }
-                    if (changed_.wait_until(lock, *next, changed)) continue;
+                    if (changed_.wait_until(lock, *next, changed)) {
+                        continue;
+                    }
                     const auto ticket = state_.take_poll();
                     lock.unlock();
                     if (ticket && state_.poll_needed(*ticket)) {
                         try {
                             auto budget = response_window();
-                            if (ticket->semantic == T::kForce)
+                            if (ticket->semantic == T::kForce) {
                                 budget *= registers_.tactile_max_exchanges(config_.rs485->matrix_size);
+                            }
                             budget += 1s;
                             (void)read_value(ticket->semantic, bounded(budget), true);
                         } catch (const std::exception &) {
-                            if (session_->health().faulted || cancellation().cancelled()) return;
+                            if (session_->health().faulted || cancellation().cancelled()) {
+                                return;
+                            }
                         }
                     }
                     lock.lock();
@@ -553,7 +656,8 @@ namespace linkerbot::hand::unified_detail {
             std::shared_ptr<void> station_;
             modbus::RegisterDevice registers_;
             std::shared_ptr<ExecutionGate> gate_ = std::make_shared<ExecutionGate>();
-            std::shared_ptr<transport::CancellationSource> cancellation_ = std::make_shared<transport::CancellationSource>();
+            std::shared_ptr<transport::CancellationSource> cancellation_ =
+                std::make_shared<transport::CancellationSource>();
             std::atomic<Deadline> limit_{Deadline::max()};
             std::atomic<uint64_t> logical_recoveries_{0};
             // Only controllers own/join poll_. The worker never takes this

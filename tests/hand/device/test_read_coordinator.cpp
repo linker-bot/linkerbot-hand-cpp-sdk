@@ -201,7 +201,9 @@ TEST_CASE("a new reader cannot join a poll rejected during gate admission", "[co
                 return gate->acquire(false, std::chrono::steady_clock::now() + 1s, {}, [&] {
                     const auto admitted = demand();
                     demand_seen.set_value(admitted);
-                    if (!admitted) release.get_future().wait_for(1s);
+                    if (!admitted) {
+                        release.get_future().wait_for(1s);
+                    }
                     return admitted;
                 });
             },
@@ -212,9 +214,8 @@ TEST_CASE("a new reader cannot join a poll rejected during gate admission", "[co
     evaluate.set_value();
     REQUIRE_FALSE(demand_seen.get_future().get());
 
-    auto reader = std::async(std::launch::async, [&] {
-        return reads.read(1, std::chrono::steady_clock::now() + 2s, [] { return 42; });
-    });
+    auto reader = std::async(std::launch::async,
+                             [&] { return reads.read(1, std::chrono::steady_clock::now() + 2s, [] { return 42; }); });
     const auto admission = std::chrono::steady_clock::now() + 300ms;
     while (reads.waiter_count() == 0 && std::chrono::steady_clock::now() < admission) {
         std::this_thread::yield();

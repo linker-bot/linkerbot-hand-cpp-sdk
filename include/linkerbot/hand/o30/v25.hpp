@@ -45,11 +45,16 @@ namespace linkerbot::hand::o30::v25 {
     };
     inline Object object(CommandSemantic semantic) {
         switch (semantic) {
-        case CommandSemantic::kAngles: return {protocol::kMiPosition};
-        case CommandSemantic::kSpeeds: return {protocol::kMiSpeed};
-        case CommandSemantic::kCurrentLimits: return {protocol::kMiCurrent, true};
-        case CommandSemantic::kStallDetectionTimes: return {protocol::kMiStallTime};
-        case CommandSemantic::kStallHoldCurrents: return {protocol::kMiStallHoldCurrent};
+        case CommandSemantic::kAngles:
+            return {protocol::kMiPosition};
+        case CommandSemantic::kSpeeds:
+            return {protocol::kMiSpeed};
+        case CommandSemantic::kCurrentLimits:
+            return {protocol::kMiCurrent, true};
+        case CommandSemantic::kStallDetectionTimes:
+            return {protocol::kMiStallTime};
+        case CommandSemantic::kStallHoldCurrents:
+            return {protocol::kMiStallHoldCurrent};
         }
         throw UnsupportedOperationError("unsupported O30 V25 command");
     }
@@ -67,15 +72,24 @@ namespace linkerbot::hand::o30::v25 {
     };
     inline Object object(TelemetrySemantic semantic) {
         switch (semantic) {
-        case TelemetrySemantic::kAngles: return {protocol::kMiPosition};
-        case TelemetrySemantic::kMeasuredSpeeds: return {protocol::kMiSpeed};
-        case TelemetrySemantic::kConfiguredSpeeds: return {protocol::kMiSpeed, true};
-        case TelemetrySemantic::kCurrents: return {protocol::kMiCurrent};
-        case TelemetrySemantic::kCurrentLimits: return {protocol::kMiCurrent, true};
-        case TelemetrySemantic::kTemperatures: return {protocol::kMiTemperature};
-        case TelemetrySemantic::kFaults: return {protocol::kMiFaultV004};
-        case TelemetrySemantic::kStallDetectionTimes: return {protocol::kMiStallTime, true};
-        case TelemetrySemantic::kStallHoldCurrents: return {protocol::kMiStallHoldCurrent, true};
+        case TelemetrySemantic::kAngles:
+            return {protocol::kMiPosition};
+        case TelemetrySemantic::kMeasuredSpeeds:
+            return {protocol::kMiSpeed};
+        case TelemetrySemantic::kConfiguredSpeeds:
+            return {protocol::kMiSpeed, true};
+        case TelemetrySemantic::kCurrents:
+            return {protocol::kMiCurrent};
+        case TelemetrySemantic::kCurrentLimits:
+            return {protocol::kMiCurrent, true};
+        case TelemetrySemantic::kTemperatures:
+            return {protocol::kMiTemperature};
+        case TelemetrySemantic::kFaults:
+            return {protocol::kMiFaultV004};
+        case TelemetrySemantic::kStallDetectionTimes:
+            return {protocol::kMiStallTime, true};
+        case TelemetrySemantic::kStallHoldCurrents:
+            return {protocol::kMiStallHoldCurrent, true};
         }
         throw UnsupportedOperationError("unsupported O30 V25 telemetry");
     }
@@ -91,8 +105,8 @@ namespace linkerbot::hand::o30::v25 {
         plan.domain = domain(object);
         plan.late_guard = std::chrono::milliseconds{10};
         plan.poison_on_timeout = false;
-        plan.consume = [response_id = protocol::expected_response_id(id),
-                        fd, range = hand::protocol::hop::ObjectRange(object.mi, si, size, object.rts)](
+        plan.consume = [response_id = protocol::expected_response_id(id), fd,
+                        range = hand::protocol::hop::ObjectRange(object.mi, si, size, object.rts)](
                            const can::Message &message) mutable {
             using Progress = hand::protocol::Progress;
             if (message.id != response_id || message.is_fd != fd || message.is_extended) {
@@ -113,8 +127,9 @@ namespace linkerbot::hand::o30::v25 {
                                               frame.payload.front());
             }
             try {
-                if (!range.offer_fragment(frame.mi, frame.rts, frame.si, frame.payload))
+                if (!range.offer_fragment(frame.mi, frame.rts, frame.si, frame.payload)) {
                     return Progress::unmatched();
+                }
                 return range.complete() ? Progress::complete(range.data()) : Progress::pending();
             } catch (const std::invalid_argument &error) {
                 throw ProtocolError(error.what());
@@ -124,10 +139,12 @@ namespace linkerbot::hand::o30::v25 {
     }
     inline hand::protocol::TransactionPlan transaction(uint32_t id, Object object,
                                                        const std::vector<uint8_t> &payload = {}) {
-        if (id > 0x3FE)
+        if (id > 0x3FE) {
             throw ValidationError("O30 V25 request ID must be 0..0x3FE");
-        if (!payload.empty() && payload.size() != kWireSize)
+        }
+        if (!payload.empty() && payload.size() != kWireSize) {
             throw ValidationError("O30 V25 writes require 25 bytes");
+        }
         return range_transaction(id, object, 0, kWireSize, payload, true);
     }
 }

@@ -1,6 +1,6 @@
 #include "probe.hpp"
-#include "classic_serial.hpp"
 #include "../unified/detail/runtime_access.hpp"
+#include "classic_serial.hpp"
 
 #include <algorithm>
 #include <any>
@@ -73,8 +73,7 @@ namespace linkerbot::hand::identity_probe {
             identity.version_triplets = {
                 {"hardware", {versions.pcb.major, versions.pcb.minor, versions.pcb.patch}},
                 {"firmware", {versions.firmware.major, versions.firmware.minor, versions.firmware.patch}},
-                {"mechanical", {versions.mechanical.major, versions.mechanical.minor, versions.mechanical.patch}}
-            };
+                {"mechanical", {versions.mechanical.major, versions.mechanical.minor, versions.mechanical.patch}}};
             identity.firmware_version = versions.firmware.to_string();
             identity.hardware_version = versions.pcb.to_string();
             identity.mechanical_version = versions.mechanical.to_string();
@@ -150,7 +149,9 @@ namespace linkerbot::hand::identity_probe {
             auto serial = serial_plan(target.request_id);
             // L20Lite can send a fourth fragment, including a short final DLC.
             // Do not verify a truncated product code after only three frames.
-            if (target.model == Model::kL20Lite) serial.consume = classic_serial(target.request_id, target.model);
+            if (target.model == Model::kL20Lite) {
+                serial.consume = classic_serial(target.request_id, target.model);
+            }
             auto product_code = runtime->query<std::string>(std::move(serial), deadline);
             const auto pcb = runtime->query<Version>(pcb_plan(target.request_id), deadline);
             const auto firmware = runtime->query<Version>(firmware_plan(target.request_id), deadline);
@@ -197,8 +198,8 @@ namespace linkerbot::hand::identity_probe {
             identity.version_triplets = {
                 {"hardware", {info.hardware_version.major, info.hardware_version.minor, info.hardware_version.patch}},
                 {"firmware", {info.software_version.major, info.software_version.minor, info.software_version.patch}},
-                {"mechanical", {info.structure_version.major, info.structure_version.minor, info.structure_version.patch}}
-            };
+                {"mechanical",
+                 {info.structure_version.major, info.structure_version.minor, info.structure_version.patch}}};
             identity.firmware_version = info.software_version.to_string();
             identity.hardware_version = info.hardware_version.to_string();
             identity.mechanical_version = info.structure_version.to_string();
@@ -302,13 +303,9 @@ namespace linkerbot::hand::identity_probe {
         return Model::kUnknown;
     }
 
-    Model classic_model_from_product_code(std::string_view code) {
-        return model_from_product_code(code, false);
-    }
+    Model classic_model_from_product_code(std::string_view code) { return model_from_product_code(code, false); }
 
-    Model hop_model_from_product_code(std::string_view code) {
-        return model_from_product_code(code, true);
-    }
+    Model hop_model_from_product_code(std::string_view code) { return model_from_product_code(code, true); }
 
     ClassicProduct classify_classic_product(std::string_view product, uint32_t address) {
         ClassicProduct result;
@@ -317,8 +314,9 @@ namespace linkerbot::hand::identity_probe {
             result.model = classic_model_from_product_code(product);
             const auto fields = identity_detail::split_product(product);
             const auto side = fields.size() > 3 ? identity_detail::upper(fields[3]) : std::string{};
-            if (side == "L" || side == "R")
+            if (side == "L" || side == "R") {
                 result.side = side == "L" ? HandSide::kLeft : HandSide::kRight;
+            }
             if (result.model == Model::kUnknown) {
                 result.code = "unknown_model";
                 result.message = "unrecognized classic product code '" + result.product + "'";
@@ -327,7 +325,8 @@ namespace linkerbot::hand::identity_probe {
                 result.message = "classic product code has no valid hand side";
             } else {
                 result.product = parse_factory_identity(product, rule_for(result.model).factory_prefixes,
-                                                        *identity_side(result.side)).product_code;
+                                                        *identity_side(result.side))
+                                     .product_code;
                 if (address != l6::kLeftArbitrationId && address != l6::kRightArbitrationId) {
                     result.code = "unsupported_address";
                     result.message = "classic control supports only the default 0x27/0x28 addresses";

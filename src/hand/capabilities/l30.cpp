@@ -124,8 +124,9 @@ namespace linkerbot::hand::capabilities_detail {
         constexpr std::array<double, 4> thumb_max{1000, 1500, 1000, 900};
         for (auto &joint : result.joints) {
             auto &range = joint.raw_angle_range;
-            if (joint.index < thumb_max.size())
+            if (joint.index < thumb_max.size()) {
                 range.maximum = thumb_max[joint.index];
+            }
             const bool flexion = joint.motion_type == JointMotionType::kFlexion;
             joint.percent_mapping = PercentMapping{
                 flexion ? range.maximum : range.minimum, flexion ? range.minimum : range.maximum,

@@ -79,13 +79,15 @@ namespace linkerbot::hand {
                 (void)config.pcan.fd_timing.bitrate_string(config.pcan.nominal_bitrate, config.pcan.data_bitrate);
             }
             validate_adapter_config(config.slcan, "SLCAN discovery config");
-            for (const auto &port : config.rs485.ports)
+            for (const auto &port : config.rs485.ports) {
                 require_non_empty(port, "RS485 discovery port");
+            }
             require_unique(config.rs485.ports, "RS485 discovery ports");
             require_unique(config.rs485.slave_ids, "RS485 slave IDs");
             if (!config.rs485.baudrate || std::any_of(config.rs485.slave_ids.begin(), config.rs485.slave_ids.end(),
-                    [](uint8_t id) { return id == 0 || id > 247; }))
+                                                      [](uint8_t id) { return id == 0 || id > 247; })) {
                 throw ValidationError("RS485 discovery requires a positive baudrate and slave IDs 1..247");
+            }
 
             if (config.minicanfd.library_path && config.minicanfd.library_path->empty()) {
                 throw ValidationError("MiniCANFD discovery library path must not be empty");
@@ -340,8 +342,8 @@ namespace linkerbot::hand {
 
     DiscoveryTransportSpec::DiscoveryTransportSpec(std::string channel, std::string native_channel,
                                                    HandRS485Config serial)
-        : DiscoveryTransportSpec("rs485", std::move(channel), TransportKind::kRs485, {}, serial.baudrate,
-                                 {}, std::move(native_channel)) {
+        : DiscoveryTransportSpec("rs485", std::move(channel), TransportKind::kRs485, {}, serial.baudrate, {},
+                                 std::move(native_channel)) {
         serial_ = std::move(serial);
     }
 
@@ -468,9 +470,10 @@ namespace linkerbot::hand {
         if (bound.model != config.model || endpoint.kind != expected.kind ||
             endpoint.request_id != expected.request_id || endpoint.response_id != expected.response_id ||
             endpoint.node_id != expected.node_id || bound.l30_protocol != config.l30_protocol ||
-            (bound.rs485 && (bound.address != config.address || !config.rs485 ||
-                             bound.rs485->baudrate != config.rs485->baudrate)))
+            (bound.rs485 &&
+             (bound.address != config.address || !config.rs485 || bound.rs485->baudrate != config.rs485->baudrate))) {
             throw ValidationError("requested endpoint disagrees with discovered device");
+        }
         auto identity = identity_;
         identity.side = bound.side;
         return identity;
@@ -478,7 +481,8 @@ namespace linkerbot::hand {
 
     std::unique_ptr<HandDevice> DiscoveryCandidate::create_bound_device(HandDeviceConfig config) const {
         auto expected = pin_endpoint(config);
-        return std::unique_ptr<HandDevice>(new HandDevice(std::move(config), transport_.factory(), std::move(expected)));
+        return std::unique_ptr<HandDevice>(
+            new HandDevice(std::move(config), transport_.factory(), std::move(expected)));
     }
 
     HandDeviceConfig DiscoveryCandidate::make_config() const { return make_config(HandRuntimeConfig{}); }
@@ -530,18 +534,25 @@ namespace linkerbot::hand {
         const bool serial = wire_protocol_ == TransportKind::kRs485;
         const bool hop = address_.scheme() == "hop_endpoint" || address_.scheme() == "o30_hop_endpoint";
         const bool node = identity_.model == Model::kL30;
-        if (node && !address_.node_id())
+        if (node && !address_.node_id()) {
             throw IncompleteIdentityError("L30 discovery candidate has no node ID",
                                           {"discovery_make_config", "L30", channel_.name()});
-        const auto protocol = serial ? "modbus_rtu" : hop ? "hop"
-                            : address_.scheme() == "l30_z_node_id" ? "l30_z" : "legacy";
+        }
+        const auto protocol = serial                                 ? "modbus_rtu"
+                              : hop                                  ? "hop"
+                              : address_.scheme() == "l30_z_node_id" ? "l30_z"
+                                                                     : "legacy";
         auto config = endpoint_config(model_spelling(identity_.model), resolved_side, protocol,
                                       serial ? transport_.native_channel() : channel_.name(), wire_protocol_,
                                       node ? *address_.node_id() : address_.request_id());
         apply_runtime_config(config, runtime);
-        if (node) config.host_address = address_.host_id();
+        if (node) {
+            config.host_address = address_.host_id();
+        }
         if (serial) {
-            if (transport_.serial_) config.rs485 = transport_.serial_;
+            if (transport_.serial_) {
+                config.rs485 = transport_.serial_;
+            }
             config.rs485->baudrate = transport_.nominal_bitrate().value_or(config.rs485->baudrate);
         }
         unified_detail::resolve_defaults(config);

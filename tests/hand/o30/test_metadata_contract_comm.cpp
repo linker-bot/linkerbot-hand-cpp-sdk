@@ -178,11 +178,9 @@ TEST_CASE("comm: O30i presets retain all five object addresses and both write fo
     REQUIRE(o30_comm::last_payload(h.transport) == std::vector<uint8_t>{mi, 0, 7, 7, 6, 5, 4, 3, 2, 1});
 }
 
-
 TEST_CASE("comm: O30 mapping control propagates firmware rejection", "[comm][o30][alignment][config]") {
     auto h = o30_comm::make_hand();
-    h.transport->on_request(1, [](const Message &) {
-        return std::vector<Message>{o30_comm::error_reply(0x401, 0x24, 0x40)};
-    });
+    h.transport->on_request(
+        1, [](const Message &) { return std::vector<Message>{o30_comm::error_reply(0x401, 0x24, 0x40)}; });
     REQUIRE_THROWS_AS(h.hand->mapping.set_length_and_enable(20, 1), protocol::ProtocolError);
 }

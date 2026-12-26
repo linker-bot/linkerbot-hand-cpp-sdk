@@ -1,9 +1,9 @@
 #include "hand/support/force_value_assert.hpp"
 #include "hand/support/optional_value.hpp"
-#include <numeric>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <numeric>
 
 #include <algorithm>
 #include <array>
@@ -85,8 +85,9 @@ namespace {
         config.runtime_behavior = RuntimeBehavior::kNative;
         config.model = model;
         config.side = model == Model::kL30 ? HandSide::kUnknown : HandSide::kLeft;
-        if (model == Model::kO30)
+        if (model == Model::kO30) {
             config.address = 1;
+        }
         config.interface_name = "fake0";
         return config;
     }
@@ -340,10 +341,11 @@ namespace {
         case Model::kO30: {
             REQUIRE(frames.size() == 1);
             REQUIRE(frames[0].data[2] == 25);
-            constexpr std::array<size_t, 20> slots{0, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+            constexpr std::array<size_t, 20> slots{0,  5,  6,  7,  8,  9,  10, 11, 12, 13,
                                                    14, 16, 17, 18, 19, 20, 21, 22, 23, 24};
-            for (size_t joint = 0; joint < slots.size(); ++joint)
+            for (size_t joint = 0; joint < slots.size(); ++joint) {
                 REQUIRE(frames[0].data[3 + slots[joint]] == expected[joint]);
+            }
             return;
         }
 
@@ -421,8 +423,9 @@ namespace {
             REQUIRE(frame.data[0] == 1);
             REQUIRE(frame.data[1] == 0);
             REQUIRE(frame.data[2] == 25);
-            for (size_t slot = 0; slot < 25; ++slot)
+            for (size_t slot = 0; slot < 25; ++slot) {
                 REQUIRE(frame.data[3 + slot] == ((slot >= 1 && slot <= 4) || slot == 15 ? 0 : 0xFF));
+            }
             return;
         }
 
@@ -1229,7 +1232,8 @@ TEST_CASE("HandDevice L20Lite stall reads use complete acknowledged write cache"
             test_support::require_value(snapshot.stall_detection_times).meta.collected_at);
 }
 
-TEST_CASE("The default facade does not poll an empty plan and requires the persistence ACK", "[comm][device][sdk-parity]") {
+TEST_CASE("The default facade does not poll an empty plan and requires the persistence ACK",
+          "[comm][device][sdk-parity]") {
     HandDeviceConfig config;
     config.model = Model::kL6;
     config.side = HandSide::kLeft;
@@ -2308,13 +2312,15 @@ TEST_CASE("O30 FD uses shared tactile batching and explicit BRS", "[comm][force-
     for (const auto &frame : transport->sent()) {
         REQUIRE(frame.is_fd);
         REQUIRE(frame.is_brs == brs);
-        if (frame.data[0] == 0x32)
+        if (frame.data[0] == 0x32) {
             request_sizes.push_back(frame.data[2]);
+        }
     }
     REQUIRE(request_sizes.size() == (batch ? 5 : 20));
     REQUIRE(std::accumulate(request_sizes.begin(), request_sizes.end(), 0) == 5 * 241);
-    if (batch)
+    if (batch) {
         REQUIRE(request_sizes == std::vector<uint8_t>(5, 241));
+    }
 }
 
 TEST_CASE("unified configuration ACKs require complete matching write responses", "[comm][device][parity][ack]") {
@@ -3284,8 +3290,7 @@ TEST_CASE("Claimed driver send after deadline cannot complete or publish a comma
     REQUIRE(device.get_configured_speeds().meta.collected_at == previous.meta.collected_at);
 }
 
-TEST_CASE("Classic V25 ranges share one acceptance deadline and final dispatch",
-          "[comm][device][command-receipts]") {
+TEST_CASE("Classic V25 ranges share one acceptance deadline and final dispatch", "[comm][device][command-receipts]") {
     for (const bool expire : {false, true}) {
         DYNAMIC_SECTION("expire second ACK " << expire) {
             auto config = config_for(Model::kO30);
@@ -3426,7 +3431,8 @@ TEST_CASE("HOP negative ACK preserves protocol code and leaves the executor usab
     REQUIRE(device.get_configured_speeds().raw == std::vector<double>(20, 60));
 }
 
-TEST_CASE("O30 V25 writes require full coverage and do not publish configured readback", "[comm][device][command-receipts]") {
+TEST_CASE("O30 V25 writes require full coverage and do not publish configured readback",
+          "[comm][device][command-receipts]") {
     auto config = config_for(Model::kO30);
     FakeTransport *transport = nullptr;
     std::shared_ptr<o30_comm::HopEndpoint> hop;
@@ -3955,8 +3961,8 @@ TEST_CASE("L20Lite default tactile keeps the matrix when scalar queries time out
     device.open();
     transport->on_request(0x28, [&](const Message &request) {
         std::vector<Message> frames;
-        if (matrix_available && request.dlc == 2 && request.data[1] == 0xC6 &&
-            request.data[0] >= 0xB1 && request.data[0] <= 0xB5) {
+        if (matrix_available && request.dlc == 2 && request.data[1] == 0xC6 && request.data[0] >= 0xB1 &&
+            request.data[0] <= 0xB5) {
             for (uint8_t row = 0; row < 12; ++row) {
                 Message response{};
                 response.id = request.id;
@@ -4351,7 +4357,9 @@ TEST_CASE("Python O30 force fields project one completed shared polling query", 
     }
     const auto snapshot = device.get_snapshot();
     REQUIRE(snapshot.force->field("fns"));
-    for (const auto &finger : snapshot.force->field("fns")->raw) CHECK(linkerbot::hand::force_test_support::force_values_equal(finger, {256}));
+    for (const auto &finger : snapshot.force->field("fns")->raw) {
+        CHECK(linkerbot::hand::force_test_support::force_values_equal(finger, {256}));
+    }
     device.stop_polling();
     device.close();
 }

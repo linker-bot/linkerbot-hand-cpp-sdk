@@ -267,13 +267,14 @@ namespace linkerbot::hand::unified_detail {
         case CommandSemantic::kStallThresholds:
         case CommandSemantic::kStallHoldCurrents: {
             const auto [opcode, domain] = request.semantic == CommandSemantic::kStallDetectionTimes
-                ? std::pair{l20lite::protocol::kStallTimeCmd, "stall_time"}
-                : request.semantic == CommandSemantic::kStallThresholds
-                    ? std::pair{l20lite::protocol::kStallThresholdCmd, "stall_threshold"}
-                    : std::pair{l20lite::protocol::kStallTorqueCmd, "stall_torque"};
+                                              ? std::pair{l20lite::protocol::kStallTimeCmd, "stall_time"}
+                                          : request.semantic == CommandSemantic::kStallThresholds
+                                              ? std::pair{l20lite::protocol::kStallThresholdCmd, "stall_threshold"}
+                                              : std::pair{l20lite::protocol::kStallTorqueCmd, "stall_torque"};
             return acknowledged_write(
-                device, l20lite::protocol::write_stall_bank(required_request_id(device.capabilities()), opcode, domain,
-                                                           fixed_values<uint8_t, l20lite::kJointCount>(request)),
+                device,
+                l20lite::protocol::write_stall_bank(required_request_id(device.capabilities()), opcode, domain,
+                                                    fixed_values<uint8_t, l20lite::kJointCount>(request)),
                 request);
         }
         default:

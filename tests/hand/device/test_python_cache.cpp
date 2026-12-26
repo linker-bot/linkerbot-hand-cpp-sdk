@@ -1,8 +1,8 @@
 #include "../../../src/hand/unified/detail/cached_snapshot.hpp"
 #include "../../../src/hand/unified/detail/freshness.hpp"
 #include "../../../validation/fake_classic_hand.hpp"
-#include "hand/support/optional_value.hpp"
 #include "hand/support/force_value_assert.hpp"
+#include "hand/support/optional_value.hpp"
 #include <algorithm>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
@@ -412,7 +412,9 @@ TEST_CASE("native recovery backoff is bounded and interrupted by close", "[comm]
     HandDevice device(config, [&] {
         const auto attempt = ++calls;
         if (attempt > 1) {
-            if (attempt == 2) failed.set_value();
+            if (attempt == 2) {
+                failed.set_value();
+            }
             throw TransportError("adapter unavailable");
         }
         auto next = std::make_unique<linkerbot::can::FakeTransport>();
@@ -444,11 +446,14 @@ TEST_CASE("automatic native recovery retains polling across a failed identity re
     std::atomic<int> calls{0};
     std::atomic<bool> drop{false};
     HandDevice device(config, [&] {
-        if (++calls == 2) throw TransportError("adapter restarting");
+        if (++calls == 2) {
+            throw TransportError("adapter restarting");
+        }
         auto next = std::make_unique<linkerbot::can::FakeTransport>();
         next->on_request(0x28, [&](const auto &request) {
-            if (request.data[0] == 0xC0 && drop.exchange(false))
+            if (request.data[0] == 0xC0 && drop.exchange(false)) {
                 throw linkerbot::can::TransportIOError("identity write interrupted");
+            }
             return validation::l6_reply(request);
         });
         return next;
@@ -458,16 +463,16 @@ TEST_CASE("automatic native recovery retains polling across a failed identity re
     drop = true;
     REQUIRE_THROWS_AS(device.refresh_device_info(500ms), TransportError);
     const auto until = std::chrono::steady_clock::now() + 2s;
-    while (device.verified_generation() < 2 && std::chrono::steady_clock::now() < until)
+    while (device.verified_generation() < 2 && std::chrono::steady_clock::now() < until) {
         std::this_thread::sleep_for(5ms);
+    }
     REQUIRE(device.verified_generation() == 2);
     REQUIRE(calls.load() == 3);
     REQUIRE(device.get_health().polling_active);
     device.close();
 }
 
-TEST_CASE("identity refresh respects the deadline behind an independent recovery worker",
-          "[comm][device][recovery]") {
+TEST_CASE("identity refresh respects the deadline behind an independent recovery worker", "[comm][device][recovery]") {
     auto config = validation::config();
     config.runtime_behavior = RuntimeBehavior::kPython;
     config.identity_timeout = 1s;

@@ -1,5 +1,5 @@
-#include "hand/support/optional_value.hpp"
 #include "hand/support/force_value_assert.hpp"
+#include "hand/support/optional_value.hpp"
 #include <catch2/catch_test_macros.hpp>
 
 #include "../../../src/hand/unified/detail/force.hpp"
@@ -110,7 +110,9 @@ TEST_CASE("matrix force projects five fingers without changing protocol bytes", 
             if (model == Model::kL20) {
                 REQUIRE(force.sensor_info[finger].rows == rows);
                 REQUIRE(force.sensor_info[finger].columns == columns);
-            } else REQUIRE(force.matrix_shapes[finger] == std::array<size_t, 2>{rows, columns});
+            } else {
+                REQUIRE(force.matrix_shapes[finger] == std::array<size_t, 2>{rows, columns});
+            }
         }
         REQUIRE(force.status("fn") == "available");
         REQUIRE(force.status("fns") == (model == Model::kL20Lite ? "not_read" : "unsupported"));

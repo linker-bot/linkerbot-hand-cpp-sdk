@@ -15,10 +15,9 @@ namespace linkerbot::hand::modbus {
         using Result = linkerbot::modbus::TransactionResult;
 
     public:
-        RegisterDevice(std::shared_ptr<linkerbot::modbus::RtuSession> session, uint8_t unit,
-                       std::string model, IdentitySide side)
-            : client_(std::move(session), unit), model_(std::move(model)), side_(side),
-              profile_(profile(model_)) {}
+        RegisterDevice(std::shared_ptr<linkerbot::modbus::RtuSession> session, uint8_t unit, std::string model,
+                       IdentitySide side)
+            : client_(std::move(session), unit), model_(std::move(model)), side_(side), profile_(profile(model_)) {}
 
         [[nodiscard]] RegisterIdentity identify(Options options) {
             // An opaque factory UID remains unverified (no reported side).
@@ -45,26 +44,30 @@ namespace linkerbot::hand::modbus {
 
         // Explicitly writes each finger selector and, only if provided, the
         // requested output size. All stages share one absolute deadline.
-        [[nodiscard]] std::vector<MatrixRound::Matrix> read_tactile(Options options,
-                                                                   std::optional<Shape> size = {},
-                                                                   const std::function<std::shared_ptr<void>()> &acquire = {},
-                                                                   std::optional<std::chrono::milliseconds> window = {}) {
+        [[nodiscard]] std::vector<MatrixRound::Matrix>
+        read_tactile(Options options, std::optional<Shape> size = {},
+                     const std::function<std::shared_ptr<void>()> &acquire = {},
+                     std::optional<std::chrono::milliseconds> window = {}) {
             const auto stage = [&] {
                 auto bounded = options;
-                if (window) bounded.response_timeout = window;
+                if (window) {
+                    bounded.response_timeout = window;
+                }
                 return bounded;
             };
             std::unique_lock lock(selector_, std::try_to_lock);
-            if (!lock)
+            if (!lock) {
                 throw DeviceNotReadyError("another Modbus tactile round owns this selector");
+            }
             MatrixRound round(profile_, size);
             while (!round.done()) {
                 const auto finger = round.sensor();
                 const auto lease = acquire ? acquire() : std::shared_ptr<void>{};
                 do {
                     const auto &stages = round.requests();
-                    for (size_t i = 0; i + 1 < stages.size(); ++i)
+                    for (size_t i = 0; i + 1 < stages.size(); ++i) {
                         write_block(stages[i], stage()).rethrow_if_error();
+                    }
                     round.offer(read_block(stages.back(), stage()));
                 } while (!round.done() && round.sensor() == finger);
             }
@@ -73,14 +76,16 @@ namespace linkerbot::hand::modbus {
 
     private:
         Words read_block(const RegisterRequest &request, Options options) {
-            if (request.function == 3)
+            if (request.function == 3) {
                 return client_.read_holding_registers(request.address, request.count, options);
+            }
             return client_.read_input_registers(request.address, request.count, options);
         }
 
         Result write_block(RegisterRequest request, Options options) {
-            if (request.function == 6)
+            if (request.function == 6) {
                 return client_.write_single_register(request.address, request.values.at(0), options);
+            }
             return client_.write_multiple_registers(request.address, std::move(request.values), options);
         }
 

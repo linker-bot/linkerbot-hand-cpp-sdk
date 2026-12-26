@@ -29,9 +29,7 @@ namespace linkerbot::hand {
 
             [[nodiscard]] bool supports_torque_variant() const noexcept { return model == Model::kL30; }
             [[nodiscard]] bool requires_side() const noexcept { return model != Model::kL30; }
-            [[nodiscard]] bool hop_only() const noexcept {
-                return factory_prefixes.empty() && !hop_prefixes.empty();
-            }
+            [[nodiscard]] bool hop_only() const noexcept { return factory_prefixes.empty() && !hop_prefixes.empty(); }
             [[nodiscard]] bool supports_hop() const noexcept { return !hop_prefixes.empty(); }
             [[nodiscard]] bool uses_l6_hop_profile() const noexcept { return hop_family == HopFamily::kSixAxisL6; }
             [[nodiscard]] bool six_axis_hop_only() const noexcept {

@@ -108,9 +108,7 @@ namespace linkerbot::hand {
         // One value vector per finger; xyz entries are (x, y, z) triples.
         // nullopt means the sensor did not provide this field.
         std::vector<std::optional<std::vector<ForceValue>>> raw;
-        [[nodiscard]] bool has_sensor_value(size_t slot) const {
-            return slot < raw.size() && raw[slot].has_value();
-        }
+        [[nodiscard]] bool has_sensor_value(size_t slot) const { return slot < raw.size() && raw[slot].has_value(); }
         std::vector<std::optional<std::string>> units;
         std::vector<std::optional<std::string>> encodings;
         std::vector<std::optional<std::vector<bool>>> valid_values;

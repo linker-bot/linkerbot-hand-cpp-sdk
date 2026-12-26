@@ -26,6 +26,7 @@ namespace linkerbot::hand::unified_detail {
             ~AttachedSessionScope();
             AttachedSessionScope(const AttachedSessionScope &) = delete;
             AttachedSessionScope &operator=(const AttachedSessionScope &) = delete;
+
         private:
             const std::shared_ptr<transport::DeviceSession> *previous_device_;
             const HandDevice::RebindSession *previous_rebind_;

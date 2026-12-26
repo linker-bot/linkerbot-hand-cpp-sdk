@@ -1,8 +1,8 @@
 #pragma once
 
 #include <linkerbot/hand/api/readings.hpp>
-#include <linkerbot/hand/runtime/device_runtime.hpp>
 #include <linkerbot/hand/capabilities.hpp>
+#include <linkerbot/hand/runtime/device_runtime.hpp>
 
 namespace linkerbot::hand::unified_detail {
     inline void complete_freshness(SampleMeta &meta, const TelemetryCapability *channel,

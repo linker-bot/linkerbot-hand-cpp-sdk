@@ -55,7 +55,6 @@ namespace linkerbot::hand::o30 {
         [[nodiscard]] std::vector<uint8_t> write(uint8_t mi, uint8_t si, const std::vector<uint8_t> &payload,
                                                  std::chrono::milliseconds timeout);
 
-
         void close();
 
         Client(std::shared_ptr<runtime::DeviceRuntime> runtime, uint32_t request_id = protocol::kDefaultRequestId);

@@ -1,17 +1,16 @@
 #pragma once
 
 #include <cstddef>
-#include <stdexcept>
 #include <deque>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 
 namespace linkerbot::hand::runtime {
     // The owning scheduler serializes access, tracks capacity and publishes
     // receipts. Both native and bound devices use the same ordering rule.
-    template <typename Family, typename Job>
-    struct CommandQueue {
+    template <typename Family, typename Job> struct CommandQueue {
         std::deque<Job> fifo;
         std::map<Family, Job> latest;
 
@@ -24,25 +23,27 @@ namespace linkerbot::hand::runtime {
                 return {};
             }
             auto [it, inserted] = latest.try_emplace(std::move(family), std::move(job));
-            if (inserted)
+            if (inserted) {
                 return {};
+            }
             return std::exchange(it->second, std::move(job));
         }
 
         Job pop() {
             auto chosen = latest.end();
             for (auto it = latest.begin(); it != latest.end(); ++it) {
-                if (chosen == latest.end() || it->second.sequence() < chosen->second.sequence())
+                if (chosen == latest.end() || it->second.sequence() < chosen->second.sequence()) {
                     chosen = it;
+                }
             }
-            if (chosen != latest.end() &&
-                (fifo.empty() || chosen->second.sequence() < fifo.front().sequence())) {
+            if (chosen != latest.end() && (fifo.empty() || chosen->second.sequence() < fifo.front().sequence())) {
                 auto item = std::move(chosen->second);
                 latest.erase(chosen);
                 return item;
             }
-            if (fifo.empty())
+            if (fifo.empty()) {
                 throw std::out_of_range("empty command queue");
+            }
             auto item = std::move(fifo.front());
             fifo.pop_front();
             return item;
