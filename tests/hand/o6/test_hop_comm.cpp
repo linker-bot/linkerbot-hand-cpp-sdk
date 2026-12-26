@@ -100,7 +100,7 @@ TEST_CASE("Default six-axis HOP selects the same byte layout as Python", "[comm]
             device.open();
             auto snapshot = device.get_snapshot();
             REQUIRE(snapshot.angles);
-            CHECK(snapshot.angles->raw == std::vector<double>{10, 51, 255, 0, 128, 200});
+            CHECK(test_support::require_value(snapshot.angles).raw == std::vector<double>{10, 51, 255, 0, 128, 200});
             CHECK(snapshot.stall_detection_times);
             CHECK(snapshot.stall_thresholds);
             CHECK(snapshot.stall_hold_currents);
@@ -129,8 +129,9 @@ TEST_CASE("Default six-axis HOP selects the same byte layout as Python", "[comm]
                 CHECK(sent[1].data[2] == 5);
                 CHECK(sent[1].data[3] == 91);
             }
-            CHECK(device.get_snapshot().angles->meta.delivery == TelemetryDelivery::kCommandResponse);
-            CHECK(device.get_snapshot().angles->raw.front() == 91);
+            CHECK(test_support::require_value(device.get_snapshot().angles).meta.delivery ==
+                  TelemetryDelivery::kCommandResponse);
+            CHECK(test_support::require_value(device.get_snapshot().angles).raw.front() == 91);
             CHECK_THROWS_AS(device.set_angles({256, 0, 0, 0, 0, 0}), ValidationError);
 
             const std::vector<double> target{12, 34, 56, 78, 90, 123};
@@ -203,15 +204,13 @@ TEST_CASE("Six-axis HOP never publishes incomplete or conflicting position feedb
             return wire;
         });
         device.open();
-        const auto before = device.get_snapshot().angles;
-        REQUIRE(before);
+        const auto before = test_support::require_value(device.get_snapshot().angles);
         auto handle = device.set_angles({99, 11, 32, 45, 55, 65});
         REQUIRE(handle.wait_for(2s));
         REQUIRE(handle.stage() == CommandStage::kFailed);
-        auto after = device.get_snapshot().angles;
-        REQUIRE(after);
-        CHECK(after->raw == before->raw);
-        CHECK(after->meta.sequence == before->meta.sequence);
+        auto after = test_support::require_value(device.get_snapshot().angles);
+        CHECK(after.raw == before.raw);
+        CHECK(after.meta.sequence == before.meta.sequence);
         device.close();
     }
 }

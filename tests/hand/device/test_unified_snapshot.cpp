@@ -28,10 +28,9 @@ TEST_CASE("RS485 stall hold torque is available as a sample and a single event p
     unified_detail::publish_snapshot_events(snapshot, events, seen);
     unified_detail::publish_snapshot_events(snapshot, events, seen);
     events->close();
-    const auto event = events->pop();
-    REQUIRE(event);
-    REQUIRE(event->semantic == channel);
-    REQUIRE(std::get<StallHoldTorqueSample>(event->sample).raw == torque.raw);
+    const auto event = test_support::require_value(events->pop());
+    REQUIRE(event.semantic == channel);
+    REQUIRE(std::get<StallHoldTorqueSample>(event.sample).raw == torque.raw);
     REQUIRE_FALSE(events->pop());
     REQUIRE(std::get<StallHoldTorqueSample>(unified_detail::telemetry_sample(snapshot, channel)).raw == torque.raw);
 }
@@ -133,8 +132,8 @@ TEST_CASE("unified snapshot exposes normal force resultants", "[comm][device][sn
     const auto snapshot = unified_detail::unified_snapshot(source, Model::kL20Lite, HandSide::kLeft,
                                                            declared_capabilities(Model::kL20Lite, HandSide::kLeft));
 
-    REQUIRE(snapshot.force.has_value());
-    const auto *fns = snapshot.force->field("fns");
+    const auto force = test_support::require_value(snapshot.force);
+    const auto *fns = force.field("fns");
     REQUIRE(fns != nullptr);
     REQUIRE(fns->raw.size() == 5);
     for (size_t i = 0; i < 5; ++i) {

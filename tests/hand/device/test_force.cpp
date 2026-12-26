@@ -145,7 +145,7 @@ TEST_CASE("L20Lite scalar fields preserve undefined direction and independent ag
                                                  .force);
     REQUIRE(force.fields.size() == 5);
     REQUIRE(force.field("fn")->raw.size() == 5);
-    REQUIRE(force.field("fn")->raw.front()->size() == 72);
+    REQUIRE(test_support::require_value(force.field("fn")->raw.front()).size() == 72);
     REQUIRE(force.field("fn")->meta.collected_at != force.field("fns")->meta.collected_at);
     REQUIRE(linkerbot::hand::force_test_support::force_values_equal(force.field("fns")->raw[0], {0}));
     REQUIRE(linkerbot::hand::force_test_support::force_values_equal(force.field("fds")->raw[0], {255}));

@@ -136,10 +136,12 @@ TEST_CASE("HandDevice hardware normal force resultant", "[hardware][device][forc
         REQUIRE(std::isfinite(value));
     }
     const auto snapshot = hand.get_snapshot();
-    REQUIRE(snapshot.force->field("fns"));
+    const auto cached = test_support::require_value(snapshot.force);
+    const auto *fns = cached.field("fns");
+    REQUIRE(fns != nullptr);
+    REQUIRE(fns->raw.size() == result.raw.size());
     for (size_t i = 0; i < result.raw.size(); ++i) {
-        REQUIRE(linkerbot::hand::force_test_support::force_values_equal(snapshot.force->field("fns")->raw[i],
-                                                                        {result.raw[i]}));
+        REQUIRE(linkerbot::hand::force_test_support::force_values_equal(fns->raw[i], {result.raw[i]}));
     }
     REQUIRE_THROWS_AS(hand.get_normal_force_resultant(0ms), ValidationError);
 }

@@ -1,3 +1,4 @@
+#include "hand/support/optional_value.hpp"
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -10,6 +11,7 @@
 #include <linkerbot/hand/protocol/fault_flags.hpp>
 #include <linkerbot/hand/protocol/hop_sensors.hpp>
 #include <linkerbot/hand/protocol/modbus_registers.hpp>
+#include <utility>
 
 using namespace linkerbot::hand;
 using namespace std::chrono_literals;
@@ -100,8 +102,8 @@ TEST_CASE("A30 accepts only verified physical slots and publishes device feedbac
             REQUIRE(sent.front().data[3] == 17);
             REQUIRE(sent.front().data[4] == 0);
             auto snapshot = device.get_snapshot();
-            REQUIRE(snapshot.angles->raw.at(1) == 6);
-            REQUIRE(snapshot.angles->meta.delivery == TelemetryDelivery::kCommandResponse);
+            REQUIRE(test_support::require_value(snapshot.angles).raw.at(1) == 6);
+            REQUIRE(test_support::require_value(snapshot.angles).meta.delivery == TelemetryDelivery::kCommandResponse);
             REQUIRE(snapshot.joints.at(1).angle_raw == 6);
             REQUIRE(device.get_configured_angles(1s).raw.at(1) == 5);
             require_ack(device.set_voltage_limits(std::vector<double>(21, 10)));
@@ -201,7 +203,7 @@ TEST_CASE("L30 torque control keeps ACK counters independent and never echoes po
     REQUIRE(frames[0].data[3] == 0xd5);
     REQUIRE(frames[1].data[1] == 0);
     REQUIRE(frames[2].data[1] == 0x10);
-    REQUIRE(device.get_snapshot().angles->raw.at(0) == 0);
+    REQUIRE(test_support::require_value(device.get_snapshot().angles).raw.at(0) == 0);
     REQUIRE(device.get_configured_torques().raw.at(0) == 55);
     require_ack(device.enable());
     REQUIRE(wire->sent().at(3).data[2] == 0);
@@ -365,17 +367,16 @@ TEST_CASE("Classic HOP only accepts bytes from the requested stage", "[comm][obj
 TEST_CASE("RS485 identity uses the complete profile and only stable reconnect fields", "[object-profile][rs485]") {
     namespace mb = linkerbot::hand::modbus;
     mb::Words block{6, 4, 8, 3, 1, 'L', 3, 0, 0, 3, 1, 3, 0, 4, 1};
-    const auto endpoint = mb::decode_identity("O6", block);
-    REQUIRE(endpoint);
-    CHECK(endpoint->pcb.text == "3.0.0");
-    CHECK(endpoint->firmware.text == "3.1.3");
-    CHECK(endpoint->mechanical.text == "0.4.1");
-    CHECK(endpoint->method == "modbus_direction_register:35");
+    const auto endpoint = test_support::require_value(mb::decode_identity("O6", block));
+    CHECK(endpoint.pcb.text == "3.0.0");
+    CHECK(endpoint.firmware.text == "3.1.3");
+    CHECK(endpoint.mechanical.text == "0.4.1");
+    CHECK(endpoint.method == "modbus_direction_register:35");
     CHECK_THROWS_AS(mb::decode_identity("O6", block, IdentitySide::kRight), IdentityMismatchError);
     block[11]++;
-    CHECK(mb::decode_identity("O6", block)->fingerprint == endpoint->fingerprint);
+    CHECK(test_support::require_value(mb::decode_identity("O6", block)).fingerprint == endpoint.fingerprint);
     block[8]++;
-    CHECK(mb::decode_identity("O6", block)->fingerprint != endpoint->fingerprint);
+    CHECK(test_support::require_value(mb::decode_identity("O6", block)).fingerprint != endpoint.fingerprint);
     block[5] = 0x14c; // A low-byte 'L' alone is insufficient.
     CHECK_FALSE(mb::decode_identity("O6", block));
     CHECK_THROWS_AS(mb::decode_identity("O6", block, IdentitySide::kLeft), std::invalid_argument);
@@ -385,18 +386,16 @@ TEST_CASE("RS485 identity uses the complete profile and only stable reconnect fi
     for (size_t i = 0; i < code.size(); ++i) {
         uid[12 + i / 2] |= static_cast<uint16_t>(code[i]) << (8 * (i % 2));
     }
-    const auto factory = mb::decode_identity("L20", uid);
-    REQUIRE(factory);
-    CHECK(factory->side == IdentitySide::kRight);
-    CHECK(factory->serial == "983");
-    CHECK(factory->sensor == "B");
-    CHECK(factory->pcb.text == "raw:00000000");
+    const auto factory = test_support::require_value(mb::decode_identity("L20", uid));
+    CHECK(factory.side == IdentitySide::kRight);
+    CHECK(factory.serial == "983");
+    CHECK(factory.sensor == "B");
+    CHECK(factory.pcb.text == "raw:00000000");
     uid[15] = 0;
     CHECK_FALSE(mb::decode_identity("L20", uid));
-    const auto opaque = mb::decode_identity("L20", uid, IdentitySide::kRight);
-    REQUIRE(opaque);
-    CHECK_FALSE(opaque->side);
-    CHECK(opaque->fingerprint != factory->fingerprint);
+    const auto opaque = test_support::require_value(mb::decode_identity("L20", uid, IdentitySide::kRight));
+    CHECK_FALSE(opaque.side);
+    CHECK(opaque.fingerprint != factory.fingerprint);
 }
 
 TEST_CASE("RS485 register plans distinguish actuator, finger and fault slots", "[object-profile][rs485]") {
@@ -510,9 +509,8 @@ TEST_CASE("V25 and L6 HOP use Classic CAN only on explicit selection", "[comm][o
             CHECK(frame.id == 2);
             CHECK(frame.dlc <= 8);
         }
-        const auto sample = device.get_snapshot().angles;
-        REQUIRE(sample);
-        CHECK(sample->raw.at(1) == (compact ? 6 : 1000));
+        const auto sample = test_support::require_value(device.get_snapshot().angles);
+        CHECK(sample.raw.at(1) == (compact ? 6 : 1000));
         device.close();
     }
 }
@@ -567,8 +565,9 @@ TEST_CASE("O30 V25 orders fault clear before angle writes and checks the firmwar
     }
     REQUIRE_THROWS_AS(device.force_set_angles(std::vector<int32_t>(20, 256)), ValidationError);
     REQUIRE(wire->sent().empty());
-    const auto ranges = classic ? 5U : 1U;
-    auto verify_ranges = [&](const std::vector<Message> &sent, size_t start, uint8_t mi, uint8_t target) {
+    const size_t ranges = classic ? 5U : 1U;
+    auto verify_ranges = [&](const std::vector<Message> &sent, size_t start, std::pair<uint8_t, uint8_t> payload) {
+        const auto [mi, target] = payload;
         std::vector<uint8_t> bytes;
         const auto width = classic ? 5U : 25U;
         for (size_t i = 0; i < ranges; ++i) {
@@ -589,15 +588,15 @@ TEST_CASE("O30 V25 orders fault clear before angle writes and checks the firmwar
     require_ack(device.clear_faults());
     const auto clear = wire->sent();
     REQUIRE(clear.size() == ranges);
-    verify_ranges(clear, 0, 0x0C, 1);
+    verify_ranges(clear, 0, {0x0C, 1});
     wire->clear_sent();
 
     require_ack(device.force_set_angles(values));
     const auto sent = wire->sent();
     REQUIRE(sent.size() == 2 * ranges);
-    verify_ranges(sent, 0, 0x0C, 1);
-    verify_ranges(sent, ranges, 0x01, 17);
-    CHECK(device.get_snapshot().angles->raw[1] == 6); // Response differs from target (17).
+    verify_ranges(sent, 0, {0x0C, 1});
+    verify_ranges(sent, ranges, {0x01, 17});
+    CHECK(test_support::require_value(device.get_snapshot().angles).raw[1] == 6); // Response differs from target (17).
     wire->clear_sent();
 
     fail_clear = true;

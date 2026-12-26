@@ -3453,7 +3453,8 @@ TEST_CASE("O30 V25 writes require full coverage and do not publish configured re
                                                         std::vector<uint8_t>(request.data[2], 60))};
     });
     REQUIRE(completed(device.set_speeds(std::vector<double>(20, 80))).stage() == CommandStage::kAcknowledged);
-    REQUIRE(device.get_snapshot().configured_speeds->meta.collected_at == previous.meta.collected_at);
+    REQUIRE(test_support::require_value(device.get_snapshot().configured_speeds).meta.collected_at ==
+            previous.meta.collected_at);
     transport->on_request(hop->request_id, [hop](const Message &request) {
         return std::vector<Message>{
             o30_comm::hop_reply(hop->response_id(), o30::protocol::kMiSpeed, false, request.data[1], {90})};
@@ -3462,7 +3463,8 @@ TEST_CASE("O30 V25 writes require full coverage and do not publish configured re
     REQUIRE(handle.wait_for(std::chrono::seconds{1}));
     REQUIRE(handle.stage() == CommandStage::kFailed);
     REQUIRE_THROWS_AS(std::rethrow_exception(handle.error()), TimeoutError);
-    REQUIRE(device.get_snapshot().configured_speeds->meta.collected_at == previous.meta.collected_at);
+    REQUIRE(test_support::require_value(device.get_snapshot().configured_speeds).meta.collected_at ==
+            previous.meta.collected_at);
 }
 
 namespace {
@@ -4356,8 +4358,9 @@ TEST_CASE("Python O30 force fields project one completed shared polling query", 
         }
     }
     const auto snapshot = device.get_snapshot();
-    REQUIRE(snapshot.force->field("fns"));
-    for (const auto &finger : snapshot.force->field("fns")->raw) {
+    const auto cached = test_support::require_value(snapshot.force);
+    REQUIRE(cached.field("fns"));
+    for (const auto &finger : cached.field("fns")->raw) {
         CHECK(linkerbot::hand::force_test_support::force_values_equal(finger, {256}));
     }
     device.stop_polling();

@@ -13,6 +13,15 @@ void require(bool passed, const char *message) {
     }
 }
 
+template <class Expected, class Operation> void require_throws(Operation operation, const char *message) {
+    try {
+        operation();
+    } catch (const Expected &) {
+        return;
+    }
+    throw std::runtime_error(message);
+}
+
 int main(int argc, char **argv) try {
     require(argc == 2, "supply a virtual serial port");
     DiscoveryConfig config;
@@ -51,33 +60,26 @@ int main(int argc, char **argv) try {
     const auto cached_torques = hand->get_cached_snapshot().stall_hold_torques;
     require(torques.raw.back() == 85 && cached_torques && cached_torques->raw == torques.raw,
             "stall hold torque missing from RS485 snapshot");
-    require(cached_torques->meta.sequence == torques.meta.sequence && torques.meta.sequence > 0,
+    require(cached_torques && cached_torques->meta.sequence == torques.meta.sequence && torques.meta.sequence > 0,
             "active and cached RS485 sequences must identify the same sample");
     auto duplicate = candidate.create_hand_device();
-    try {
-        duplicate->open();
-        throw std::runtime_error("same station should not open twice");
-    } catch (const DeviceNotReadyError &) {
-    }
+    require_throws<DeviceNotReadyError>([&] { duplicate->open(); }, "same station should not open twice");
     const auto handle = hand->set_angles({20, 31, 42, 53, 64, 75});
     require(handle.wait_for(500ms) && handle.stage() == CommandStage::kAcknowledged, "missing Modbus write ACK");
     require(hand->get_angles(300ms).raw == std::vector<double>{20, 31, 42, 53, 64, 75}, "write not read back");
     const auto force = hand->get_force(2s);
     const auto *fn = force.field("fn");
-    require(fn && fn->raw.size() == 5 && fn->raw.back() && !fn->raw.back()->empty() &&
-                std::get<int64_t>(fn->raw.back()->front()) == 5,
-            "bad force matrix selection");
+    require(fn && fn->raw.size() == 5, "missing force matrices");
+    const auto &last = fn->raw.back();
+    require(last && !last->empty() && std::get<int64_t>(last->front()) == 5, "bad force matrix selection");
     const auto cached_force = hand->get_cached_snapshot().force;
     require(cached_force && cached_force->field("fn") &&
                 cached_force->field("fn")->meta.sequence == fn->meta.sequence && fn->meta.sequence > 0,
             "active and cached RS485 force field sequences differ");
     require(force.field("fn") && hand->get_capabilities().force_field("fns").supported == false,
             "unexpected force field support for L6");
-    try {
-        (void)hand->get_force({"fns"}, 300ms);
-        throw std::runtime_error("explicit FnS should be unsupported");
-    } catch (const UnsupportedOperationError &) {
-    }
+    require_throws<UnsupportedOperationError>([&] { (void)hand->get_force({"fns"}, 300ms); },
+                                              "explicit FnS should be unsupported");
     const auto sensors = hand->get_sensor_info(300ms);
     require(sensors.size() == 5 && sensors.front().type == "UNKNOWN" && sensors.front().rows > 0,
             "RS485 should report the geometry observed during the read");
@@ -97,11 +99,9 @@ int main(int argc, char **argv) try {
     const auto missing = hand->set_angles({98, 31, 42, 53, 64, 75});
     require(missing.wait_for(1s) && missing.stage() != CommandStage::kAcknowledged && missing.sent_frames() == 1,
             "a sent write without an ACK must retain send evidence and fail");
-    try {
-        require(missing.error() != nullptr, "missing write timeout");
-        std::rethrow_exception(missing.error());
-    } catch (const ResponseTimeoutError &) {
-    }
+    require(missing.error() != nullptr, "missing write timeout");
+    require_throws<ResponseTimeoutError>([&] { std::rethrow_exception(missing.error()); },
+                                         "expected a response timeout");
     const auto previous = hand->get_health().connection_generation;
     hand->recover();
     require(hand->get_health().connection_generation > previous, "no logical recovery generation advance");
