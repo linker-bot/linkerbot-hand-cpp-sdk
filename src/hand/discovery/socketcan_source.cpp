@@ -32,7 +32,7 @@
 #if defined(__linux__)
 #include <net/if.h>
 #include <linux/can.h>
-#include <net/if_arp.h>
+#include <linux/if_arp.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <unistd.h>
