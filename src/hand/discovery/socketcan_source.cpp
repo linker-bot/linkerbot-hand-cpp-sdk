@@ -129,6 +129,19 @@ namespace linkerbot::hand {
                 channel.configuration_id()};
         }
 
+        [[nodiscard]] Clock::time_point send_deadline(const DiscoveryConfig &config, Clock::time_point total_deadline,
+                                                      size_t requests) {
+            // Keep the batch atomic, but budget each request: driver time and scheduler
+            // delays accumulate on top of the minimum gaps during a full L30 scan.
+            const auto available = remaining(total_deadline, std::chrono::milliseconds::max());
+            auto budget = std::min(config.send_timeout, available);
+            for (size_t i = 1; i < requests; ++i) {
+                budget += std::min(config.inter_request_delay, available - budget);
+                budget += std::min(config.send_timeout, available - budget);
+            }
+            return std::min(total_deadline, Clock::now() + budget);
+        }
+
         void exchange_frames(const std::shared_ptr<transport::Session> &session,
                              std::shared_ptr<transport::RouteInbox> inbox, std::vector<can::Message> frames,
                              const DiscoveryConfig &config, Clock::time_point total_deadline,
@@ -137,14 +150,10 @@ namespace linkerbot::hand {
             InboxGuard guard{std::move(inbox)};
 
             transport::MessageBatch batch;
-            const auto gaps = frames.empty() ? 0 : static_cast<int64_t>(frames.size() - 1);
             batch.frames = std::move(frames);
             batch.gap = std::chrono::duration_cast<std::chrono::microseconds>(config.inter_request_delay);
             transport::SendOptions options;
-            const auto available = remaining(total_deadline, std::chrono::milliseconds::max());
-            const auto gap_budget =
-                gaps ? std::min(config.inter_request_delay, available / gaps) * gaps : std::chrono::milliseconds{0};
-            options.deadline = Clock::now() + gap_budget + std::min(config.send_timeout, available - gap_budget);
+            options.deadline = send_deadline(config, total_deadline, batch.frames.size());
             options.endpoint = "discovery";
             options.family = "identity";
             const auto receipt = [&] {
@@ -161,7 +170,8 @@ namespace linkerbot::hand {
                 throw DiscoveryError("identity probe was not dispatched");
             }
 
-            const auto response_deadline = Clock::now() + remaining(total_deadline, config.response_timeout);
+            const auto response_deadline =
+                std::min(total_deadline, Clock::now() + remaining(total_deadline, config.response_timeout));
             while (Clock::now() < response_deadline) {
                 const auto routed = guard.get()->receive_until(response_deadline);
                 if (!routed) {
@@ -442,8 +452,8 @@ namespace linkerbot::hand {
                 }
             }
             RouteMessages grouped;
-            if (device && requests.size() > session->options().max_batch_frames) {
-                const auto capacity = session->options().max_batch_frames;
+            const auto capacity = session->options().max_batch_frames;
+            if (capacity != 0 && requests.size() > capacity) {
                 for (size_t from = 0; from < requests.size(); from += capacity) {
                     const auto end = std::min(requests.size(), from + capacity);
                     auto replies =

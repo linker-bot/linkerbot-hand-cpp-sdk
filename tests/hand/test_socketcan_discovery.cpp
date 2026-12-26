@@ -11,6 +11,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -18,6 +19,7 @@
 #include <linkerbot/hand/discovery.hpp>
 #include <linkerbot/hand/l30/protocol.hpp>
 #include <linkerbot/hand/l30_z/protocol.hpp>
+#include <linkerbot/transport/session.hpp>
 
 #include "hand/l30/comm_helpers.hpp"
 #include "hand/o30/comm_helpers.hpp"
@@ -143,6 +145,24 @@ namespace {
             l30_comm::payload_handler(std::vector<uint8_t>(code.begin(), code.end())));
     }
 
+    void install_torque_l30(FakeTransport *transport, uint8_t node) {
+        namespace torque = l30_z::protocol;
+        const auto reply = [&](uint8_t command, const torque::Bytes &payload) {
+            transport->on_request(torque::request_id(node, command, false), [payload](const Message &request) {
+                Message frame{};
+                frame.id = request.id | torque::kResponseBit;
+                frame.is_extended = frame.is_fd = true;
+                frame.dlc = linkerbot::hand::protocol::hop::canfd_wire_bytes(payload.size() + 3);
+                frame.data[0] = static_cast<uint8_t>(payload.size() + 1);
+                std::copy(payload.begin(), payload.end(), frame.data.begin() + 3);
+                return std::vector{frame};
+            });
+        };
+        reply(torque::kAddress, {node, 1});
+        reply(torque::kVersion, {1, 2, 3, 4, 5, 6, 7, 8, 9});
+        reply(torque::kProduct, {'L', '3', '0', '-', '0', '0', '1'});
+    }
+
     [[nodiscard]] SocketCANDiscoverySource::TransportFactory
     full_factory(const std::shared_ptr<TransportState> &state) {
         return [state](const std::string &, TransportKind kind) {
@@ -209,7 +229,6 @@ TEST_CASE("Classic discovery reports legacy and HOP peers on one wire", "[discov
 }
 
 TEST_CASE("L30 discovery verifies the torque variant and checks the shared write address", "[discovery][socketcan]") {
-    namespace torque = l30_z::protocol;
     bool overlap = false;
     SECTION("torque variant alone") {}
     SECTION("legacy peer lies outside the requested node filter") { overlap = true; }
@@ -222,20 +241,7 @@ TEST_CASE("L30 discovery verifies the torque variant and checks the shared write
             if (overlap) {
                 install_l30(io.get(), false, 16);
             }
-            const auto reply = [&](uint8_t command, const torque::Bytes &payload) {
-                io->on_request(torque::request_id(2, command, false), [payload](const Message &request) {
-                    Message frame{};
-                    frame.id = request.id | torque::kResponseBit;
-                    frame.is_extended = frame.is_fd = true;
-                    frame.dlc = linkerbot::hand::protocol::hop::canfd_wire_bytes(payload.size() + 3);
-                    frame.data[0] = static_cast<uint8_t>(payload.size() + 1);
-                    std::copy(payload.begin(), payload.end(), frame.data.begin() + 3);
-                    return std::vector{frame};
-                });
-            };
-            reply(torque::kAddress, {2, 1});
-            reply(torque::kVersion, {1, 2, 3, 4, 5, 6, 7, 8, 9});
-            reply(torque::kProduct, {'L', '3', '0', '-', '0', '0', '1'});
+            install_torque_l30(io.get(), 2);
             return io;
         }};
     auto config = discovery_config();
@@ -253,6 +259,72 @@ TEST_CASE("L30 discovery verifies the torque variant and checks the shared write
         CHECK(candidate.make_config().l30_protocol == L30Protocol::kTorque);
         CHECK(candidate.identity().firmware_version == "V4.5.6");
     }
+}
+
+TEST_CASE("L30 full address selection budgets slow requests without repeating or writing",
+          "[discovery][socketcan][l30]") {
+    using namespace std::chrono_literals;
+    namespace legacy = l30::protocol;
+    namespace torque = l30_z::protocol;
+    auto io = std::make_unique<FakeTransport>();
+    auto *wire = io.get();
+    linkerbot::transport::SessionOptions options;
+    SECTION("bounded batches discover legacy in the last batch") {
+        options.max_batch_frames = 32;
+        install_l30(wire, false, 31);
+    }
+    SECTION("zero means an unbounded batch and discovers torque") { install_torque_l30(wire, 31); }
+    const bool expect_torque = options.max_batch_frames == 0;
+    std::vector<uint32_t> expected;
+    for (uint8_t node = 1; node <= 31; ++node) {
+        const auto info =
+            l30_comm::request_id(legacy::kParentConfig, legacy::kSubDeviceInfo, legacy::kAccessRead, node);
+        const auto address = torque::request_id(node, torque::kAddress, false);
+        expected.insert(expected.end(), {info, address});
+        // Each write is quick, but the accumulated overhead exceeds one 100 ms send timeout.
+        wire->on_request(expect_torque ? info : address, [](const Message &) {
+            std::this_thread::sleep_for(8ms);
+            return std::vector<Message>{};
+        });
+    }
+    if (expect_torque) {
+        expected.push_back(torque::request_id(31, torque::kVersion, false));
+        expected.push_back(torque::request_id(31, torque::kProduct, false));
+    } else {
+        for (const auto sub : {legacy::kSubDeviceInfo, legacy::kSubProductCode}) {
+            expected.push_back(l30_comm::request_id(legacy::kParentConfig, sub, legacy::kAccessRead, 31));
+        }
+    }
+    auto session = linkerbot::transport::Session::own(std::move(io));
+    session->configure(options);
+    auto device = session->attach_device("l30");
+    HandDeviceConfig settings;
+    settings.model = Model::kL30;
+    const auto identity = select_l30_endpoint(session, device, settings);
+    CHECK(identity.address == 31);
+    CHECK(settings.l30_protocol == (expect_torque ? L30Protocol::kTorque : L30Protocol::kLegacy));
+    const auto sent = wire->sent();
+    REQUIRE(sent.size() == expected.size());
+    CHECK(std::equal(expected.begin(), expected.end(), sent.begin(), [](uint32_t id, const Message &frame) {
+        return frame.is_extended && frame.is_fd && frame.id == id;
+    }));
+}
+
+TEST_CASE("L30 discovery stops within the total budget when a gap cannot fit", "[discovery][socketcan][l30]") {
+    using namespace std::chrono_literals;
+    auto io = std::make_unique<FakeTransport>();
+    auto *wire = io.get();
+    auto session = linkerbot::transport::Session::own(std::move(io));
+    auto device = session->attach_device("l30");
+    auto config = discovery_config();
+    config.total_timeout = 250ms;
+    config.inter_request_delay = 500ms;
+    const DiscoveryChannel channel{"existing", "fake", TransportKind::kCanFd};
+    REQUIRE_THROWS_AS(discover_on_device(config, channel, device), linkerbot::can::TimeoutError);
+    const auto sent = wire->sent();
+    REQUIRE(sent.size() == 2);
+    CHECK_FALSE(sent.front().is_extended); // Directed HOP probe.
+    CHECK(sent.back().is_extended);        // Only the first L30 request fits.
 }
 
 TEST_CASE("L30 rechecks a conflicting write address on recovery", "[discovery][socketcan][comm]") {
