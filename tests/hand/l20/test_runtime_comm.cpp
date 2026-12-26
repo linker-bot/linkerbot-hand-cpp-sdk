@@ -92,13 +92,8 @@ TEST_CASE("comm: L20 full tactile replies cannot hide a failed final send", "[co
 TEST_CASE("comm: L20 polling fault remains isolated to its source", "[comm][l20][runtime-migration]") {
     auto fake = std::make_unique<FakeTransport>();
     auto *raw = fake.get();
-    std::promise<void> speed_seen;
-    std::atomic<bool> once{false};
-    raw->on_request(0x28, [&](const Message &m) {
+    raw->on_request(0x28, [](const Message &m) {
         if (m.data[0] >= 0x49 && m.data[0] <= 0x4D) {
-            if (!once.exchange(true)) {
-                speed_seen.set_value();
-            }
             auto reply = m;
             reply.dlc = 7;
             return std::vector<Message>{reply};
@@ -106,17 +101,7 @@ TEST_CASE("comm: L20 polling fault remains isolated to its source", "[comm][l20]
         return std::vector<Message>{};
     });
     l20::L20 hand(l20::Side::kLeft, std::move(fake), "fake", test_util::unique_mapping_path());
-    // A stopped manager causes only its polling task to fail.
-    hand.current.stop();
-    hand.start_polling({l20::SensorSource::kCurrent, l20::SensorSource::kSpeed}, 10ms);
-    REQUIRE(hand.wait_for_polling_fault(500ms));
-    REQUIRE(speed_seen.get_future().wait_for(500ms) == std::future_status::ready);
-    REQUIRE(hand.runtime_health().state == runtime::DeviceState::ready);
-    REQUIRE(hand.last_polling_error().has_value());
-    hand.stop_polling();
-    hand.start_polling({l20::SensorSource::kSpeed}, 100ms);
-    REQUIRE_FALSE(hand.polling_faulted());
-    hand.stop_polling();
+    classic_regression::polling_fault_isolated<l20::SensorSource>(hand);
 }
 
 #include <linkerbot/hand/o6/o6.hpp>
