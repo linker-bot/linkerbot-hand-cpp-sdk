@@ -9,11 +9,8 @@ using namespace linkerbot::hand;
 
 TEST_CASE("identity probe registry covers every supported hand model", "[identity][probe][contract]") {
     const auto &rules = identity_probe::model_rules();
-    REQUIRE(rules.size() == 6);
-
-    constexpr std::array<Model, 6> expected{Model::kL6,  Model::kO6,  Model::kL20Lite,
-                                            Model::kL20, Model::kL30, Model::kO30};
-    for (const auto model : expected) {
+    REQUIRE(rules.size() == supported_models().size());
+    for (const auto model : supported_models()) {
         REQUIRE(identity_probe::rule_for(model).model == model);
     }
 
@@ -39,4 +36,11 @@ TEST_CASE("classic discovery product probe is identity-only", "[identity][probe]
     REQUIRE_FALSE(plan.frames.front().is_extended);
     REQUIRE_FALSE(plan.frames.front().is_fd);
     REQUIRE(plan.command_family.empty());
+}
+
+TEST_CASE("Factory prefixes select the correct protocol family", "[identity][probe]") {
+    REQUIRE(identity_probe::hop_model_from_product_code("o30i-2") == Model::kO30);
+    REQUIRE(identity_probe::hop_model_from_product_code("A30") == Model::kA30);
+    REQUIRE(identity_probe::classic_model_from_product_code("A30") == Model::kUnknown);
+    REQUIRE(identity_probe::hop_model_from_product_code("L25") == Model::kUnknown);
 }

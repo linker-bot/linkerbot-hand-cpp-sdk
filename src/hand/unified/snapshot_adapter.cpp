@@ -44,10 +44,6 @@ namespace linkerbot::hand::unified_detail {
             return dynamic_angles(data.angles.values);
         }
 
-        [[nodiscard]] std::vector<double> angle_values(const o30::AngleData &data) {
-            return dynamic_angles(data.angles.values);
-        }
-
         template <typename Value, size_t Size>
         [[nodiscard]] std::vector<double> numeric_values(const std::array<Value, Size> &values) {
             std::vector<double> result;
@@ -242,12 +238,6 @@ namespace linkerbot::hand::unified_detail {
             return result;
         }
 
-        template <typename Finger> void append_force_finger(std::vector<uint8_t> &output, const Finger &finger) {
-            for (const auto &row : finger.values) {
-                output.insert(output.end(), row.begin(), row.end());
-            }
-        }
-
         template <typename AllFingers>
         [[nodiscard]] std::chrono::steady_clock::time_point force_timestamp(const AllFingers &data) {
             return std::max({data.thumb.timestamp, data.index.timestamp, data.middle.timestamp, data.ring.timestamp,
@@ -257,12 +247,6 @@ namespace linkerbot::hand::unified_detail {
         template <typename AllFingers>
         [[nodiscard]] ForceSample force_sample(const AllFingers &data, const DeviceCapabilities &capabilities) {
             ForceSample result;
-            append_force_finger(result.raw, data.thumb);
-            append_force_finger(result.raw, data.index);
-            append_force_finger(result.raw, data.middle);
-            append_force_finger(result.raw, data.ring);
-            append_force_finger(result.raw, data.pinky);
-            result.shape = {5, data.thumb.values.size(), data.thumb.values.front().size()};
             struct Timestamped {
                 std::chrono::steady_clock::time_point timestamp;
                 uint64_t sequence;
@@ -280,22 +264,18 @@ namespace linkerbot::hand::unified_detail {
             }
             size_t index = 0;
             const auto append = [&](const auto &finger) {
-                TactileMatrix matrix;
-                matrix.name = capability.sensor_names.at(index++);
-                matrix.rows = finger.values.size();
-                matrix.columns = finger.values.front().size();
-                std::vector<double> values;
+                field.sensor_names.emplace_back(capability.sensor_names.at(index++));
+                std::vector<ForceValue> values;
+                result.matrix_shapes.push_back({finger.values.size(), finger.values.front().size()});
                 for (const auto &row : finger.values) {
-                    matrix.raw.emplace_back(row.begin(), row.end());
-                    values.insert(values.end(), row.begin(), row.end());
+                    for (const auto value : row) {
+                        values.emplace_back(static_cast<int64_t>(value));
+                    }
                 }
-                field.sensor_names.push_back(matrix.name);
-                field.valid_values.push_back(std::vector<bool>(values.size(), true));
                 field.raw.push_back(std::move(values));
                 field.units.push_back(capability.raw_unit ? std::optional<std::string>{*capability.raw_unit}
                                                           : std::nullopt);
                 field.encodings.emplace_back("u8");
-                result.tactile.push_back(std::move(matrix));
             };
             append(data.thumb);
             append(data.index);
@@ -303,9 +283,36 @@ namespace linkerbot::hand::unified_detail {
             append(data.ring);
             append(data.pinky);
             result.fields.push_back(std::move(field));
+            if constexpr (std::is_same_v<AllFingers, l20::AllFingersData>) {
+                const l20::protocol::TactileProfile profile{data.sensor_type};
+                result.sensor_info = l20::protocol::sensor_info(profile);
+                result.matrix_shapes.clear();
+                result.fields.front().encodings.assign(5, "uint8");
+                if (profile.resultant()) {
+                    ForceFieldSample fns;
+                    fns.name = "fns";
+                    fns.meta = result.meta;
+                    fns.sensor_names = result.fields.front().sensor_names;
+                    fns.units.assign(5, "count");
+                    fns.encodings.assign(5, "uint16");
+                    for (const auto *finger : {&data.thumb, &data.index, &data.middle, &data.ring, &data.pinky}) {
+                        if (!finger->normal_resultant) {
+                            throw ProtocolError("incomplete L20 HWK tactile sample");
+                        }
+                        fns.raw.emplace_back(
+                            std::vector<ForceValue>{ForceValue{static_cast<int64_t>(*finger->normal_resultant)}});
+                    }
+                    result.fields.push_back(std::move(fns));
+                }
+            }
             for (const auto &value : capabilities.force_fields()) {
                 if (value.supported == false) {
                     result.unsupported_fields.emplace_back(value.name);
+                }
+            }
+            if constexpr (std::is_same_v<AllFingers, l20::AllFingersData>) {
+                if (!result.field("fns")) {
+                    result.unsupported_fields.emplace_back("fns");
                 }
             }
             return result;
@@ -346,6 +353,10 @@ namespace linkerbot::hand::unified_detail {
                 joint.torque_limits_raw = typed_value_at(snapshot.torque_limits, index);
                 joint.motion_times_raw = typed_value_at(snapshot.motion_times, index);
                 joint.limit_compensations_raw = typed_value_at(snapshot.limit_compensations, index);
+                joint.configured_angle_raw = typed_value_at(snapshot.configured_angles, index);
+                joint.voltage_limit_raw = typed_value_at(snapshot.voltage_limits, index);
+                joint.temperature_limit_raw = typed_value_at(snapshot.temperature_limits, index);
+                joint.configured_torque_raw = typed_value_at(snapshot.configured_torques, index);
                 joint.torque_raw = typed_value_at(snapshot.torques, index);
                 joint.temperature_raw = typed_value_at(snapshot.temperatures, index);
                 joint.voltage_raw = typed_value_at(snapshot.voltages, index);
@@ -373,6 +384,10 @@ namespace linkerbot::hand::unified_detail {
         }
     } // namespace
 
+    void project_joints(HandSnapshot &snapshot, const DeviceCapabilities &capabilities) {
+        populate_joint_states(snapshot, capabilities);
+    }
+
     AngleSample angle_sample(const l6::AngleData &data, const DeviceCapabilities &capabilities) {
         return make_angle_sample(data, capabilities);
     }
@@ -390,10 +405,6 @@ namespace linkerbot::hand::unified_detail {
     }
 
     AngleSample angle_sample(const l30::AngleData &data, const DeviceCapabilities &capabilities) {
-        return make_angle_sample(data, capabilities);
-    }
-
-    AngleSample angle_sample(const o30::AngleData &data, const DeviceCapabilities &capabilities) {
         return make_angle_sample(data, capabilities);
     }
 
@@ -558,7 +569,6 @@ namespace linkerbot::hand::unified_detail {
             auto sample = tip_force_sample(
                 *source.tip_force, make_sample_meta(*source.tip_force, capabilities, TelemetrySemantic::kForceFns),
                 capabilities);
-            result.normal_force_resultant = normal_force_resultant(sample);
             if (result.force) {
                 merge_force_samples(*result.force, sample);
             } else {
@@ -647,75 +657,6 @@ namespace linkerbot::hand::unified_detail {
         return result;
     }
 
-    [[nodiscard]] HandSnapshot unified_snapshot(const o30::Snapshot &source, Model model, HandSide side,
-                                                const DeviceCapabilities &capabilities) {
-        auto result = snapshot_base(source, model, side, capabilities);
-        if (source.speed) {
-            if (source.speed->kind == o30::ValueKind::kSetpoint) {
-                result.configured_speeds = vector_sample<ConfiguredSpeedSample>(
-                    source.speed->speeds, source.speed->timestamp, capabilities, TelemetrySemantic::kConfiguredSpeeds);
-            } else {
-                result.measured_speeds = vector_sample<MeasuredSpeedSample>(
-                    source.speed->speeds, source.speed->timestamp, capabilities, TelemetrySemantic::kMeasuredSpeeds);
-            }
-        }
-        if (source.acceleration) {
-            result.configured_accelerations = vector_sample<ConfiguredAccelerationSample>(
-                source.acceleration->accelerations, source.acceleration->timestamp, capabilities,
-                TelemetrySemantic::kConfiguredAccelerations);
-        }
-        if (source.current) {
-            result.currents = vector_sample<CurrentSample>(source.current->currents, source.current->timestamp,
-                                                           capabilities, TelemetrySemantic::kCurrents);
-        }
-        if (source.current_limit) {
-            result.current_limits =
-                vector_sample<CurrentLimitSample>(source.current_limit->current_limits, source.current_limit->timestamp,
-                                                  capabilities, TelemetrySemantic::kCurrentLimits);
-        }
-        if (source.torque) {
-            result.torques = vector_sample<TorqueSample>(source.torque->torques, source.torque->timestamp, capabilities,
-                                                         TelemetrySemantic::kTorques);
-        }
-        if (source.temperature) {
-            result.temperatures =
-                vector_sample<TemperatureSample>(source.temperature->temperatures, source.temperature->timestamp,
-                                                 capabilities, TelemetrySemantic::kTemperatures);
-        }
-        if (source.voltage) {
-            result.voltages = vector_sample<VoltageSample>(source.voltage->voltages, source.voltage->timestamp,
-                                                           capabilities, TelemetrySemantic::kVoltages);
-        }
-        if (source.stall_time) {
-            result.stall_detection_times =
-                vector_sample<StallDetectionTimeSample>(source.stall_time->times, source.stall_time->timestamp,
-                                                        capabilities, TelemetrySemantic::kStallDetectionTimes);
-        }
-        if (source.stall_threshold) {
-            result.stall_thresholds = vector_sample<StallThresholdSample>(
-                source.stall_threshold->thresholds, source.stall_threshold->timestamp, capabilities,
-                TelemetrySemantic::kStallThresholds);
-        }
-        if (source.stall_hold_current) {
-            result.stall_hold_currents = vector_sample<StallHoldCurrentSample>(
-                source.stall_hold_current->currents, source.stall_hold_current->timestamp, capabilities,
-                TelemetrySemantic::kStallHoldCurrents);
-        }
-        if (source.fault) {
-            result.faults = fault_sample(*source.fault, source.fault->faults, capabilities);
-        }
-        if (source.force_sensor) {
-            result.force = descriptor_force_sample(
-                *source.force_sensor, make_sample_meta(*source.force_sensor, capabilities, TelemetrySemantic::kForce));
-            if (const auto *field = result.force->field("fns");
-                field && std::all_of(field->raw.begin(), field->raw.end(),
-                                     [](const auto &finger) { return finger && finger->size() == 1; })) {
-                result.normal_force_resultant = normal_force_resultant(*result.force);
-            }
-        }
-        populate_joint_states(result, capabilities);
-        return result;
-    }
     TelemetrySample telemetry_sample(const HandSnapshot &snapshot, TelemetrySemantic semantic) {
 #define LINKERBOT_RETURN_SNAPSHOT_SAMPLE(Semantic, Member)                                                             \
     case TelemetrySemantic::Semantic:                                                                                  \
@@ -731,6 +672,10 @@ namespace linkerbot::hand::unified_detail {
             LINKERBOT_RETURN_SNAPSHOT_SAMPLE(kTorqueLimits, torque_limits);
             LINKERBOT_RETURN_SNAPSHOT_SAMPLE(kMotionTimes, motion_times);
             LINKERBOT_RETURN_SNAPSHOT_SAMPLE(kLimitCompensations, limit_compensations);
+            LINKERBOT_RETURN_SNAPSHOT_SAMPLE(kConfiguredAngles, configured_angles);
+            LINKERBOT_RETURN_SNAPSHOT_SAMPLE(kVoltageLimits, voltage_limits);
+            LINKERBOT_RETURN_SNAPSHOT_SAMPLE(kTemperatureLimits, temperature_limits);
+            LINKERBOT_RETURN_SNAPSHOT_SAMPLE(kConfiguredTorques, configured_torques);
             LINKERBOT_RETURN_SNAPSHOT_SAMPLE(kAngles, angles);
             LINKERBOT_RETURN_SNAPSHOT_SAMPLE(kMeasuredSpeeds, measured_speeds);
             LINKERBOT_RETURN_SNAPSHOT_SAMPLE(kConfiguredSpeeds, configured_speeds);
@@ -749,6 +694,7 @@ namespace linkerbot::hand::unified_detail {
             LINKERBOT_RETURN_SNAPSHOT_SAMPLE(kStallDetectionTimes, stall_detection_times);
             LINKERBOT_RETURN_SNAPSHOT_SAMPLE(kStallThresholds, stall_thresholds);
             LINKERBOT_RETURN_SNAPSHOT_SAMPLE(kStallHoldCurrents, stall_hold_currents);
+            LINKERBOT_RETURN_SNAPSHOT_SAMPLE(kStallHoldTorques, stall_hold_torques);
         default:
             break;
         }

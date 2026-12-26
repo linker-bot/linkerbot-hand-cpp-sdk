@@ -26,7 +26,8 @@ namespace linkerbot::hand::o30::detail {
     inline void write_joints(Client &client, uint8_t mi, const std::array<uint8_t, kJointCount> &joints,
                              std::chrono::milliseconds timeout) {
         protocol::require_positive_timeout(timeout);
-        client.write_mounted(mi, expand_u8(joints), timeout);
+        const auto wire = expand_u8(joints);
+        (void)client.write(mi, 0, {wire.begin(), wire.end()}, timeout);
     }
 
     struct UniformJointWrite {

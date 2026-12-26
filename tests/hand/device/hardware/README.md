@@ -85,9 +85,10 @@ otherwise the section is skipped. Do not invent baseline values.
 
 L30 requires 17 comma-separated raw values for `HAND_DEVICE_BASELINE_SPEEDS` and
 `HAND_DEVICE_BASELINE_CURRENT_LIMITS`. L20 requires 16 each and only confirms transport
-receipts, because it cannot query those settings. O6 requires six each from the operator:
-firmware V1.3.2's one-byte speed query can set speed to zero, so the unified getter uses
-write-response data instead. It cannot reveal the initial speed before the first write.
+receipts, because it cannot query those settings. Classic O6 queries speed with a
+one-byte `0x05` and requires six operator-provided current-limit values. Run tests
+that query O6 speed only on firmware that treats this request as read-only: one tested
+V1.3.2 unit reset its speed to zero on the request.
 L20 Lite requires ten each. Other baseline variables are listed in the API catalog.
 
 Distinguish `SDK-command-cache`, `device-write-response`, `device-query`, and

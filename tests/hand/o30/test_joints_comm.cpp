@@ -22,7 +22,6 @@ using linkerbot::hand::o30::kJointCount;
 using linkerbot::hand::o30::kJointNames;
 using linkerbot::hand::o30::kJointSlots;
 using linkerbot::hand::o30::kJointSparseIds;
-using linkerbot::hand::o30::kSafeWriteSegments;
 using linkerbot::hand::o30::kSlotCount;
 using linkerbot::hand::o30::percent_to_raw;
 using linkerbot::hand::o30::percents_to_raw;
@@ -54,7 +53,7 @@ namespace {
 // kJointSlots / 名字 / 稀疏 ID 钉死物理布局，与协议和 Python SDK 一致。
 TEST_CASE("comm: joint table matches the physical O30 layout", "[comm][o30][joints]") {
     REQUIRE(kJointCount == 20);
-    REQUIRE(kSlotCount == 36);
+    REQUIRE(kSlotCount == 25);
     REQUIRE(kJointSlots.size() == 20);
     REQUIRE(kJointNames.size() == 20);
     REQUIRE(kJointSparseIds.size() == 20);
@@ -82,18 +81,7 @@ TEST_CASE("comm: joint table matches the physical O30 layout", "[comm][o30][join
     REQUIRE_THROWS_AS(joint_name(kJointCount), std::out_of_range);
 }
 
-// 全量写入拆三段，跳过未装配槽 0x01-0x04、0x0F、0x19-0x23。
-TEST_CASE("comm: safe write segments skip unimplemented slots", "[comm][o30][joints]") {
-    REQUIRE(kSafeWriteSegments.size() == 3);
-    REQUIRE(kSafeWriteSegments[0].si == 0x00);
-    REQUIRE(kSafeWriteSegments[0].edl == 1);
-    REQUIRE(kSafeWriteSegments[1].si == 0x05);
-    REQUIRE(kSafeWriteSegments[1].edl == 10);
-    REQUIRE(kSafeWriteSegments[2].si == 0x10);
-    REQUIRE(kSafeWriteSegments[2].edl == 9);
-}
-
-// 36 槽投影只留下 20 个装配关节。
+// 25 槽投影只留下 20 个装配关节。
 TEST_CASE("comm: project_u8 keeps only mounted slots", "[comm][o30][joints]") {
     std::array<uint8_t, kSlotCount> slots{};
     for (size_t i = 0; i < slots.size(); ++i) {

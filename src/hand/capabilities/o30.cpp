@@ -32,8 +32,13 @@ namespace linkerbot::hand::capabilities_detail {
             DeviceCapabilities profile;
             profile.model = Model::kO30;
             profile.side = side;
-            profile.transport = o30_transport();
+            profile.transport = o30_transport(side);
             profile.operations.read_device_info = true;
+            profile.operations.save_parameters = true;
+            profile.operations.clear_faults = true;
+            profile.operations.force_set_angles = true;
+            profile.operations.acknowledged_operations = {
+                DeviceOperation::kSaveParameters, DeviceOperation::kClearFaults, DeviceOperation::kForceSetAngles};
             profile.operations.read_can_configuration = true;
             profile.operations.write_can_configuration = true;
             profile.joints = joints;
@@ -41,14 +46,10 @@ namespace linkerbot::hand::capabilities_detail {
                 angle_command(joints, encoding, AckSupport::kRequired, true),
                 command(CommandSemantic::kSpeeds, names, u8, encoding, "count", std::nullopt, Confidence::kUnknown,
                         AckSupport::kRequired),
-                command(CommandSemantic::kAccelerations, names, u8, encoding, "count", std::nullopt,
-                        Confidence::kUnknown, AckSupport::kRequired),
                 command(CommandSemantic::kCurrentLimits, names, u8, encoding, "count",
-                        "MI 0x05 setpoint, separate from measured current", Confidence::kUnknown,
+                        "MI 0x04 setpoint, separate from measured current", Confidence::kUnknown,
                         AckSupport::kRequired),
                 command(CommandSemantic::kStallDetectionTimes, names, u8, encoding, std::nullopt, std::nullopt,
-                        Confidence::kUnknown, AckSupport::kRequired),
-                command(CommandSemantic::kStallThresholds, names, u8, encoding, std::nullopt, std::nullopt,
                         Confidence::kUnknown, AckSupport::kRequired),
                 command(CommandSemantic::kStallHoldCurrents, names, u8, encoding, std::nullopt, std::nullopt,
                         Confidence::kUnknown, AckSupport::kRequired),
@@ -56,20 +57,14 @@ namespace linkerbot::hand::capabilities_detail {
             profile.telemetry = {
                 angle_telemetry(joints, encoding),
                 telemetry(TelemetrySemantic::kMeasuredSpeeds, names, ReadMode::kQuery, encoding, {o30::kJointCount}, u8,
-                          "count", "MI 0x03 actual value", Confidence::kUnknown),
+                          "count", "MI 0x02 actual value", Confidence::kUnknown),
                 telemetry(TelemetrySemantic::kConfiguredSpeeds, names, ReadMode::kQuery, encoding, {o30::kJointCount},
-                          u8, "count", "MI 0x03 setpoint", Confidence::kUnknown, false),
-                telemetry(TelemetrySemantic::kConfiguredAccelerations, names, ReadMode::kQuery, encoding,
-                          {o30::kJointCount}, u8, "count", "MI 0x04 setpoint", Confidence::kUnknown, false),
+                          u8, "count", "MI 0x02 setpoint", Confidence::kUnknown, false),
                 telemetry(TelemetrySemantic::kCurrents, names, ReadMode::kQuery, encoding, {o30::kJointCount}, u8,
-                          "count", "MI 0x05 actual value", Confidence::kUnknown),
+                          "count", "MI 0x04 actual value", Confidence::kUnknown),
                 telemetry(TelemetrySemantic::kCurrentLimits, names, ReadMode::kQuery, encoding, {o30::kJointCount}, u8,
-                          "count", "MI 0x05 setpoint", Confidence::kUnknown, false),
-                telemetry(TelemetrySemantic::kTorques, names, ReadMode::kQuery, encoding, {o30::kJointCount}, u8,
-                          std::nullopt, "MI 0x06 actual value", Confidence::kUnknown),
+                          "count", "MI 0x04 setpoint", Confidence::kUnknown, false),
                 telemetry(TelemetrySemantic::kTemperatures, names, ReadMode::kQuery, encoding, {o30::kJointCount}, u8,
-                          "count", std::nullopt, Confidence::kUnknown),
-                telemetry(TelemetrySemantic::kVoltages, names, ReadMode::kQuery, encoding, {o30::kJointCount}, u8,
                           "count", std::nullopt, Confidence::kUnknown),
                 telemetry(TelemetrySemantic::kFaults, names, ReadMode::kQuery, "u8_bitmask_v25_object",
                           {o30::kJointCount}, u8, std::nullopt, "per-joint fault bitmask", Confidence::kDocumented),
@@ -78,8 +73,6 @@ namespace linkerbot::hand::capabilities_detail {
                           Confidence::kDocumented),
                 telemetry(TelemetrySemantic::kStallDetectionTimes, names, ReadMode::kQuery, encoding,
                           {o30::kJointCount}, u8, std::nullopt, std::nullopt, Confidence::kUnknown, false),
-                telemetry(TelemetrySemantic::kStallThresholds, names, ReadMode::kQuery, encoding, {o30::kJointCount},
-                          u8, std::nullopt, std::nullopt, Confidence::kUnknown, false),
                 telemetry(TelemetrySemantic::kStallHoldCurrents, names, ReadMode::kQuery, encoding, {o30::kJointCount},
                           u8, std::nullopt, std::nullopt, Confidence::kUnknown, false),
             };
@@ -94,16 +87,12 @@ namespace linkerbot::hand::capabilities_detail {
                 case TelemetrySemantic::kCurrentLimits:
                     channel.freshness_ms = 100;
                     break;
-                case TelemetrySemantic::kConfiguredAccelerations:
                 case TelemetrySemantic::kForce:
                 case TelemetrySemantic::kCurrents:
-                case TelemetrySemantic::kTorques:
                     channel.freshness_ms = 300;
                     break;
                 case TelemetrySemantic::kTemperatures:
-                case TelemetrySemantic::kVoltages:
                 case TelemetrySemantic::kStallDetectionTimes:
-                case TelemetrySemantic::kStallThresholds:
                 case TelemetrySemantic::kStallHoldCurrents:
                     channel.freshness_ms = 3000;
                     break;

@@ -1,8 +1,10 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 #include <linkerbot/hand/errors.hpp>
 
@@ -93,3 +95,79 @@ namespace linkerbot::hand {
         return result;
     }
 } // namespace linkerbot::hand
+
+namespace linkerbot::hand::detail {
+    inline constexpr uint8_t kHopCanMi = 0x35;
+    inline constexpr uint8_t kHopCanRequestIdSi = 0x00;
+    inline constexpr uint8_t kHopCanInterfaceSi = 0x06;
+    inline constexpr uint8_t kHopCanSaveSi = 0x1E;
+
+    // The asynchronous reader sees the same two fields as the blocking
+    // implementation. No partial configuration escapes after a timeout.
+    class HopCanReader {
+    public:
+        static constexpr std::array<std::array<uint8_t, 2>, 2> spans{
+            {{kHopCanRequestIdSi, 2}, {kHopCanInterfaceSi, 4}}};
+
+        std::optional<HopCanConfiguration> offer(size_t stage, const uint8_t *data, size_t size) {
+            if (stage != index_ || stage >= spans.size() || !data || size != spans[stage][1]) {
+                throw ProtocolError("unexpected HOP CAN configuration response");
+            }
+            if (!stage) {
+                std::copy_n(data, id_.size(), id_.begin());
+                ++index_;
+                return std::nullopt;
+            }
+            const auto result = parse_hop_can_configuration(id_.data(), id_.size(), data, size);
+            ++index_;
+            return result;
+        }
+
+    private:
+        size_t index_ = 0;
+        std::array<uint8_t, 2> id_{};
+    };
+
+    inline bool hop_can_write_rts(unsigned si, const uint8_t *data, size_t size, bool legacy_brs) {
+        if (!data || !size) {
+            throw ProtocolError("invalid HOP CAN configuration write");
+        }
+        switch (si) {
+        case kHopCanRequestIdSi:
+            if (size == 2 && (data[0] | data[1] << 8) <= 0x3FE) {
+                return true;
+            }
+            break;
+        case kHopCanInterfaceSi:
+            if (size == 1 && is_hop_can_interface_mode(static_cast<HopCanInterfaceMode>(data[0]))) {
+                return false;
+            }
+            break;
+        case 7:
+            if (size == 1 && data[0] <= 1) {
+                return legacy_brs;
+            }
+            break;
+        case 8:
+            if ((size == 1 || size == 2) && data[0] && data[0] <= kHopNominalBitrates.size() &&
+                (size == 1 || (data[1] && data[1] <= kHopDataBitrates.size()))) {
+                return true;
+            }
+            break;
+        case 9:
+            if (size == 1 && data[0] && data[0] <= kHopDataBitrates.size()) {
+                return true;
+            }
+            break;
+        default:
+            break;
+        }
+        throw ProtocolError("invalid HOP CAN configuration write");
+    }
+
+    inline void check_hop_save_response(const uint8_t *data, size_t size, bool legacy_ack) {
+        if (!data || size != 1 || (!legacy_ack && *data != 0)) {
+            throw ProtocolError("Flash save was not confirmed by the device");
+        }
+    }
+} // namespace linkerbot::hand::detail

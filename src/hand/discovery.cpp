@@ -11,7 +11,7 @@
 namespace linkerbot::hand {
     namespace {
         [[nodiscard]] bool known_transport_kind(TransportKind kind) noexcept {
-            return kind == TransportKind::kCan || kind == TransportKind::kCanFd;
+            return kind == TransportKind::kCan || kind == TransportKind::kCanFd || kind == TransportKind::kRs485;
         }
 
         void require_non_empty(const std::string &value, const char *name) {
@@ -61,7 +61,7 @@ namespace linkerbot::hand {
                     throw ValidationError(std::string(name) + " probe protocols must not be empty");
                 }
                 for (const auto protocol : adapter.probe_protocols) {
-                    if (!known_transport_kind(protocol)) {
+                    if (protocol != TransportKind::kCan && protocol != TransportKind::kCanFd) {
                         throw ValidationError(std::string(name) + " has an unknown probe protocol");
                     }
                 }
@@ -79,6 +79,15 @@ namespace linkerbot::hand {
                 (void)config.pcan.fd_timing.bitrate_string(config.pcan.nominal_bitrate, config.pcan.data_bitrate);
             }
             validate_adapter_config(config.slcan, "SLCAN discovery config");
+            for (const auto &port : config.rs485.ports) {
+                require_non_empty(port, "RS485 discovery port");
+            }
+            require_unique(config.rs485.ports, "RS485 discovery ports");
+            require_unique(config.rs485.slave_ids, "RS485 slave IDs");
+            if (!config.rs485.baudrate || std::any_of(config.rs485.slave_ids.begin(), config.rs485.slave_ids.end(),
+                                                      [](uint8_t id) { return id == 0 || id > 247; })) {
+                throw ValidationError("RS485 discovery requires a positive baudrate and slave IDs 1..247");
+            }
 
             if (config.minicanfd.library_path && config.minicanfd.library_path->empty()) {
                 throw ValidationError("MiniCANFD discovery library path must not be empty");
@@ -137,7 +146,6 @@ namespace linkerbot::hand {
             config.shutdown_timeout = runtime.shutdown_timeout;
             config.recovery_attempts = runtime.recovery_attempts;
             config.recovery_backoff = runtime.recovery_backoff;
-            config.o30_layout = runtime.o30_layout;
             config.empty_polling_plan_disables = runtime.empty_polling_plan_disables;
             config.runtime_behavior = runtime.runtime_behavior;
             config.read_waiter_capacity = runtime.read_waiter_capacity;
@@ -145,8 +153,14 @@ namespace linkerbot::hand {
             config.response_timeout = runtime.response_timeout;
             config.recovery_timeout = runtime.recovery_timeout;
             config.recovery_quiet = runtime.recovery_quiet;
+            config.o30_tactile_batch_reads = runtime.o30_tactile_batch_reads;
+            config.auto_reconnect = runtime.auto_reconnect;
+            config.reconnect_initial_delay = runtime.reconnect_initial_delay;
+            config.reconnect_max_delay = runtime.reconnect_max_delay;
         }
     } // namespace
+
+    void DiscoveryConfig::validate() const { validate_config(*this); }
 
     DiscoveryConfig::DiscoveryConfig() {
         l30_node_ids.reserve(31);
@@ -326,6 +340,13 @@ namespace linkerbot::hand {
                                                       nominal_bitrate, data_bitrate, std::move(native_channel),
                                                       std::move(configuration_id)}) {}
 
+    DiscoveryTransportSpec::DiscoveryTransportSpec(std::string channel, std::string native_channel,
+                                                   HandRS485Config serial)
+        : DiscoveryTransportSpec("rs485", std::move(channel), TransportKind::kRs485, {}, serial.baudrate, {},
+                                 std::move(native_channel)) {
+        serial_ = std::move(serial);
+    }
+
     DiscoveryTransportSpec::DiscoveryTransportSpec(ConstructorTag, ConstructorArguments arguments)
         : provider_(std::move(arguments.provider)), channel_(std::move(arguments.channel)),
           native_channel_(arguments.native_channel ? std::move(*arguments.native_channel) : channel_),
@@ -337,7 +358,7 @@ namespace linkerbot::hand {
         if (!known_transport_kind(kind_)) {
             throw ValidationError("discovery transport has an unknown kind");
         }
-        if (!factory_) {
+        if (kind_ != TransportKind::kRs485 && !factory_) {
             throw ValidationError("discovery transport factory must not be empty");
         }
         if (nominal_bitrate_ && *nominal_bitrate_ == 0) {
@@ -346,8 +367,8 @@ namespace linkerbot::hand {
         if (data_bitrate_ && *data_bitrate_ == 0) {
             throw ValidationError("discovery data bitrate must be positive");
         }
-        if (kind_ == TransportKind::kCan && data_bitrate_) {
-            throw ValidationError("classic CAN discovery transport cannot have a data bitrate");
+        if (kind_ != TransportKind::kCanFd && data_bitrate_) {
+            throw ValidationError("only CAN FD discovery may specify a data bitrate");
         }
     }
 
@@ -441,6 +462,29 @@ namespace linkerbot::hand {
 
     const std::vector<DiscoveryProblem> &DiscoveryCandidate::problems() const noexcept { return problems_; }
 
+    DeviceIdentity DiscoveryCandidate::pin_endpoint(const HandDeviceConfig &config) const {
+        const auto side = config.side == HandSide::kUnknown ? std::nullopt : std::optional{config.side};
+        const auto bound = make_config({}, side);
+        const auto endpoint = declared_capabilities(config).transport;
+        const auto expected = declared_capabilities(bound).transport;
+        if (bound.model != config.model || endpoint.kind != expected.kind ||
+            endpoint.request_id != expected.request_id || endpoint.response_id != expected.response_id ||
+            endpoint.node_id != expected.node_id || bound.l30_protocol != config.l30_protocol ||
+            (bound.rs485 &&
+             (bound.address != config.address || !config.rs485 || bound.rs485->baudrate != config.rs485->baudrate))) {
+            throw ValidationError("requested endpoint disagrees with discovered device");
+        }
+        auto identity = identity_;
+        identity.side = bound.side;
+        return identity;
+    }
+
+    std::unique_ptr<HandDevice> DiscoveryCandidate::create_bound_device(HandDeviceConfig config) const {
+        auto expected = pin_endpoint(config);
+        return std::unique_ptr<HandDevice>(
+            new HandDevice(std::move(config), transport_.factory(), std::move(expected)));
+    }
+
     HandDeviceConfig DiscoveryCandidate::make_config() const { return make_config(HandRuntimeConfig{}); }
 
     HandDeviceConfig DiscoveryCandidate::make_config(const HandRuntimeConfig &runtime) const {
@@ -487,21 +531,31 @@ namespace linkerbot::hand {
                 {"discovery_make_config", unified_detail::model_name(identity_.model), channel_.name()});
         }
 
-        HandDeviceConfig config;
-        apply_runtime_config(config, runtime);
-        config.model = identity_.model;
-        config.side = resolved_side;
-        config.interface_name = channel_.name();
-        if (identity_.model == Model::kL30) {
-            if (!address_.node_id()) {
-                throw IncompleteIdentityError("L30 discovery candidate has no node ID",
-                                              {"discovery_make_config", "L30", channel_.name()});
-            }
-            config.address = *address_.node_id();
-            config.host_address = address_.host_id();
-        } else {
-            config.address = address_.request_id();
+        const bool serial = wire_protocol_ == TransportKind::kRs485;
+        const bool hop = address_.scheme() == "hop_endpoint" || address_.scheme() == "o30_hop_endpoint";
+        const bool node = identity_.model == Model::kL30;
+        if (node && !address_.node_id()) {
+            throw IncompleteIdentityError("L30 discovery candidate has no node ID",
+                                          {"discovery_make_config", "L30", channel_.name()});
         }
+        const auto protocol = serial                                 ? "modbus_rtu"
+                              : hop                                  ? "hop"
+                              : address_.scheme() == "l30_z_node_id" ? "l30_z"
+                                                                     : "legacy";
+        auto config = endpoint_config(model_spelling(identity_.model), resolved_side, protocol,
+                                      serial ? transport_.native_channel() : channel_.name(), wire_protocol_,
+                                      node ? *address_.node_id() : address_.request_id());
+        apply_runtime_config(config, runtime);
+        if (node) {
+            config.host_address = address_.host_id();
+        }
+        if (serial) {
+            if (transport_.serial_) {
+                config.rs485 = transport_.serial_;
+            }
+            config.rs485->baudrate = transport_.nominal_bitrate().value_or(config.rs485->baudrate);
+        }
+        unified_detail::resolve_defaults(config);
         unified_detail::validate_config(config);
         return config;
     }
@@ -594,7 +648,7 @@ namespace linkerbot::hand {
     }
 
     DiscoveryReport discover_hands(const DiscoveryConfig &config, DiscoverySource &source) {
-        validate_config(config);
+        config.validate();
         try {
             return source.scan(config);
         } catch (const DiscoveryError &) {

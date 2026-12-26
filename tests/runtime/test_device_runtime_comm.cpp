@@ -61,6 +61,23 @@ TEST_CASE("comm: runtime registers before immediate reply and stores generation"
     const auto data = std::any_cast<linkerbot::hand::o6::AngleData>(sample.value);
     REQUIRE(data.angle.to_array().back() == 100.0f);
 }
+TEST_CASE("comm: local target echo cannot complete an angle query", "[comm][runtime]") {
+    Rig rig;
+    rig.fake->on_request(0x28, [](const Message &) {
+        Message target;
+        target.id = 0x28;
+        target.dlc = 7;
+        target.data = {1, 0, 51, 102, 153, 204, 0};
+        target.is_rx = false;
+        auto feedback = target;
+        feedback.is_rx = true;
+        feedback.data[6] = 255;
+        return std::vector<Message>{target, feedback};
+    });
+    const auto sample = rig.runtime->execute(plan(), Clock::now() + 500ms);
+    const auto data = std::any_cast<linkerbot::hand::o6::AngleData>(sample.value);
+    REQUIRE(data.angle.to_array().back() == 100.0f);
+}
 TEST_CASE("comm: unbounded runtime request waits allow backend completion", "[comm][runtime][regression]") {
     for (const bool wait_for_send : {false, true}) {
         Rig rig;

@@ -3,7 +3,7 @@
 #include <linkerbot/can/frame.hpp>
 #include <linkerbot/hand/l30/l30.hpp>
 #include <linkerbot/hand/o30/v25.hpp>
-#include <map>
+#include <numeric>
 
 namespace {
     using namespace linkerbot::hand;
@@ -30,44 +30,20 @@ namespace {
             return raw->sent();
         }
         if (name.rfind("o30_", 0) == 0) {
-            const std::map<std::string, TelemetrySemantic> reads{
-                {"o30_read_angles", TelemetrySemantic::kAngles},
-                {"o30_read_measured_speeds", TelemetrySemantic::kMeasuredSpeeds},
-                {"o30_read_configured_speeds", TelemetrySemantic::kConfiguredSpeeds},
-                {"o30_read_configured_accelerations", TelemetrySemantic::kConfiguredAccelerations},
-                {"o30_read_currents", TelemetrySemantic::kCurrents},
-                {"o30_read_current_limits", TelemetrySemantic::kCurrentLimits},
-                {"o30_read_torques", TelemetrySemantic::kTorques},
-                {"o30_read_torque_limits", TelemetrySemantic::kTorqueLimits},
-                {"o30_read_motion_times", TelemetrySemantic::kMotionTimes},
-                {"o30_read_temperatures", TelemetrySemantic::kTemperatures},
-                {"o30_read_voltages", TelemetrySemantic::kVoltages},
-                {"o30_read_faults", TelemetrySemantic::kFaults},
-                {"o30_read_stall_detection_times", TelemetrySemantic::kStallDetectionTimes},
-                {"o30_read_stall_thresholds", TelemetrySemantic::kStallThresholds},
-                {"o30_read_stall_hold_currents", TelemetrySemantic::kStallHoldCurrents}};
-            if (const auto found = reads.find(name); found != reads.end()) {
-                return o30::v25::transaction(1, o30::v25::object(found->second)).frames;
+            for (auto [key, semantic] : o30::v25::kTelemetry) {
+                if (name == std::string{"o30_read_"} + key) {
+                    return o30::v25::transaction(1, o30::v25::object(semantic)).frames;
+                }
             }
-            const std::map<std::string, CommandSemantic> writes{
-                {"o30_angles", CommandSemantic::kAngles},
-                {"o30_speeds", CommandSemantic::kSpeeds},
-                {"o30_accelerations", CommandSemantic::kAccelerations},
-                {"o30_current_limits", CommandSemantic::kCurrentLimits},
-                {"o30_torque_limits", CommandSemantic::kTorqueLimits},
-                {"o30_motion_times", CommandSemantic::kMotionTimes},
-                {"o30_stall_detection_times", CommandSemantic::kStallDetectionTimes},
-                {"o30_stall_thresholds", CommandSemantic::kStallThresholds},
-                {"o30_stall_hold_currents", CommandSemantic::kStallHoldCurrents}};
-            const auto found = writes.find(name);
-            if (found == writes.end()) {
-                throw std::runtime_error("unknown O30 scenario");
+            for (auto [key, semantic] : o30::v25::kCommands) {
+                if (name != std::string{"o30_"} + key) {
+                    continue;
+                }
+                std::vector<double> values(o30::kJointCount);
+                std::iota(values.begin(), values.end(), 1.0);
+                return o30::v25::transaction(1, o30::v25::object(semantic), o30::v25::encode(values)).frames;
             }
-            std::vector<double> values;
-            for (int i = 1; i <= 20; ++i) {
-                values.push_back(i);
-            }
-            return o30::v25::transaction(1, o30::v25::object(found->second), o30::v25::encode(values)).frames;
+            throw std::runtime_error("unknown O30 scenario");
         }
         validation::FakeHand device;
         device.transport->on_request(0x28, [](const Message &request) {

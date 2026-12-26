@@ -14,12 +14,13 @@ For tested configurations, see [Platform and hardware validation scope](../refer
 
 ## Building the SDK
 
-Place the two source repositories side by side. Use the same transport commit as the README and CI:
+Place the Hand and Transport 2.0.0 sources side by side. The clone commands require
+the corresponding tags in both public repositories. If you already have the paired
+sources, start at `Set-Location linkerbot-hand-cpp`:
 
 ```powershell
-git clone https://github.com/linker-bot/linkerbot-transport-cpp.git
-git -C linkerbot-transport-cpp checkout --detach 0e190032d65ed0b315337b45b3779cf4f650ed68
-git clone https://github.com/linker-bot/linkerbot-hand-cpp-sdk.git linkerbot-hand-cpp
+git clone --branch 2.0.0 https://github.com/linker-bot/linkerbot-transport-cpp.git
+git clone --branch 2.0.0 https://github.com/linker-bot/linkerbot-hand-cpp-sdk.git linkerbot-hand-cpp
 Set-Location linkerbot-hand-cpp
 
 cmake -S . -B build-windows -G 'Visual Studio 17 2022' -A x64 `
@@ -122,7 +123,7 @@ Create `CMakeLists.txt` in the same directory:
 ```cmake
 cmake_minimum_required(VERSION 3.16)
 project(hand_demo LANGUAGES CXX)
-find_package(linkerbot-hand-cpp 0.3 CONFIG REQUIRED)
+find_package(linkerbot-hand-cpp 2.0 CONFIG REQUIRED)
 add_executable(hand_demo main.cpp)
 target_compile_features(hand_demo PRIVATE cxx_std_17)
 target_link_libraries(hand_demo PRIVATE linkerbot::cpp-sdk)

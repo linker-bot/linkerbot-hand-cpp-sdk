@@ -10,6 +10,7 @@
 #include <linkerbot/can/dispatcher.hpp>
 #include <linkerbot/can/fake_transport.hpp>
 #include <linkerbot/hand/errors.hpp>
+#include <linkerbot/hand/runtime/device_runtime.hpp>
 #include <memory>
 #include <thread>
 #include <utility>
@@ -154,6 +155,38 @@ namespace classic_regression {
         REQUIRE(pending.wait_for(200ms) == std::future_status::ready);
         REQUIRE(pending.get());
         REQUIRE(std::chrono::steady_clock::now() - start < 250ms);
+    }
+
+    template <class Source, class Hand> void polling_fault_isolated(Hand &hand) {
+        // A write callback precedes the reply, and a snapshot can precede the send receipt.
+        // Wait for the speed transaction to finish before cancelling the polling plan.
+        const auto speed_completed = [&](uint64_t previous) {
+            const auto deadline = std::chrono::steady_clock::now() + 500ms;
+            do {
+                const auto health = hand.runtime_health();
+                if (health.completed > previous && health.in_flight == 0 && hand.speed.get_snapshot()) {
+                    return true;
+                }
+                std::this_thread::sleep_for(1ms);
+            } while (std::chrono::steady_clock::now() < deadline);
+            return false;
+        };
+
+        hand.current.stop();
+        // Both pollers run immediately; keep the next tick outside the observation window.
+        const auto initial = hand.runtime_health().completed;
+        hand.start_polling({Source::kCurrent, Source::kSpeed}, 2s);
+        REQUIRE(hand.wait_for_polling_fault(500ms));
+        REQUIRE(speed_completed(initial));
+        REQUIRE(hand.runtime_health().state == linkerbot::hand::runtime::DeviceState::ready);
+        REQUIRE(hand.last_polling_error().has_value());
+        hand.stop_polling();
+
+        const auto completed = hand.runtime_health().completed;
+        hand.start_polling({Source::kSpeed}, 2s);
+        REQUIRE(speed_completed(completed));
+        REQUIRE_FALSE(hand.polling_faulted());
+        hand.stop_polling();
     }
 
     template <class Hand, class Side, class Source>

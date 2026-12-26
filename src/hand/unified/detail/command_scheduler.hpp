@@ -1,6 +1,7 @@
 #pragma once
 
 #include "backend.hpp"
+#include <linkerbot/hand/runtime/command_queue.hpp>
 
 #include <condition_variable>
 #include <deque>
@@ -57,6 +58,7 @@ namespace linkerbot::hand::unified_detail {
             Clock::time_point deadline;
             Execute execute;
             runtime::CancellationSource cancellation;
+            uint64_t sequence() const { return handle.command_id(); }
         };
         struct Metrics {
             CommandFamilyMetrics value;
@@ -81,8 +83,7 @@ namespace linkerbot::hand::unified_detail {
         const Now now_;
         mutable std::mutex mutex_;
         std::condition_variable changed_;
-        std::deque<Job> fifo_;
-        std::map<CommandFamily, Job> latest_;
+        runtime::CommandQueue<CommandFamily, Job> pending_;
         std::map<CommandFamily, Metrics> metrics_;
         std::optional<Job> active_;
         uint64_t next_id_ = 1;

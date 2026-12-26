@@ -19,32 +19,19 @@ namespace linkerbot::hand::unified_detail {
             return expected && (!current || *expected != *current);
         }
 
-        [[nodiscard]] bool physical_identity_changed(const DeviceIdentity &expected, const DeviceIdentity &current) {
-            return known_identity_field_changed(expected.product_code, current.product_code) ||
-                   known_identity_field_changed(expected.serial_number, current.serial_number) ||
-                   known_identity_field_changed(expected.device_uid, current.device_uid);
-        }
     } // namespace
 
-    std::vector<TelemetrySemantic> baseline_semantics(Model model) {
-        using Semantic = TelemetrySemantic;
-        switch (model) {
-        case Model::kL6:
-            return {Semantic::kAngles, Semantic::kFaults, Semantic::kCurrentLimits};
-        case Model::kO6:
-        case Model::kL20Lite:
-        case Model::kL20:
-            return {Semantic::kAngles, Semantic::kFaults, Semantic::kCurrents};
-        case Model::kL30:
-            return {Semantic::kAngles, Semantic::kFaults};
-        case Model::kO30:
-            return {Semantic::kAngles, Semantic::kFaults, Semantic::kStallDetectionTimes, Semantic::kStallThresholds,
-                    Semantic::kStallHoldCurrents};
-        case Model::kUnknown:
-            break;
-        }
-        throw ValidationError("cannot build an initialization baseline for an unknown model",
-                              {"open", model_name(model)});
+    bool physical_identity_changed(const DeviceIdentity &expected, const DeviceIdentity &current) {
+        return known_identity_field_changed(expected.product_code, current.product_code) ||
+               known_identity_field_changed(expected.serial_number, current.serial_number) ||
+               known_identity_field_changed(expected.device_uid, current.device_uid) ||
+               std::any_of(expected.hop_fields.begin(), expected.hop_fields.end(), [&](const auto &entry) {
+                   if (entry.second.second.empty()) {
+                       return false;
+                   }
+                   const auto field = current.hop_fields.find(entry.first);
+                   return field == current.hop_fields.end() || field->second.second != entry.second.second;
+               });
     }
 
     DeviceCapabilities capabilities_for_identity(const DeviceIdentity &identity, const HandDeviceConfig *config) {
@@ -66,6 +53,18 @@ namespace linkerbot::hand::unified_detail {
                                           }),
                            channels.end());
         }
+        if (identity.model == Model::kO30 && identity.protocol_version != "0.0.4") {
+            auto &operations = capabilities.operations;
+            operations.clear_faults = false;
+            operations.force_set_angles = false;
+            auto &acks = operations.acknowledged_operations;
+            acks.erase(std::remove_if(acks.begin(), acks.end(),
+                                      [](DeviceOperation operation) {
+                                          return operation == DeviceOperation::kClearFaults ||
+                                                 operation == DeviceOperation::kForceSetAngles;
+                                      }),
+                       acks.end());
+        }
         return capabilities;
     }
 
@@ -76,7 +75,8 @@ namespace linkerbot::hand::unified_detail {
             throw IdentityMismatchError("device identity does not match the HandDevice configuration", context);
         }
         if (expected_identity &&
-            (expected_identity->model != identity.model || expected_identity->side != identity.side ||
+            (expected_identity->model != identity.model ||
+             (expected_identity->side != HandSide::kUnknown && expected_identity->side != identity.side) ||
              physical_identity_changed(*expected_identity, identity))) {
             throw IdentityMismatchError("connected physical device identity changed", context);
         }
@@ -99,7 +99,14 @@ namespace linkerbot::hand::unified_detail {
             throw ProtocolError("verified capabilities do not match declared capabilities", context);
         }
 
-        const auto baseline = baseline_semantics(config.model);
+        // Match the explicit Python profile on both CAN and CAN FD. Compact
+        // O30 omits the threshold object; A30 reads all three stall channels.
+        const bool python_hop =
+            config.runtime_behavior == RuntimeBehavior::kPython &&
+            (config.model == Model::kA30 || config.model == Model::kO30 || config.l6_protocol != L6Protocol::kClassic ||
+             config.o6_protocol != O6Protocol::kClassic);
+        const auto baseline = config.rs485 ? std::vector{TelemetrySemantic::kAngles, TelemetrySemantic::kFaults}
+                                           : baseline_semantics(config.model, python_hop);
         if (baseline.empty() || baseline.front() != TelemetrySemantic::kAngles) {
             throw ProtocolError("connection baseline must begin with angle telemetry", context);
         }

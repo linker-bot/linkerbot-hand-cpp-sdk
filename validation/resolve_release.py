@@ -16,10 +16,8 @@ SHA = r'[0-9a-f]{40}'
 
 def ci_transport_sha(source):
     pins = []
-    for relative in ['.gitea/workflows/ci.yml', '.github/workflows/sanitizers.yml']:
+    for relative in ['.github/workflows/prebuilt-transport.yml', '.github/workflows/sanitizers.yml']:
         path = source / relative
-        if relative.startswith('.gitea/') and not path.exists():
-            continue
         contents = path.read_text(encoding='utf-8')
         matches = re.findall(r'^  COMM_REF:\s*[\'\"]?(' + SHA + r')[\'\"]?\s*(?:#.*)?$',
                              contents, re.MULTILINE)
@@ -27,7 +25,7 @@ def ci_transport_sha(source):
             raise ValueError(f'{relative} must pin one full transport SHA in env.COMM_REF')
         pins.append(matches[0])
     if len(set(pins)) != 1:
-        raise ValueError('Gitea and GitHub CI transport pins differ')
+        raise ValueError('Prebuilt and sanitizer CI transport pins differ')
     return pins[0]
 
 

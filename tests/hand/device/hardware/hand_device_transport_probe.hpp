@@ -135,7 +135,7 @@ namespace linkerbot::hand::hardware_test {
             }
             if (!setpoint_reader) {
                 setpoint_reader =
-                    std::make_unique<o30::O30>(session, config.address.value_or(o30::protocol::kDefaultRequestId));
+                    std::make_unique<o30::O30>(session, declared_capabilities(config).transport.request_id.value());
             }
             return setpoint_reader.get();
         }

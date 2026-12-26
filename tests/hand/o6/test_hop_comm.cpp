@@ -1,10 +1,14 @@
+#include "hand/support/force_value_assert.hpp"
 #include "hand/support/optional_value.hpp"
 #include "hop_fixture.hpp"
+#include <algorithm>
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <future>
 #include <initializer_list>
 #include <linkerbot/can/fake_transport.hpp>
 #include <linkerbot/hand/api/device.hpp>
+#include <linkerbot/hand/discovery.hpp>
 #include <linkerbot/hand/protocol/tactile.hpp>
 #include <optional>
 #include <thread>
@@ -52,9 +56,6 @@ TEST_CASE("O6 HOP explicit capabilities preserve classic default", "[comm][o6-ho
     cfg.l6_protocol = L6Protocol::kHopV004;
     REQUIRE_THROWS_AS(HandDevice(cfg), ValidationError);
     cfg = config();
-    cfg.runtime_behavior = RuntimeBehavior::kPython;
-    REQUIRE_THROWS_AS(HandDevice(cfg), ValidationError);
-    cfg = config();
     cfg.address = 0x3ff;
     REQUIRE_THROWS_AS(HandDevice(cfg), ValidationError);
     cfg = config();
@@ -66,6 +67,152 @@ TEST_CASE("O6 HOP explicit capabilities preserve classic default", "[comm][o6-ho
     cfg = config();
     cfg.side = HandSide::kUnknown;
     REQUIRE_THROWS_AS(HandDevice(cfg), ValidationError);
+}
+
+TEST_CASE("Default six-axis HOP selects the same byte layout as Python", "[comm][six-hop-parity]") {
+    using linkerbot::can::FakeTransport;
+    for (const bool l6 : {false, true}) {
+        for (const bool fd : {false, true}) {
+            CAPTURE(l6, fd);
+            auto firmware = std::make_shared<Firmware>(fd);
+            auto cfg = config(0x123, fd);
+            if (l6) {
+                cfg.model = Model::kL6;
+                cfg.l6_protocol = fd ? L6Protocol::kHopV004 : L6Protocol::kHopV004Can;
+                cfg.o6_protocol = O6Protocol::kClassic;
+                Firmware::put(firmware->info, 0, "LHL6", 16);
+                Firmware::put(firmware->info, 0x39, "LHL6-03-632-R-B-1-D", 32);
+                CHECK(declared_capabilities(cfg).joints.front().raw_angle_range.maximum == 65535);
+            }
+            cfg.runtime_behavior = RuntimeBehavior::kAuto;
+            cfg.identity_timeout = 2s;
+            cfg.command_timeout = 1s;
+            cfg.transaction_timeout = 1s;
+            auto caps = declared_capabilities(cfg);
+            REQUIRE(caps.validate());
+            CHECK(caps.joints.front().raw_angle_range.maximum == 255);
+            FakeTransport *wire = nullptr;
+            HandDevice device(cfg, [&] {
+                auto t = firmware->transport(0x123);
+                wire = t.get();
+                return t;
+            });
+            device.open();
+            auto snapshot = device.get_snapshot();
+            REQUIRE(snapshot.angles);
+            CHECK(test_support::require_value(snapshot.angles).raw == std::vector<double>{10, 51, 255, 0, 128, 200});
+            CHECK(snapshot.stall_detection_times);
+            CHECK(snapshot.stall_thresholds);
+            CHECK(snapshot.stall_hold_currents);
+
+            const auto check_ack = [](CommandHandle h) {
+                REQUIRE(h.wait_for(2s));
+                if (h.error()) {
+                    std::rethrow_exception(h.error());
+                }
+                REQUIRE(h.stage() == CommandStage::kAcknowledged);
+            };
+            wire->clear_sent();
+            check_ack(device.set_angles({91, 11, 32, 45, 55, 65}));
+            auto sent = wire->sent();
+            REQUIRE(sent.size() == (fd ? 1 : 2));
+            CHECK(sent[0].id == 0x123);
+            CHECK(sent[0].is_fd == fd);
+            CHECK(sent[0].data[0] == 0x01);
+            CHECK(sent[0].data[1] == 5);
+            CHECK(sent[0].data[2] == (fd ? 10 : 1));
+            CHECK(sent[0].data[3] == 11);
+            if (fd) {
+                CHECK(sent[0].data[8] == 91);
+            } else {
+                CHECK(sent[1].data[1] == 10);
+                CHECK(sent[1].data[2] == 5);
+                CHECK(sent[1].data[3] == 91);
+            }
+            CHECK(test_support::require_value(device.get_snapshot().angles).meta.delivery ==
+                  TelemetryDelivery::kCommandResponse);
+            CHECK(test_support::require_value(device.get_snapshot().angles).raw.front() == 91);
+            CHECK_THROWS_AS(device.set_angles({256, 0, 0, 0, 0, 0}), ValidationError);
+
+            const std::vector<double> target{12, 34, 56, 78, 90, 123};
+            check_ack(device.set_speeds(target));
+            check_ack(device.set_current_limits(target));
+            check_ack(device.set_accelerations(target));
+            check_ack(device.set_stall_thresholds(target));
+            check_ack(device.set_torques_limits(target));
+            CHECK(device.get_configured_speeds(1s).raw.at(1) == 34);
+            CHECK(device.get_current_limits(1s).raw.at(2) == 56);
+            CHECK(device.get_configured_accelerations(1s).raw.at(3) == 78);
+            CHECK(device.get_stall_thresholds(1s).raw.at(4) == 90);
+            CHECK(device.get_torques_limits(1s).raw.at(5) == 123);
+            if (l6) {
+                wire->clear_sent();
+                check_ack(device.set_position_kp(target));
+                sent = wire->sent();
+                REQUIRE(sent.size() == (fd ? 1 : 4));
+                for (size_t i = 0; i < sent.size(); ++i) {
+                    CHECK(sent[i].data[0] == 0xa1);
+                    CHECK(sent[i].data[1] == (fd ? 10 : std::array{10, 20, 24, 28}[i]));
+                    CHECK(sent[i].data[2] == (fd ? 20 : std::array{2, 4, 4, 2}[i]));
+                    if (!fd) {
+                        CHECK(sent[i].dlc <= 8);
+                    }
+                }
+                CHECK(device.get_position_kp(1s).raw.at(1) == 34);
+                check_ack(device.set_position_kd(target));
+                CHECK(device.get_position_kd(1s).raw.at(2) == 56);
+                check_ack(device.set_torques(target));
+            } else {
+                CHECK_THROWS_AS(device.set_position_kp(target), UnsupportedOperationError);
+                CHECK_THROWS_AS(device.set_torques(target), UnsupportedOperationError);
+            }
+            CHECK(device.get_can_configuration(1s).request_id == 0x123);
+            auto force = device.get_force(3s);
+            REQUIRE(force.meta.valid);
+            REQUIRE(force.field("fns"));
+            CHECK(linkerbot::hand::force_test_support::force_values_equal(force.field("fns")->raw[0], {42}));
+            device.close();
+        }
+    }
+}
+
+TEST_CASE("Six-axis HOP never publishes incomplete or conflicting position feedback", "[comm][six-hop-parity]") {
+    using linkerbot::can::FakeTransport;
+    using linkerbot::can::Message;
+    auto cfg = config();
+    cfg.runtime_behavior = RuntimeBehavior::kPython;
+    cfg.response_timeout = 20ms;
+    for (const bool conflict : {false, true}) {
+        CAPTURE(conflict);
+        auto firmware = std::make_shared<Firmware>(true);
+        HandDevice device(cfg, [&] {
+            auto wire = firmware->transport();
+            wire->on_request(1, [firmware, conflict](const Message &message) {
+                if (message.data[0] != 0x01 || message.dlc <= 3) {
+                    return firmware->handle(message);
+                }
+                auto tail = message;
+                tail.data[1] = 10;
+                auto part = firmware->response(tail, {1, 2, 3, 4, 5});
+                if (!conflict) {
+                    return std::vector{part};
+                }
+                auto other = part;
+                other.data[3] = 3;
+                return std::vector{part, other};
+            });
+            return wire;
+        });
+        device.open();
+        const auto before = test_support::require_value(device.get_snapshot().angles);
+        auto handle = device.set_angles({99, 11, 32, 45, 55, 65});
+        REQUIRE(handle.wait_for(2s));
+        REQUIRE(handle.stage() == CommandStage::kFailed);
+        auto after = test_support::require_value(device.get_snapshot().angles);
+        CHECK(after.raw == before.raw);
+        CHECK(after.meta.sequence == before.meta.sequence);
+        device.close();
+    }
 }
 
 TEST_CASE("O6 HOP unified open reads and writes all O6 channels over CAN FD", "[comm][o6-hop]") {
@@ -184,9 +331,9 @@ TEST_CASE("O6 HOP supports Classic CAN 2.0 with 5-byte chunking through HandDevi
 
     const auto force = device.get_force(5s);
     REQUIRE(force.meta.valid);
-    REQUIRE(force.sensors.size() == 5);
-    REQUIRE(test_support::require_value(force.field("fns")->raw[0]).at(0) == 42);
-    REQUIRE(force.field("fn")->raw[0] == std::vector<double>{1, 2, 3, 4});
+    REQUIRE(force.sensor_info.size() == 5);
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(force.field("fns")->raw[0], {42}));
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(force.field("fn")->raw[0], {1, 2, 3, 4}));
 
     const auto sent = fake->sent();
     REQUIRE_FALSE(sent.empty());
@@ -259,6 +406,64 @@ TEST_CASE("O6 HOP identity rejects wrong model side and protocol", "[comm][o6-ho
         REQUIRE_THROWS(device.open());
         REQUIRE_FALSE(device.is_open());
         device.close();
+    }
+}
+
+TEST_CASE("HOP broadcast discovers a nondefault O6 address and opens it", "[comm][discovery][o6-hop]") {
+    for (const bool fd : {false, true}) {
+        CAPTURE(fd);
+        constexpr uint32_t id = 0x175;
+        const auto kind = fd ? TransportKind::kCanFd : TransportKind::kCan;
+        auto firmware = std::make_shared<Firmware>(fd);
+        Firmware::put(firmware->info, 0, "O6", 16);
+        std::atomic<unsigned> broadcasts{0}, fallbacks{0};
+        std::vector<TransportKind> opened;
+        SocketCANDiscoverySource source{
+            [=] {
+                return std::vector<DiscoveryChannel>{
+                    DiscoveryChannel{"socketcan", "fake0", kind, 1'000'000U, {}, true, fd}};
+            },
+            [&](const std::string &, TransportKind mode) -> std::unique_ptr<linkerbot::can::CANTransport> {
+                opened.push_back(mode);
+                auto transport = firmware->transport(id);
+                transport->on_request(0x7ff, [&](auto request) {
+                    ++broadcasts;
+                    request.id = id;
+                    return firmware->handle(request);
+                });
+                for (const uint32_t fallback : {0x027, 0x028, 0x001, 0x002}) {
+                    transport->on_request(fallback, [&](const auto &request) {
+                        if (request.data[0] == 0x41) {
+                            ++fallbacks;
+                        }
+                        return std::vector<linkerbot::can::Message>{};
+                    });
+                }
+                return transport;
+            }};
+        DiscoveryConfig cfg;
+        cfg.l30_node_ids = {1};
+        cfg.response_timeout = 30ms;
+        const auto report = discover_hands(cfg, source);
+        for (const auto &failure : report.failures()) {
+            UNSCOPED_INFO(failure.code() << ": " << failure.message());
+        }
+        REQUIRE(report.failures().empty());
+        REQUIRE(report.candidates().size() == 1);
+        const auto &found = report.candidates().front();
+        REQUIRE(found.status() == DiscoveryStatus::kVerified);
+        CHECK(found.model() == Model::kO6);
+        CHECK(found.side() == HandSide::kRight);
+        CHECK(found.address().request_id() == id);
+        CHECK(found.wire_protocol() == kind);
+        CHECK(opened == std::vector<TransportKind>{kind});
+        CHECK(broadcasts == 1);
+        CHECK(fallbacks == 0);
+        CHECK(firmware->position_writes == 0);
+        auto device = found.create_hand_device();
+        device->open();
+        CHECK(device->get_angles(1s).raw == std::vector<double>{10, 51, 255, 0, 128, 200});
+        device->close();
     }
 }
 

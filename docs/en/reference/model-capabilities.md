@@ -58,7 +58,7 @@ SDK target caches are identified separately to distinguish actual feedback from 
 | Identity/capabilities | Supported | Supported | Supported | Supported | Supported | Supported |
 | Angle feedback | Query | Query | Query | Query | Query/report | Query |
 | Measured speed `get_speeds()` | — | — | Query | Query | Query/report | Query |
-| Configured speed `get_configured_speeds()` | Write-response cache | Write-response cache | Write-response cache | — | Target cache | Query |
+| Configured speed `get_configured_speeds()` | Write-response cache | Query | Write-response cache | — | Target cache | Query |
 | Configured acceleration | — | Query | Write-response cache | — | — | Query |
 | Measured current | Query | Query | Query | Query | Query/report | Query |
 | Current-limit configuration | Query | Write-response cache | Write-response cache | — | Target cache | Query |
@@ -115,11 +115,14 @@ Limitations and usage notes:
 ### Optional L6 CAN FD protocol
 
 Set `config.l6_protocol = L6Protocol::kHopV004` only when device firmware supports it and CAN FD is needed.
-The default remains `kClassic`; the SDK sends no device protocol-switch command. The native model entry point is `l6::HopL6`.
+The default remains `kClassic`; the SDK sends no device protocol-switch command. When HOP is selected, the
+unified `HandDevice` defaults to the same 8-bit position object (`MI=0x01`, `0..255`) as Python.
+The table describes the preserved 16-bit path (`MI=0x20`) used by `l6::HopL6` and by unified devices
+with `runtime_behavior = RuntimeBehavior::kNative`.
 
 | Aspect | HOP CAN FD differences from default Classic |
 | --- | --- |
-| Connection | Standard CAN FD frames, no BRS; default request ID `0x001`, response ID `request_id \| 0x400`; not included in current automatic discovery |
+| Connection | Standard CAN FD frames, no BRS; default request ID `0x001`, response ID `request_id \| 0x400`; unified discovery recognizes HOP |
 | Angles | Raw `0..65535`, linearly mapped percentages; Classic angle-mapping files unsupported |
 | Speed/current limit | Writes and active configured-value queries; raw `0..255` |
 | Current/temperature | Raw-count queries; physical conversion unconfirmed |
@@ -141,7 +144,7 @@ The native model entry point is `o6::O6`.
 | Feature | Read (HandDevice) | Set (HandDevice) | Raw range and semantics |
 | --- | --- | --- | --- |
 | Angles | `get_angles()` | `set_angles()` / `set_percent_angles()` | Raw `0..255`; percentage `0..100` |
-| Configured speed | `get_configured_speeds()`, write-response cache | `set_speeds()` | `0..255`; documented physical scales conflict |
+| Configured speed | `get_configured_speeds()`, one-byte `0x05` query | `set_speeds()` | `0..255`; documented physical scales conflict |
 | Configured acceleration | `get_configured_accelerations()`, query | `set_accelerations()` | `0..254`; `0` encodes special maximum acceleration; physical scales conflict |
 | Measured current | `get_currents()` | — | `0..255`; physical scales conflict |
 | Current limit | `get_current_limits()`, write-response cache | `set_current_limits()` | `0..255`; not measured current |
@@ -158,8 +161,7 @@ Dedicated configuration includes `config.set_id()`, `set_device_id()`, `set_tran
 
 Limitations and usage notes:
 
-- **Do not query speed through native `speed.get_blocking()` on V1.3.2 firmware.** The request may set device speed to 0.
-  Unified `get_configured_speeds()` reads only write-response caches; it may be unavailable before the first write, and recovery invalidates the cache.
+- Both speed getters use the protocol query. One tested V1.3.2 unit reset its speed to zero on that request.
 - Unified measured speed, torque, gains, limit compensation, voltage, fault clearing, and enable/disable are unsupported.
 - Speed, current limits, and measured current have no reliably established uniform physical conversion; retain raw values and unit confidence.
 
@@ -279,24 +281,21 @@ L30 also exposes `calibrate()` and native `control.calibrate()`: disable, unlock
 
 ## O30
 
-Explicit `O30Layout::kPythonV25` adds torque-limit and motion-time reads/writes and uses the compact whole-hand protocol for unified vector operations. Default native mounted V36 behavior remains unchanged. See [Python behavior baseline](../guides/python-behavior-baseline.md).
-
-20 joints, standard HOP/CAN FD frames without BRS; default request ID `0x001`.
-The native entry point is `o30::O30`; the SDK's 20-joint vectors map to protocol slots. Do not use the total slot count as vector length.
+O30 exposes 20 joints in a **V25** object shared with the Python SDK. On CAN FD the SDK sends one 25-byte payload without BRS.
+Classic CAN uses five 5-byte ranges and waits for each reply. Slots 1–4 and 15 are zero-filled on writes.
+Thumb rotation and thumb roll are slots 0 and 5. Standard IDs default to right `0x001/0x401` and left `0x002/0x402`.
 
 | Feature | Read (HandDevice) | Set (HandDevice) | Raw range and semantics |
 | --- | --- | --- | --- |
 | Angles | `get_angles()` | `set_angles()` / `set_percent_angles()` | Raw `0..255`; percentage `0..100`, with some axis directions reversed |
 | Measured/configured speed | `get_speeds()` / `get_configured_speeds()`, separate queries | `set_speeds()` | `0..255`; actual values and setpoints are distinct |
-| Configured acceleration | `get_configured_accelerations()`, query | `set_accelerations()` | `0..255`; physical conversion unconfirmed |
-| Measured current/current limit | `get_currents()` / `get_current_limits()`, separate queries | `set_current_limits()` | `0..255`; MI `0x05` actual values and setpoints |
-| Actual torque | `get_torques()` | Torque-target writes unsupported | `0..255`; not directly N·m |
-| Stall time/threshold/hold current | Corresponding `get_stall_*()`, queries | Corresponding `set_stall_*()` | `0..255`; physical units unconfirmed; do not apply Classic-model conversions |
-| Temperature/voltage | `get_temperatures()` / `get_voltages()` | No unified setter | Raw `0..255`; physical units unconfirmed |
-| Faults | `get_faults()` | Fault clearing unsupported | Per-joint bitmasks |
+| Measured current/current limit | `get_currents()` / `get_current_limits()`, separate queries | `set_current_limits()` | `0..255`; MI `0x04` actual values and setpoints |
+| Stall time / hold current | Corresponding `get_stall_*()`, queries | Corresponding `set_stall_*()` | `0..255`; physical units unconfirmed; do not apply Classic-model conversions |
+| Temperature | `get_temperatures()` | No unified setter | Raw `0..255`; physical units unconfirmed |
+| Faults | `get_faults()` | `clear_faults()`, `force_set_angles()` on verified HOP 0.0.4 | Per-joint bitmasks |
 | Tactile data | `get_force()` / selected-field reads | — | Runtime sensor descriptors determine fields, shapes, encodings, and units |
 
-The unified API provides no O30 gains, limit compensation, enable/disable, or parameter saving.
+The unified `save_parameters()` waits for confirmation. Gains, torque limits, motion time, stall thresholds and enable/disable are outside the O30 unified profile.
 The following Managers provide model-specific features:
 
 | Feature | Model API | Conditions and limitations |
@@ -304,9 +303,8 @@ The following Managers provide model-specific features:
 | Configuration and communication addresses | `config.get()`, `set_standard_id()`, `set_extended_id()`, `set_control_mode()` | Client follows a successfully written standard ID; lost ACK leaves the address uncertain |
 | LED/buzzer | `config.set_led()` / `set_buzzer()` | Configure according to device firmware semantics |
 | Restore and Flash saving | `config.restore_config(true)`, `restore_all(true)`, `save_to_flash(true)` | Explicit confirmation required; unified `save_parameters()` is not a substitute |
-| PID configuration | `pid.get()` / `pid.set()` | Select gains through `PidTerm`; raw values do not have L6 gain semantics |
 | Presets | `preset.get()`, `set_non_trigger()`, `set_raw()` | Indices `1..5`; distinguish non-trigger fields from complete preset writes |
-| Joint mapping | `mapping.get_map()`, `set_map()`, `get_length_and_enable()`, `set_length_and_enable()` | Protocol-slot configuration, not SDK percentage mapping; current firmware does not answer `get_map()` |
+| Joint mapping | `mapping.get_length_and_enable()`, `set_length_and_enable()` | Protocol-slot configuration, not SDK percentage mapping |
 | Sensor descriptions/data | `sensor.select()`, `get_info()`, `read_channel()`, `read_data()`, `read_all_data()` | Decode by sensor descriptor; retain metadata and raw data |
 | Units and ranges | `unit.query()` / `get_range()` | Query the target MI's interpretation; do not assume fixed physical units for every value |
 | Communication error history | `comm_error.get_latest_index()` / `get_history()` | Error history is not an immediate ACK for other transactions |
@@ -320,7 +318,39 @@ Limitations and usage notes:
 - Tactile fields depend on sensor descriptors; declared `supported=nullopt` means not yet observed, not `true`.
   `get_normal_force_resultant()` requires valid five-finger `fns`; arbitrary sensor configurations may not satisfy that requirement.
 - Common-API hardware acceptance does not guarantee mechanical positioning on every joint; reports retain deviations/inconsistencies on joints 4, 8, and 19.
-- Flash saving, factory restore, PID, and engineering-field writes are outside current common-feature hardware acceptance.
+- Flash saving, factory restore and engineering-field writes are outside current common-feature hardware acceptance.
+
+## Unified runtime and RS485
+
+The pure C++ `HandDevice` uses the shared SDK policy by default.
+An empty polling plan sends no periodic requests; specify the desired channels explicitly. Supported confirmed
+save operations wait for a device response. Existing model-specific Managers are unaffected.
+
+With `linkerbot::modbus` enabled, L6, O6, and L20 can connect via RS485 using the pure C++ `HandDevice`.
+Explicitly selecting the `rs485` discovery backend probes only identity registers. When `slave_ids` is empty,
+it tries 1, 39, and 40 first, then the remaining unicast addresses through 247 within the total time budget.
+Allow more time for silent units or multiple ports. Create a `HandDevice` from a discovered candidate,
+or specify the port, unit, and `HandDeviceConfig::rs485` directly when the address is known.
+
+```cpp
+#include <chrono>
+#include <linkerbot/hand/discovery.hpp>
+
+int main() {
+    linkerbot::hand::DiscoveryConfig config;
+    config.backends = {"rs485"};
+    // Use the corresponding COM port on Windows.
+    config.rs485.ports = {"/dev/ttyUSB0"};
+    config.total_timeout = std::chrono::minutes(3);
+    auto report = linkerbot::hand::discover_hands(config);
+    auto hand = report.require_one().create_hand_device();
+    hand->open();
+    hand->close();
+}
+```
+
+The C++ RTU session records a sent write without an ACK as failed and does not replay it. Call `recover()`
+explicitly if the line session is faulted. Full RS485 fault words are available in `FaultSample::raw_registers`.
 
 ## Confirming capabilities at runtime
 
@@ -343,7 +373,7 @@ int main() {
     const auto caps = declared_capabilities(config);
 
     std::cout << "joints=" << caps.joints.size() << '\n';
-    std::cout << "read torque=" << caps.supports(TelemetrySemantic::kTorques) << '\n';
+    std::cout << "read current=" << caps.supports(TelemetrySemantic::kCurrents) << '\n';
     std::cout << "write current limit=" << caps.supports(CommandSemantic::kCurrentLimits) << '\n';
     if (const auto *speed = caps.telemetry_channel(TelemetrySemantic::kConfiguredSpeeds)) {
         std::cout << "speed can_query=" << speed->can_query << '\n';
@@ -353,8 +383,7 @@ int main() {
 }
 ```
 
-Here, O30 supports actual-torque reads and current-limit writes, but not torque-target writes or unified parameter saving;
-see the O30 Manager table for native Flash-saving support.
+O30 supports measured current, current limits, and confirmed parameter saving.
 Build and link as described in the [API guide](../guides/usage.md).
 
 Capability fields to inspect include:
@@ -381,7 +410,7 @@ original per-model reports are in the source repository at `docs/hardware-accept
 | --- | --- | --- |
 | L6 Classic | `V2.4.5` | Common reads, angles, speed/current limits, and recovery have hardware records; advanced gains, torque output, and persistence are outside this acceptance scope |
 | L6 HOP CAN FD (optional) | No hardware acceptance record yet | Offline protocol vectors and FakeTransport do not establish device integration or motion passes |
-| O6 Classic | `V1.3.2` | Hardware records cover common APIs and recovery. The native speed query can change the configured speed |
+| O6 Classic | `V1.3.2` | Hardware records cover common APIs and recovery. The tested unit reset its speed on the speed query |
 | O6 HOP 0.0.4 | `5.0.1` | Common CAN FD APIs and single-joint movement with restoration passed on a right hand. See the [O6 HOP hardware record](../../hardware-acceptance/o6/report.md#o6-hop-2026-11-25) for FD-to-CAN 2.0 switching and Classic frame coverage |
 | L20 Lite | `V4.6.10` | Common APIs, caches, and recovery have hardware records; scalar tactile fields unsupported; joint 7/8 motion issues retained |
 | L20 | `V3.0.6` | Common APIs and recovery have hardware records; speed/current-limit writes verify sending only, without configuration readback; intermittent faults retained |

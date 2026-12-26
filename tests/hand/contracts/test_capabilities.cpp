@@ -26,8 +26,8 @@
 using namespace linkerbot::hand;
 
 namespace {
-    constexpr std::array<Model, 6> kModels = {Model::kL6,  Model::kO6,  Model::kL20Lite,
-                                              Model::kL20, Model::kL30, Model::kO30};
+    constexpr std::array<Model, 7> kModels = {Model::kL6,  Model::kO6,  Model::kL20Lite, Model::kL20,
+                                              Model::kL30, Model::kO30, Model::kA30};
 
     std::vector<std::string_view> expected_joint_names(Model model) {
         switch (model) {
@@ -45,6 +45,10 @@ namespace {
             return {"thumb_root", "thumb_tip",   "thumb_abd",  "thumb_rotation", "ring_abd",  "ring_tip",
                     "ring_root",  "middle_root", "middle_tip", "pinky_root",     "pinky_tip", "pinky_abd",
                     "middle_abd", "index_abd",   "index_root", "index_tip",      "wrist"};
+        case Model::kA30:
+            return {"thumb_roll", "thumb_yaw",  "index_yaw", "middle_yaw", "ring_yaw",   "pinky_yaw", "thumb_cmc",
+                    "index_mcp",  "middle_mcp", "ring_mcp",  "pinky_mcp",  "thumb_mcp",  "index_pip", "middle_pip",
+                    "ring_pip",   "pinky_pip",  "thumb_ip",  "index_dip",  "middle_dip", "ring_dip",  "pinky_dip"};
         case Model::kO30:
             return {"thumb_rotation", "thumb_roll",  "index_abd",    "middle_abd",   "ring_abd",
                     "pinky_abd",      "thumb_root1", "index_root1",  "middle_root1", "ring_root1",
@@ -387,8 +391,8 @@ TEST_CASE("capabilities: new operations remain model scoped", "[comm][capabiliti
         REQUIRE(profile.operations.acknowledged(DeviceOperation::kCalibrate) == (model == Model::kL30));
         REQUIRE(profile.supports(DeviceOperation::kSaveParametersConfirmed) ==
                 (model == Model::kL6 || model == Model::kO6));
-        REQUIRE_FALSE(profile.supports(CommandSemantic::kTorqueLimits));
-        REQUIRE_FALSE(profile.supports(CommandSemantic::kMotionTimes));
+        REQUIRE(profile.supports(CommandSemantic::kTorqueLimits) == (model == Model::kA30));
+        REQUIRE(profile.supports(CommandSemantic::kMotionTimes) == (model == Model::kA30));
     }
 }
 
@@ -404,7 +408,7 @@ TEST_CASE("capabilities: current and torque semantics remain independent", "[cap
     REQUIRE(l6.supports(TelemetrySemantic::kTorques));
 
     const auto &o30 = declared_capabilities(Model::kO30);
-    REQUIRE(o30.supports(TelemetrySemantic::kTorques));
+    REQUIRE_FALSE(o30.supports(TelemetrySemantic::kTorques));
 
     for (const auto model : {Model::kO6, Model::kL20Lite, Model::kL20, Model::kL30}) {
         const auto &profile = declared_capabilities(model);

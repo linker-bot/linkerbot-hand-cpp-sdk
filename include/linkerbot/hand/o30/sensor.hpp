@@ -40,6 +40,8 @@ namespace linkerbot::hand::o30 {
     };
 
     struct SensorData {
+        // Only a single-sensor read fills these two members. A five-finger
+        // round owns its metadata and bytes exclusively in sensors.
         SensorInfo info;
         std::vector<uint8_t> payload;
         std::chrono::steady_clock::time_point timestamp;

@@ -1,4 +1,4 @@
-#include "../../../src/hand/unified/detail/python_identity.hpp"
+#include "../../../src/hand/identity/classic_serial.hpp"
 #include "../../../src/hand/unified/detail/python_response_boundary.hpp"
 #include "../../../src/hand/unified/detail/python_transactions.hpp"
 #include <catch2/catch_test_macros.hpp>
@@ -59,7 +59,7 @@ TEST_CASE("Python protocol windows distinguish reads configuration writes and op
 
 TEST_CASE("Python serial assembly accepts terminated short codes and rejects conflicting fragments",
           "[comm][python-phase2]") {
-    auto consume = unified_detail::python_serial(0x28, Model::kL6);
+    auto consume = identity_probe::classic_serial(0x28, Model::kL6);
     linkerbot::can::Message first{};
     first.id = 0x28;
     first.dlc = 8;

@@ -93,13 +93,8 @@ TEST_CASE("comm: L20lite full tactile replies cannot hide a failed final send", 
 TEST_CASE("comm: L20lite polling fault remains isolated to its source", "[comm][l20lite][runtime-migration]") {
     auto fake = std::make_unique<FakeTransport>();
     auto *raw = fake.get();
-    std::promise<void> speed_seen;
-    std::atomic<bool> once{false};
-    raw->on_request(0x28, [&](const Message &m) {
+    raw->on_request(0x28, [](const Message &m) {
         if (m.data[0] == 5 || m.data[0] == 6) {
-            if (!once.exchange(true)) {
-                speed_seen.set_value();
-            }
             auto reply = m;
             reply.dlc = 6;
             return std::vector<Message>{reply};
@@ -107,17 +102,7 @@ TEST_CASE("comm: L20lite polling fault remains isolated to its source", "[comm][
         return std::vector<Message>{};
     });
     l20lite::L20lite hand(l20lite::Side::kLeft, std::move(fake), "fake", test_util::unique_mapping_path());
-    // A stopped manager causes only its polling task to fail.
-    hand.current.stop();
-    hand.start_polling({l20lite::SensorSource::kCurrent, l20lite::SensorSource::kSpeed}, 10ms);
-    REQUIRE(hand.wait_for_polling_fault(500ms));
-    REQUIRE(speed_seen.get_future().wait_for(500ms) == std::future_status::ready);
-    REQUIRE(hand.runtime_health().state == runtime::DeviceState::ready);
-    REQUIRE(hand.last_polling_error().has_value());
-    hand.stop_polling();
-    hand.start_polling({l20lite::SensorSource::kSpeed}, 100ms);
-    REQUIRE_FALSE(hand.polling_faulted());
-    hand.stop_polling();
+    classic_regression::polling_fault_isolated<l20lite::SensorSource>(hand);
 }
 
 TEST_CASE("comm: L20Lite tip force and config queues share deadlines and stop cancels active calls",

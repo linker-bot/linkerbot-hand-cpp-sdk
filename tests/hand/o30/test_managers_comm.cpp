@@ -11,18 +11,15 @@
 #include <linkerbot/hand/o30/fault.hpp>
 #include <linkerbot/hand/o30/joints.hpp>
 #include <linkerbot/hand/o30/o30.hpp>
-#include <linkerbot/hand/o30/pid.hpp>
 #include <linkerbot/hand/o30/protocol.hpp>
 
 #include "hand/o30/comm_helpers.hpp"
 
 using linkerbot::hand::o30::kJointCount;
-using linkerbot::hand::o30::PidTerm;
 using linkerbot::hand::o30::protocol::kEnableOn;
 using linkerbot::hand::o30::protocol::kMiAcceleration;
 using linkerbot::hand::o30::protocol::kMiCurrent;
 using linkerbot::hand::o30::protocol::kMiFaultV003;
-using linkerbot::hand::o30::protocol::kMiPositionPidP;
 using linkerbot::hand::o30::protocol::kMiSpeed;
 using linkerbot::hand::o30::protocol::kMiStallHoldCurrent;
 using linkerbot::hand::o30::protocol::kMiStallThreshold;
@@ -34,7 +31,7 @@ using linkerbot::hand::o30::protocol::kMiVoltage;
 namespace {
     constexpr auto kTimeout = o30_comm::kTimeout;
 
-    std::vector<uint8_t> expect_full_read(uint8_t mi) { return {mi, 0x00, 0x24}; }
+    std::vector<uint8_t> expect_full_read(uint8_t mi) { return {mi, 0x00, 25}; }
 } // namespace
 
 // FakeTransport 运行时对象：全量读投影 20 关节，全量写只碰装配槽。
@@ -105,11 +102,11 @@ TEST_CASE("comm: O30 actual torque keeps valid snapshots on read failure", "[com
     REQUIRE(data.timestamp.time_since_epoch().count() > 0);
     REQUIRE(test_support::require_value(h.hand->torque.get_snapshot()).torques == data.torques);
     REQUIRE(test_support::require_value(h.hand->get_snapshot().torque).torques == data.torques);
-    REQUIRE(o30_comm::last_payload(h.transport) == std::vector<uint8_t>{0x06, 0, 36});
+    REQUIRE(o30_comm::last_payload(h.transport) == std::vector<uint8_t>{0x06, 0, 25});
 
     h.transport->on_request(1, [](const auto &) {
         return std::vector<linkerbot::can::Message>{
-            o30_comm::hop_reply(0x401, 0x06, false, 0, std::vector<uint8_t>(35, 0))};
+            o30_comm::hop_reply(0x401, 0x06, false, 0, std::vector<uint8_t>(24, 0))};
     });
     REQUIRE_THROWS_AS(h.hand->torque.get_torques(kTimeout), linkerbot::hand::o30::protocol::ProtocolError);
     REQUIRE(test_support::require_value(h.hand->torque.get_snapshot()).torques == data.torques);
@@ -117,23 +114,23 @@ TEST_CASE("comm: O30 actual torque keeps valid snapshots on read failure", "[com
     REQUIRE(test_support::require_value(h.hand->get_snapshot().torque).torques == data.torques);
 }
 
-// set_all 类写入都走三段装配槽。
+// set_all 类写入使用完整 V25 对象。
 TEST_CASE("comm: full runtime writes touch only physical joint slots", "[comm][o30][managers]") {
     auto h = o30_comm::make_hand();
     h.hand->speed.set_all(10, kTimeout);
     h.hand->acceleration.set_all(20, kTimeout);
     h.hand->current.set_all_current_limits(30, kTimeout);
 
-    REQUIRE(h.hop->writes.size() == 9);
+    REQUIRE(h.hop->writes.size() == 3);
     const std::array<uint8_t, 3> mis{kMiSpeed, kMiAcceleration, kMiCurrent};
     for (size_t group = 0; group < mis.size(); ++group) {
-        REQUIRE(h.hop->writes[group * 3].mi == mis[group]);
-        REQUIRE(h.hop->writes[group * 3].si == 0);
-        REQUIRE(h.hop->writes[group * 3 + 1].si == 5);
-        REQUIRE(h.hop->writes[group * 3 + 2].si == 16);
-        REQUIRE(h.hop->writes[group * 3].payload.size() == 1);
-        REQUIRE(h.hop->writes[group * 3 + 1].payload.size() == 10);
-        REQUIRE(h.hop->writes[group * 3 + 2].payload.size() == 9);
+        const auto &write = h.hop->writes[group];
+        REQUIRE(write.mi == mis[group]);
+        REQUIRE(write.si == 0);
+        REQUIRE(write.payload.size() == 25);
+        for (const auto gap : {1, 2, 3, 4, 15}) {
+            REQUIRE(write.payload[gap] == 0);
+        }
     }
 }
 
@@ -141,7 +138,7 @@ TEST_CASE("comm: full runtime writes touch only physical joint slots", "[comm][o
 TEST_CASE("comm: fault data keeps raw bytes without inventing bit meanings", "[comm][o30][managers]") {
     auto h = o30_comm::make_hand();
     auto wire = o30_comm::ramp_slots();
-    wire.assign(36, 0);
+    wire.assign(25, 0);
     wire[5] = 3;
     h.hop->put(kMiFaultV003, wire);
 
@@ -150,20 +147,6 @@ TEST_CASE("comm: fault data keeps raw bytes without inventing bit meanings", "[c
     REQUIRE(data.has_any_fault(1));
     REQUIRE(data.faults[1] == 3);
     REQUIRE_THROWS_AS(data.has_any_fault(kJointCount), std::out_of_range);
-}
-
-// PID 按 36 字节对象读写（固件不是文档里的 72B）。
-TEST_CASE("comm: PID terms are 36-byte objects", "[comm][o30][managers]") {
-    auto h = o30_comm::make_hand();
-    h.hop->put(kMiPositionPidP, o30_comm::ramp_slots());
-
-    const auto data = h.hand->pid.get(PidTerm::kPositionP, kTimeout);
-    REQUIRE(data.values == o30_comm::projected_ramp());
-    REQUIRE(o30_comm::last_payload(h.transport) == std::vector<uint8_t>({kMiPositionPidP, 0x00, 0x24}));
-
-    h.transport->clear_sent();
-    h.hand->pid.set(PidTerm::kPositionP, o30_comm::filled_u8(7), kTimeout);
-    REQUIRE(o30_comm::write_segments(h.hop, kMiPositionPidP).size() == 3);
 }
 
 // 堵转时间 / 阈值 / 维持电流三个 MI。
@@ -180,9 +163,9 @@ TEST_CASE("comm: stall managers use 0x09 0x0A 0x0B", "[comm][o30][managers]") {
     h.hand->stall.set_times(o30_comm::filled_u8(3), kTimeout);
     h.hand->stall.set_thresholds(o30_comm::filled_u8(4), kTimeout);
     h.hand->stall.set_hold_currents(o30_comm::filled_u8(5), kTimeout);
-    REQUIRE(o30_comm::write_segments(h.hop, kMiStallTime).size() == 3);
-    REQUIRE(o30_comm::write_segments(h.hop, kMiStallThreshold).size() == 3);
-    REQUIRE(o30_comm::write_segments(h.hop, kMiStallHoldCurrent).size() == 3);
+    REQUIRE(o30_comm::write_segments(h.hop, kMiStallTime).size() == 1);
+    REQUIRE(o30_comm::write_segments(h.hop, kMiStallThreshold).size() == 1);
+    REQUIRE(o30_comm::write_segments(h.hop, kMiStallHoldCurrent).size() == 1);
 }
 
 // 旧使能接口必须拒绝操作，不能误读写故障对象。
@@ -205,7 +188,7 @@ TEST_CASE("comm: O30 0.0.4 fault MI and current write RTS", "[comm][o30][manager
     REQUIRE(h.transport->sent().back().data[0] == 0x0C);
     h.transport->clear_sent();
     h.hand->current.set_all_current_limits(42, kTimeout);
-    REQUIRE(h.transport->sent().size() == 3);
+    REQUIRE(h.transport->sent().size() == 1);
     for (const auto &frame : h.transport->sent()) {
         REQUIRE(frame.data[0] == 0x84);
     }

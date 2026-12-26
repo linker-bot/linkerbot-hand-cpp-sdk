@@ -8,9 +8,9 @@
 namespace linkerbot::hand::unified_detail {
     namespace {
         using S = TelemetrySemantic;
-        void validate_interval(std::chrono::milliseconds interval) {
+        void validate_interval(std::chrono::microseconds interval) {
             const auto available =
-                std::chrono::duration_cast<std::chrono::milliseconds>(runtime::Deadline::max() - runtime::Clock::now());
+                std::chrono::duration_cast<std::chrono::microseconds>(runtime::Deadline::max() - runtime::Clock::now());
             if (interval.count() <= 0 || interval >= available) {
                 throw PollingPlanError("polling interval must be positive and representable");
             }
@@ -133,12 +133,8 @@ namespace linkerbot::hand::unified_detail {
                 continue;
             }
             const auto semantic = field.query_channel.value_or(S::kForce);
-            const auto found = queries.find(semantic);
-            if (found == queries.end()) {
-                queries.emplace(semantic, PollingChannel{semantic, interval});
-            } else {
-                found->second.interval = std::min(found->second.interval, interval);
-            }
+            merge_force_query(queries, semantic, PollingChannel{semantic, interval},
+                              [](const auto &a, const auto &b) { return a.interval < b.interval; });
         }
         if (strict && default_force && !default_supported) {
             const bool firmware =

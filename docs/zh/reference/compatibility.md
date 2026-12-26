@@ -2,6 +2,13 @@
 
 [English](../../en/reference/compatibility.md) · [文档索引](../README.md)
 
+## 当前 O30 兼容性
+
+O30 仅支持 V25。C++ 调用方应移除 `HandDeviceConfig::o30_layout`，指定左右手；
+Classic CAN 另设 `o30_classic_can = true`，并用新版头文件重新编译。
+用到 V36 的旧 Manager 和 Python 未声明的 O30 统一能力已移除。
+Python 公开导入、方法及安装命令不变；下方实机证据仅适用于记录的版本。
+
 ## 0.3.12 兼容性与调度验证
 
 现有公开 C++ API 和 Native 默认行为保持可用。触觉阶段调度须显式设置

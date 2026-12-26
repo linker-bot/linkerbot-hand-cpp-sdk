@@ -15,7 +15,6 @@ For build instructions, see [Prepare the communication interface](prepare-interf
 
 `interface_name` identifies an interface or connection, not a device CAN address. If you explicitly set `address` for Classic CAN,
 it must match the fixed ID implied by the hand side; `host_address` is only used for L30.
-C++ currently has no O20 model; see [Support status](../tutorials/o20.md).
 
 <a id="socketcan"></a>
 

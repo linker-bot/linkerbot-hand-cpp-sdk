@@ -1,3 +1,4 @@
+#include "hand/support/force_value_assert.hpp"
 #include "hand/support/optional_value.hpp"
 #include <catch2/catch_test_macros.hpp>
 
@@ -9,9 +10,30 @@
 #include <linkerbot/hand/o30/events.hpp>
 #include <linkerbot/hand/o6/events.hpp>
 
+#include "../../../src/hand/unified/detail/event_stream.hpp"
 #include "../../../src/hand/unified/detail/model_adapters.hpp"
 
 using namespace linkerbot::hand;
+
+TEST_CASE("RS485 stall hold torque is available as a sample and a single event per reply",
+          "[comm][device][snapshot][rs485]") {
+    HandSnapshot snapshot;
+    auto &torque = snapshot.stall_hold_torques.emplace();
+    torque.meta.valid = true;
+    torque.meta.collected_at = std::chrono::steady_clock::now();
+    torque.raw = {80, 81, 82, 83, 84, 85};
+    constexpr auto channel = TelemetrySemantic::kStallHoldTorques;
+    auto events = std::make_shared<linkerbot::EventQueue<HandEvent>>(4);
+    std::map<TelemetrySemantic, std::chrono::steady_clock::time_point> seen;
+    unified_detail::publish_snapshot_events(snapshot, events, seen);
+    unified_detail::publish_snapshot_events(snapshot, events, seen);
+    events->close();
+    const auto event = test_support::require_value(events->pop());
+    REQUIRE(event.semantic == channel);
+    REQUIRE(std::get<StallHoldTorqueSample>(event.sample).raw == torque.raw);
+    REQUIRE_FALSE(events->pop());
+    REQUIRE(std::get<StallHoldTorqueSample>(unified_detail::telemetry_sample(snapshot, channel)).raw == torque.raw);
+}
 
 TEST_CASE("L30 configured speed snapshots preserve command origin and freshness",
           "[comm][device][snapshot][configured-speed]") {
@@ -110,87 +132,11 @@ TEST_CASE("unified snapshot exposes normal force resultants", "[comm][device][sn
     const auto snapshot = unified_detail::unified_snapshot(source, Model::kL20Lite, HandSide::kLeft,
                                                            declared_capabilities(Model::kL20Lite, HandSide::kLeft));
 
-    REQUIRE(snapshot.normal_force_resultant.has_value());
-    REQUIRE(test_support::require_value(snapshot.normal_force_resultant).raw ==
-            std::vector<double>{1.0, 2.0, 3.0, 4.0, 5.0});
-    const HandEventPayload payload = test_support::require_value(snapshot.normal_force_resultant);
-    REQUIRE(std::holds_alternative<NormalForceResultantSample>(payload));
-}
-
-TEST_CASE("unified snapshot projects O30 voltage motion and stall channels", "[comm][device][snapshot]") {
-    const auto now = std::chrono::steady_clock::now();
-    o30::Snapshot source{};
-    source.timestamp = now;
-
-    o30::SpeedData speed{};
-    speed.speeds.fill(11);
-    speed.timestamp = now;
-    source.speed = speed;
-
-    o30::AccelerationData acceleration{};
-    acceleration.accelerations.fill(12);
-    acceleration.timestamp = now;
-    source.acceleration = acceleration;
-
-    o30::VoltageData voltage{};
-    voltage.voltages.fill(13);
-    voltage.timestamp = now;
-    source.voltage = voltage;
-
-    o30::StallTimeData stall_time{};
-    stall_time.times.fill(15);
-    stall_time.timestamp = now;
-    source.stall_time = stall_time;
-
-    o30::StallThresholdData threshold{};
-    threshold.thresholds.fill(16);
-    threshold.timestamp = now;
-    source.stall_threshold = threshold;
-
-    o30::StallHoldCurrentData hold{};
-    hold.currents.fill(17);
-    hold.timestamp = now;
-    source.stall_hold_current = hold;
-
-    const auto snapshot =
-        unified_detail::unified_snapshot(source, Model::kO30, HandSide::kUnknown, declared_capabilities(Model::kO30));
-
-    REQUIRE(test_support::require_value(snapshot.measured_speeds).raw.front() == 11.0);
-    REQUIRE(test_support::require_value(snapshot.configured_accelerations).raw.front() == 12.0);
-    REQUIRE(test_support::require_value(snapshot.voltages).raw.front() == 13.0);
-    REQUIRE(test_support::require_value(snapshot.stall_detection_times).raw.front() == 15.0);
-    REQUIRE(test_support::require_value(snapshot.stall_thresholds).raw.front() == 16.0);
-    REQUIRE(test_support::require_value(snapshot.stall_hold_currents).raw.front() == 17.0);
-    REQUIRE(snapshot.joints.front().voltage_raw == 13.0);
-    REQUIRE(snapshot.joints.front().stall_hold_current_raw == 17.0);
-
-    source.speed->kind = o30::ValueKind::kSetpoint;
-    const auto configured =
-        unified_detail::unified_snapshot(source, Model::kO30, HandSide::kUnknown, declared_capabilities(Model::kO30));
-    REQUIRE_FALSE(configured.measured_speeds.has_value());
-    REQUIRE(test_support::require_value(configured.configured_speeds).raw.front() == 11.0);
-}
-
-TEST_CASE("O30 tactile snapshot projects scalar normal force resultants", "[comm][device][snapshot][o30-force]") {
-    const auto now = std::chrono::steady_clock::now();
-    o30::Snapshot source{};
-    source.timestamp = now;
-    o30::SensorData sensors{};
-    sensors.timestamp = now;
-    for (uint8_t index = 1; index <= 5; ++index) {
-        o30::SensorInfo info{};
-        info.type = "TACTILE";
-        info.unit = "N";
-        info.selected = index;
-        info.total_length = 1;
-        info.descriptor = "FnS_U8_1";
-        info.timestamp = now;
-        sensors.sensors.push_back({info, {index}, now});
+    const auto force = test_support::require_value(snapshot.force);
+    const auto *fns = force.field("fns");
+    REQUIRE(fns != nullptr);
+    REQUIRE(fns->raw.size() == 5);
+    for (size_t i = 0; i < 5; ++i) {
+        REQUIRE(linkerbot::hand::force_test_support::force_values_equal(fns->raw[i], {static_cast<double>(i + 1)}));
     }
-    source.force_sensor = sensors;
-    const auto snapshot = unified_detail::unified_snapshot(source, Model::kO30, HandSide::kRight,
-                                                           declared_capabilities(Model::kO30, HandSide::kRight));
-    REQUIRE(snapshot.force.has_value());
-    REQUIRE(snapshot.normal_force_resultant.has_value());
-    REQUIRE(test_support::require_value(snapshot.normal_force_resultant).raw == std::vector<double>{1, 2, 3, 4, 5});
 }

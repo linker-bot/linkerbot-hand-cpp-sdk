@@ -1,6 +1,9 @@
+#include "hand/support/force_value_assert.hpp"
 #include "hand/support/optional_value.hpp"
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <numeric>
 
 #include <algorithm>
 #include <array>
@@ -79,8 +82,12 @@ namespace {
 
     [[nodiscard]] HandDeviceConfig config_for(Model model) {
         HandDeviceConfig config;
+        config.runtime_behavior = RuntimeBehavior::kNative;
         config.model = model;
-        config.side = model == Model::kL30 || model == Model::kO30 ? HandSide::kUnknown : HandSide::kLeft;
+        config.side = model == Model::kL30 ? HandSide::kUnknown : HandSide::kLeft;
+        if (model == Model::kO30) {
+            config.address = 1;
+        }
         config.interface_name = "fake0";
         return config;
     }
@@ -332,17 +339,16 @@ namespace {
             }
             return;
         case Model::kO30: {
-            REQUIRE(frames.size() == 3);
-            size_t joint = 0;
-            for (const auto &frame : frames) {
-                const auto length = frame.data[2];
-                for (size_t index = 0; index < length; ++index) {
-                    REQUIRE(frame.data[index + 3] == expected[joint++]);
-                }
+            REQUIRE(frames.size() == 1);
+            REQUIRE(frames[0].data[2] == 25);
+            constexpr std::array<size_t, 20> slots{0,  5,  6,  7,  8,  9,  10, 11, 12, 13,
+                                                   14, 16, 17, 18, 19, 20, 21, 22, 23, 24};
+            for (size_t joint = 0; joint < slots.size(); ++joint) {
+                REQUIRE(frames[0].data[3 + slots[joint]] == expected[joint]);
             }
-            REQUIRE(joint == expected.size());
             return;
         }
+
         case Model::kUnknown:
             FAIL("unknown model in HandDevice test");
         }
@@ -410,24 +416,19 @@ namespace {
             }
             return;
         case Model::kO30: {
-            REQUIRE(frames.size() == 3);
-            constexpr std::array<uint8_t, 3> starts{0x00, 0x05, 0x10};
-            constexpr std::array<uint8_t, 3> lengths{1, 10, 9};
-            size_t joints = 0;
-            for (size_t frame = 0; frame < frames.size(); ++frame) {
-                REQUIRE(frames[frame].is_fd);
-                REQUIRE_FALSE(frames[frame].is_extended);
-                REQUIRE(frames[frame].data[0] == linkerbot::hand::o30::protocol::kMiPosition);
-                REQUIRE(frames[frame].data[1] == starts[frame]);
-                REQUIRE(frames[frame].data[2] == lengths[frame]);
-                for (size_t byte = 0; byte < lengths[frame]; ++byte) {
-                    REQUIRE(frames[frame].data[3 + byte] == 0xFF);
-                    ++joints;
-                }
+            REQUIRE(frames.size() == 1);
+            const auto &frame = frames.front();
+            REQUIRE(frame.is_fd);
+            REQUIRE_FALSE(frame.is_extended);
+            REQUIRE(frame.data[0] == 1);
+            REQUIRE(frame.data[1] == 0);
+            REQUIRE(frame.data[2] == 25);
+            for (size_t slot = 0; slot < 25; ++slot) {
+                REQUIRE(frame.data[3 + slot] == ((slot >= 1 && slot <= 4) || slot == 15 ? 0 : 0xFF));
             }
-            REQUIRE(joints == 20);
             return;
         }
+
         case Model::kUnknown:
             FAIL("unknown model in HandDevice test");
         }
@@ -495,7 +496,7 @@ TEST_CASE("HandDevice selects every backend and has idempotent lifecycle", "[com
             REQUIRE(verified.has_value());
             REQUIRE(capabilities.model == test_support::require_value(verified).model);
             REQUIRE(capabilities.side == test_support::require_value(verified).side);
-            if (model == Model::kL30 || model == Model::kO30) {
+            if (model == Model::kL30) {
                 REQUIRE(declared.side == HandSide::kUnknown);
                 REQUIRE(capabilities.side == HandSide::kLeft);
             }
@@ -533,10 +534,9 @@ TEST_CASE("HandDevice selects every backend and has idempotent lifecycle", "[com
                 break;
             case Model::kO30:
                 REQUIRE(initialized.stall_detection_times.has_value());
-                REQUIRE(initialized.stall_thresholds.has_value());
+                REQUIRE_FALSE(initialized.stall_thresholds.has_value());
                 REQUIRE(initialized.stall_hold_currents.has_value());
                 REQUIRE(test_support::require_value(initialized.stall_detection_times).meta.valid);
-                REQUIRE(test_support::require_value(initialized.stall_thresholds).meta.valid);
                 REQUIRE(test_support::require_value(initialized.stall_hold_currents).meta.valid);
                 break;
             case Model::kUnknown:
@@ -792,7 +792,7 @@ TEST_CASE("HandDevice preserves protocol raw values across legacy Manager units"
     }
 }
 
-TEST_CASE("HandDevice exposes O30 Manager telemetry through typed getters", "[comm][device][readings]") {
+TEST_CASE("HandDevice exposes O30 V25 telemetry through typed getters", "[comm][device][readings]") {
     FakeTransport *transport = nullptr;
     std::shared_ptr<o30_comm::HopEndpoint> hop;
     HandDevice device(config_for(Model::kO30), [&] {
@@ -806,15 +806,15 @@ TEST_CASE("HandDevice exposes O30 Manager telemetry through typed getters", "[co
     constexpr auto timeout = std::chrono::milliseconds{500};
     REQUIRE(device.get_speeds(timeout).raw.size() == 20);
     REQUIRE(device.get_configured_speeds(timeout).raw.size() == 20);
-    REQUIRE(device.get_configured_accelerations(timeout).raw.size() == 20);
+    REQUIRE_THROWS_AS(device.get_configured_accelerations(timeout), UnsupportedOperationError);
     REQUIRE(device.get_currents(timeout).raw.size() == 20);
     REQUIRE(device.get_current_limits(timeout).raw.size() == 20);
-    REQUIRE(device.get_torques(timeout).raw.size() == 20);
+    REQUIRE_THROWS_AS(device.get_torques(timeout), UnsupportedOperationError);
     REQUIRE(device.get_temperatures(timeout).raw.size() == 20);
-    REQUIRE(device.get_voltages(timeout).raw.size() == 20);
+    REQUIRE_THROWS_AS(device.get_voltages(timeout), UnsupportedOperationError);
     REQUIRE(device.get_faults(timeout).raw.size() == 20);
     REQUIRE(device.get_stall_detection_times(timeout).raw.size() == 20);
-    REQUIRE(device.get_stall_thresholds(timeout).raw.size() == 20);
+    REQUIRE_THROWS_AS(device.get_stall_thresholds(timeout), UnsupportedOperationError);
     REQUIRE(device.get_stall_hold_currents(timeout).raw.size() == 20);
     device.close();
 }
@@ -1232,6 +1232,41 @@ TEST_CASE("HandDevice L20Lite stall reads use complete acknowledged write cache"
             test_support::require_value(snapshot.stall_detection_times).meta.collected_at);
 }
 
+TEST_CASE("The default facade does not poll an empty plan and requires the persistence ACK",
+          "[comm][device][sdk-parity]") {
+    HandDeviceConfig config;
+    config.model = Model::kL6;
+    config.side = HandSide::kLeft;
+    FakeTransport *transport = nullptr;
+    std::shared_ptr<o30_comm::HopEndpoint> hop;
+    HandDevice device(config, [&] {
+        auto wire = std::make_unique<FakeTransport>();
+        transport = wire.get();
+        install_fake_device(Model::kL6, transport, hop);
+        return wire;
+    });
+    device.open();
+    transport->clear_sent();
+    device.start_polling();
+    CHECK_FALSE(device.get_health().polling_active);
+    CHECK(device.get_capabilities().operations.acknowledged(DeviceOperation::kSaveParameters));
+    transport->on_request(0x28, [](const Message &) { return std::vector<Message>{}; });
+    auto persistence = device.save_parameters();
+    REQUIRE(wait_until([&] { return persistence.stage() == CommandStage::kDispatched; }));
+    CHECK_FALSE(persistence.done());
+    Message ack{};
+    ack.id = 0x28;
+    ack.dlc = 2;
+    ack.data[0] = 0xcf;
+    ack.data[1] = 1;
+    transport->inject(ack);
+    REQUIRE(persistence.wait_for(std::chrono::milliseconds{200}));
+    CHECK(persistence.stage() == CommandStage::kAcknowledged);
+    const auto frames = transport->sent();
+    REQUIRE(frames.size() == 1);
+    CHECK(frames[0].data[0] == 0xcf);
+}
+
 TEST_CASE("HandDevice polling populates snapshots and shuts down safely", "[comm][device]") {
     for (const auto model : kModels) {
         DYNAMIC_SECTION("model " << static_cast<int>(model)) {
@@ -1328,8 +1363,8 @@ TEST_CASE("HandDevice verifies and caches identity for every model", "[comm][dev
                 REQUIRE(identity.device_uid == std::optional<std::string>{"DEVICE-UID-O30"});
                 REQUIRE(identity.protocol_name == std::optional<std::string>{"HOP"});
                 REQUIRE(identity.protocol_version == std::optional<std::string>{"0.0.3"});
-                REQUIRE_FALSE(identity.serial_number.has_value());
-                REQUIRE_FALSE(identity.address.has_value());
+                REQUIRE(identity.serial_number == identity.device_uid);
+                REQUIRE(identity.address == 1);
             } else {
                 REQUIRE(identity.serial_number == std::optional<std::string>{"123"});
                 REQUIRE(identity.address.has_value());
@@ -1730,7 +1765,7 @@ TEST_CASE("HandDevice preserves current and torque telemetry semantics", "[comm]
         device.stop_polling();
     }
 
-    SECTION("O30 preserves measured torque and configured current limits") {
+    SECTION("O30 preserves measured current and configured current limits") {
         FakeTransport *transport = nullptr;
         std::shared_ptr<o30_comm::HopEndpoint> hop;
         HandDevice device(config_for(Model::kO30), [&] {
@@ -1742,18 +1777,18 @@ TEST_CASE("HandDevice preserves current and torque telemetry semantics", "[comm]
         device.open();
         device.start_polling({
             {TelemetrySemantic::kCurrentLimits, std::chrono::milliseconds{10}},
-            {TelemetrySemantic::kTorques, std::chrono::milliseconds{13}},
+            {TelemetrySemantic::kCurrents, std::chrono::milliseconds{13}},
         });
         REQUIRE(wait_until([&device] {
             const auto snapshot = device.get_snapshot();
-            return snapshot.current_limits && snapshot.torques;
+            return snapshot.current_limits && snapshot.currents;
         }));
         const auto snapshot = device.get_snapshot();
         REQUIRE(test_support::require_value(snapshot.current_limits).meta.origin ==
                 TelemetryValueOrigin::kDeviceConfigured);
-        REQUIRE(test_support::require_value(snapshot.torques).meta.origin == TelemetryValueOrigin::kDeviceMeasured);
+        REQUIRE(test_support::require_value(snapshot.currents).meta.origin == TelemetryValueOrigin::kDeviceMeasured);
         REQUIRE(test_support::require_value(snapshot.current_limits).raw.size() == 20);
-        REQUIRE(test_support::require_value(snapshot.torques).raw.size() == 20);
+        REQUIRE(test_support::require_value(snapshot.currents).raw.size() == 20);
         device.stop_polling();
     }
 }
@@ -1798,32 +1833,33 @@ TEST_CASE("HandDevice common event stream publishes cached telemetry", "[comm][d
         return next;
     });
     device.open();
-    device.start_polling({
-        {TelemetrySemantic::kAngles, std::chrono::milliseconds{10}},
-        {TelemetrySemantic::kCurrents, std::chrono::milliseconds{10}},
-    });
-    REQUIRE(wait_until([&device] {
-        const auto snapshot = device.get_snapshot();
-        return snapshot.angles && snapshot.currents;
-    }));
-    device.stop_polling();
+    // Capture each update independently: a snapshot revision is not a channel sequence.
+    REQUIRE(device.get_snapshot().angles.has_value());
+    const auto angles = device.get_angles(std::chrono::milliseconds{500});
+    REQUIRE(test_support::require_value(device.get_snapshot().angles).meta.sequence == angles.meta.sequence);
+    REQUIRE(device.get_currents(std::chrono::milliseconds{500}).meta.valid);
+    const auto snapshot = device.get_snapshot();
+    REQUIRE((snapshot.angles && snapshot.currents));
 
     const auto sent_before_stream = transport->sent().size();
     const auto stream = device.stream_handle(8);
     const auto event = stream->pop();
     REQUIRE(event.has_value());
-    REQUIRE((test_support::require_value(event).semantic == TelemetrySemantic::kAngles ||
-             event->semantic == TelemetrySemantic::kCurrents));
-    const auto snapshot = device.get_snapshot();
+    const auto published = test_support::require_value(event);
+    REQUIRE((published.semantic == TelemetrySemantic::kAngles || published.semantic == TelemetrySemantic::kCurrents));
+    const auto cached = published.semantic == TelemetrySemantic::kAngles
+                            ? test_support::require_value(snapshot.angles).meta
+                            : test_support::require_value(snapshot.currents).meta;
     std::visit(
         [&](const auto &sample) {
             REQUIRE(sample.meta.connection_generation == snapshot.connection_generation);
-            REQUIRE(sample.meta.sequence == snapshot.snapshot_sequence);
+            REQUIRE(sample.meta.sequence == cached.sequence);
+            REQUIRE(sample.meta.collected_at == cached.collected_at);
             REQUIRE(sample.meta.age.has_value());
             REQUIRE(sample.meta.valid);
             REQUIRE_FALSE(sample.meta.stale);
         },
-        test_support::require_value(event).sample);
+        published.sample);
     REQUIRE(transport->sent().size() == sent_before_stream);
     device.stop_stream();
     REQUIRE(stream->closed());
@@ -1980,32 +2016,24 @@ TEST_CASE("HandDevice recovery faults when baseline initialization fails", "[com
 TEST_CASE("HandDevice rejects work while recovery reinitializes", "[comm][device][recovery]") {
     auto config = config_for(Model::kL6);
     config.recovery_backoff = std::chrono::milliseconds{0};
-    std::atomic<FakeTransport *> active_transport{nullptr};
-    std::atomic<size_t> factory_calls{0};
+    std::promise<void> reconnecting;
+    std::promise<void> resume;
+    auto gate = resume.get_future();
+    size_t factory_calls = 0;
     HandDevice device(config, [&]() {
-        const auto call = factory_calls.fetch_add(1, std::memory_order_acq_rel) + 1;
         auto next = std::make_unique<FakeTransport>();
-        active_transport.store(next.get(), std::memory_order_release);
         std::shared_ptr<o30_comm::HopEndpoint> unused;
-        install_fake_telemetry(Model::kL6, next.get(), unused);
-        install_classic_identity(next.get(), Model::kL6, "LHL6-1-123-L", 0x28, true,
-                                 call == 1 ? std::chrono::milliseconds{0} : std::chrono::milliseconds{100});
+        install_fake_device(Model::kL6, next.get(), unused);
+        if (++factory_calls == 2) {
+            reconnecting.set_value();
+            gate.wait_for(std::chrono::seconds{2});
+        }
         return std::unique_ptr<linkerbot::can::CANTransport>(std::move(next));
     });
 
     device.open();
-    std::exception_ptr recovery_error;
-    std::thread recovery([&] {
-        try {
-            device.recover();
-        } catch (...) {
-            recovery_error = std::current_exception();
-        }
-    });
-    REQUIRE(wait_until([&] {
-        const auto current = active_transport.load(std::memory_order_acquire);
-        return factory_calls.load(std::memory_order_acquire) == 2 && current && !current->sent().empty();
-    }));
+    auto recovery = std::async(std::launch::async, [&] { device.recover(); });
+    REQUIRE(reconnecting.get_future().wait_for(std::chrono::seconds{2}) == std::future_status::ready);
 
     const auto health = device.get_health();
     REQUIRE(health.lifecycle_state == LifecycleState::kRecovering);
@@ -2017,8 +2045,8 @@ TEST_CASE("HandDevice rejects work while recovery reinitializes", "[comm][device
     REQUIRE_THROWS_AS(completed(device.set_angles(std::vector<int32_t>(6, 50))), DeviceNotReadyError);
     REQUIRE_THROWS_AS(device.start_polling(), DeviceNotReadyError);
 
-    recovery.join();
-    REQUIRE_FALSE(recovery_error);
+    resume.set_value();
+    recovery.get();
     REQUIRE(device.is_open());
     REQUIRE(device.get_health().identity_verified);
     device.close();
@@ -2152,9 +2180,9 @@ TEST_CASE("L20Lite field getters deduplicate native scalar transactions", "[comm
     const auto before = transport->sent().size();
     const auto force = device.get_force({"fns", "fts", "fds", "px", "fts"});
     REQUIRE(transport->sent().size() - before == 4);
-    REQUIRE(force.requested_fields == std::vector<std::string>{"fns", "fts", "fds", "px"});
+    REQUIRE(force.requested_fields() == std::vector<std::string>{"fns", "fts", "fds", "px"});
     REQUIRE(force.fields.size() == 4);
-    REQUIRE(force.field("fns")->raw[0] == std::vector<double>{0});
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(force.field("fns")->raw[0], {0}));
     REQUIRE(force.field("fds")->valid_values[0] == std::vector<bool>{false});
     REQUIRE(force.field("px")->meta.connection_generation == device.get_snapshot().connection_generation);
     REQUIRE(force.field("px")->meta.sequence > 0);
@@ -2174,7 +2202,7 @@ TEST_CASE("L20Lite field getters deduplicate native scalar transactions", "[comm
     REQUIRE(wait_until([&device] {
         const auto snapshot = device.get_snapshot();
         const auto *field = snapshot.force ? snapshot.force->field("px") : nullptr;
-        return field && field->raw[0] == std::vector<double>{42};
+        return field && linkerbot::hand::force_test_support::force_values_equal(field->raw[0], {42});
     }));
     device.stop_polling();
     const auto previous = test_support::require_value(device.get_snapshot().force).field("fns")->meta.collected_at;
@@ -2213,20 +2241,23 @@ TEST_CASE("O30 unified force reads five descriptors once for shared selectors", 
     device.open();
     hop->writes.clear();
     const auto force = device.get_force();
-    REQUIRE(force.requested_fields == std::vector<std::string>{"fn", "fns"});
-    REQUIRE(force.sensors.size() == 5);
+    REQUIRE(force.requested_fields() == std::vector<std::string>{"fn", "fns"});
+    REQUIRE(force.sensor_info.size() == 5);
     REQUIRE(force.field("fns")->raw.size() == 5);
-    REQUIRE(force.field("fns")->raw[0] == std::vector<double>{256});
-    REQUIRE(force.field("fn")->raw[4] == std::vector<double>{0, 9});
-    REQUIRE(hop->writes.size() == 5);
-    for (size_t i = 0; i < 5; ++i) {
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(force.field("fns")->raw[0], {256}));
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(force.field("fn")->raw[4], {0, 9}));
+    // First round discovers five descriptors, then selects five fingers to read.
+    REQUIRE(hop->writes.size() == 10);
+    for (size_t i = 0; i < hop->writes.size(); ++i) {
         REQUIRE(hop->writes[i].si == 0x6E);
-        REQUIRE(hop->writes[i].payload == std::vector<uint8_t>{static_cast<uint8_t>(i + 1)});
+        REQUIRE(hop->writes[i].payload == std::vector<uint8_t>{static_cast<uint8_t>(i % 5 + 1)});
     }
-    REQUIRE(test_support::require_value(device.get_snapshot().force).sensors.size() == 5);
+    REQUIRE(test_support::require_value(device.get_snapshot().force).sensor_info.size() == 5);
     REQUIRE(device.get_capabilities().force_field("fn").supported == true);
     REQUIRE(device.get_capabilities().force_field("ft").supported == false);
+    hop->writes.clear();
     const auto resultant = device.get_normal_force_resultant();
+    REQUIRE(hop->writes.size() == 5);
     REQUIRE(resultant.raw == std::vector<double>(5, 256));
     REQUIRE(resultant.units[0] == "g");
     const auto sent_before_unsupported = transport->sent().size();
@@ -2242,7 +2273,55 @@ TEST_CASE("O30 unified force reads five descriptors once for shared selectors", 
     });
     REQUIRE_THROWS_AS(device.get_force({"fn"}, std::chrono::milliseconds{50}), TimeoutError);
     REQUIRE(test_support::require_value(device.get_snapshot().force).meta.collected_at == previous);
-    REQUIRE(test_support::require_value(device.get_snapshot().force).sensors.size() == 5);
+    REQUIRE(test_support::require_value(device.get_snapshot().force).sensor_info.size() == 5);
+}
+
+TEST_CASE("O30 FD uses shared tactile batching and explicit BRS", "[comm][force-fields][o30-batch]") {
+    const auto batch = GENERATE(false, true);
+    const auto brs = GENERATE(false, true);
+    auto config = config_for(Model::kO30);
+    config.o30_tactile_batch_reads = batch;
+    config.hop_brs = brs;
+    FakeTransport *transport = nullptr;
+    std::shared_ptr<o30_comm::HopEndpoint> hop;
+    HandDevice device(config, [&] {
+        auto next = std::make_unique<FakeTransport>();
+        transport = next.get();
+        install_fake_device(Model::kO30, transport, hop);
+        hop->put_ascii(0x41, 0x61, 8, "0.0.4");
+        std::vector<uint8_t> metadata(0x73, 0);
+        const std::string type = "TSSP_YC", descriptor = "Fn_U8_240;FnS_U8_1";
+        std::copy(type.begin(), type.end(), metadata.begin());
+        metadata[0x2B] = static_cast<uint8_t>(descriptor.size());
+        std::copy(descriptor.begin(), descriptor.end(), metadata.begin() + 0x2C);
+        metadata[0x6C] = 241;
+        hop->put(0x31, metadata);
+        std::vector<uint8_t> data(241, 2);
+        data.back() = 5;
+        hop->put(0x32, data);
+        return next;
+    });
+    device.open();
+    for (const auto &frame : transport->sent()) {
+        REQUIRE(frame.is_fd);
+        REQUIRE(frame.is_brs == brs);
+    }
+    transport->clear_sent();
+    const auto force = device.get_force();
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(force.field("fns")->raw[4], {5}));
+    std::vector<uint8_t> request_sizes;
+    for (const auto &frame : transport->sent()) {
+        REQUIRE(frame.is_fd);
+        REQUIRE(frame.is_brs == brs);
+        if (frame.data[0] == 0x32) {
+            request_sizes.push_back(frame.data[2]);
+        }
+    }
+    REQUIRE(request_sizes.size() == (batch ? 5 : 20));
+    REQUIRE(std::accumulate(request_sizes.begin(), request_sizes.end(), 0) == 5 * 241);
+    if (batch) {
+        REQUIRE(request_sizes == std::vector<uint8_t>(5, 241));
+    }
 }
 
 TEST_CASE("unified configuration ACKs require complete matching write responses", "[comm][device][parity][ack]") {
@@ -3212,11 +3291,11 @@ TEST_CASE("Claimed driver send after deadline cannot complete or publish a comma
     REQUIRE(device.get_configured_speeds().meta.collected_at == previous.meta.collected_at);
 }
 
-TEST_CASE("Sequential HOP writes share one acceptance deadline and final dispatch",
-          "[comm][device][command-receipts]") {
+TEST_CASE("Classic V25 ranges share one acceptance deadline and final dispatch", "[comm][device][command-receipts]") {
     for (const bool expire : {false, true}) {
         DYNAMIC_SECTION("expire second ACK " << expire) {
             auto config = config_for(Model::kO30);
+            config.o30_classic_can = true;
             config.command_timeout = std::chrono::milliseconds{200};
             FakeTransport *transport = nullptr;
             std::shared_ptr<o30_comm::HopEndpoint> hop;
@@ -3224,6 +3303,8 @@ TEST_CASE("Sequential HOP writes share one acceptance deadline and final dispatc
                 auto next = std::make_unique<FakeTransport>();
                 transport = next.get();
                 install_fake_device(Model::kO30, transport, hop);
+                hop->enforce_wire_format = true;
+                hop->reply_is_fd = false;
                 return next;
             });
             device.open();
@@ -3238,7 +3319,7 @@ TEST_CASE("Sequential HOP writes share one acceptance deadline and final dispatc
             }
             const auto first = transport->sent().back();
             transport->inject(o30_comm::hop_reply(hop->response_id(), o30::protocol::kMiSpeed, false, first.data[1],
-                                                  std::vector<uint8_t>(first.data[2], 70)));
+                                                  std::vector<uint8_t>(first.data[2], 70), false));
             REQUIRE(wait_until([&] { return handle.sent_frames() == 2; }));
             REQUIRE(handle.stage() == CommandStage::kAccepted);
             if (expire) {
@@ -3250,21 +3331,18 @@ TEST_CASE("Sequential HOP writes share one acceptance deadline and final dispatc
                 REQUIRE_THROWS_AS(std::rethrow_exception(handle.error()), TimeoutError);
                 REQUIRE(transport->sent().size() == 2);
             } else {
-                const auto second = transport->sent().back();
-                transport->inject(o30_comm::hop_reply(hop->response_id(), o30::protocol::kMiSpeed, false,
-                                                      second.data[1], std::vector<uint8_t>(second.data[2], 70)));
-                REQUIRE(wait_until([&] { return handle.stage() == CommandStage::kDispatched; }));
-                REQUIRE_FALSE(handle.done());
-                REQUIRE(handle.sent_frames() == 3);
-                const auto third = transport->sent().back();
-                transport->inject(o30_comm::hop_reply(hop->response_id(), o30::protocol::kMiSpeed, false, third.data[1],
-                                                      std::vector<uint8_t>(third.data[2], 70)));
+                for (size_t range = 1; range < 5; ++range) {
+                    REQUIRE(wait_until([&] { return handle.sent_frames() == range + 1; }));
+                    const auto frame = transport->sent().back();
+                    REQUIRE(frame.data[1] == range * 5);
+                    REQUIRE(frame.data[2] == 5);
+                    REQUIRE(handle.stage() == (range == 4 ? CommandStage::kDispatched : CommandStage::kAccepted));
+                    transport->inject(o30_comm::hop_reply(hop->response_id(), o30::protocol::kMiSpeed, false,
+                                                          frame.data[1], std::vector<uint8_t>(5, 70), false));
+                }
                 REQUIRE(completed(handle).stage() == CommandStage::kAcknowledged);
                 REQUIRE(handle.history().size() == 3);
-                REQUIRE(test_support::require_value(device.get_snapshot().configured_speeds).raw ==
-                        std::vector<double>(20, 70));
-                REQUIRE(test_support::require_value(device.get_snapshot().configured_speeds).meta.delivery ==
-                        TelemetryDelivery::kCommandResponse);
+                REQUIRE_FALSE(device.get_snapshot().configured_speeds);
             }
         }
     }
@@ -3327,19 +3405,16 @@ TEST_CASE("HOP negative ACK preserves protocol code and leaves the executor usab
         return next;
     });
     device.open();
-    (void)completed(device.set_speeds(std::vector<double>(20, 50)));
+    (void)device.get_configured_speeds();
     const auto previous = device.get_snapshot().configured_speeds;
     transport->on_request(hop->request_id, [hop](const Message &request) {
-        if (request.data[1] != o30::kSafeWriteSegments.back().si) {
-            return hop->reply(request);
-        }
         return std::vector<Message>{
             o30_comm::error_reply(hop->response_id(), request.data[1], o30::protocol::kErrorSubIndexMissing)};
     });
     auto handle = device.set_speeds(std::vector<double>(20, 80));
     REQUIRE(handle.wait_for(std::chrono::seconds{1}));
     REQUIRE(handle.stage() == CommandStage::kFailed);
-    REQUIRE(handle.sent_frames() == 3);
+    REQUIRE(handle.sent_frames() == 1);
     REQUIRE(handle.history().size() == 3);
     REQUIRE(handle.history()[1].stage == CommandStage::kDispatched);
     REQUIRE_THROWS_AS(std::rethrow_exception(handle.error()), ProtocolError);
@@ -3354,10 +3429,11 @@ TEST_CASE("HOP negative ACK preserves protocol code and leaves the executor usab
             previous->meta.collected_at);
     o30_comm::attach_hop(transport, hop);
     REQUIRE(completed(device.set_speeds(std::vector<double>(20, 60))).stage() == CommandStage::kAcknowledged);
-    REQUIRE(device.get_snapshot().configured_speeds->raw == std::vector<double>(20, 60));
+    REQUIRE(device.get_configured_speeds().raw == std::vector<double>(20, 60));
 }
 
-TEST_CASE("O30 configuration caches use complete returned mounted ranges", "[comm][device][command-receipts]") {
+TEST_CASE("O30 V25 writes require full coverage and do not publish configured readback",
+          "[comm][device][command-receipts]") {
     auto config = config_for(Model::kO30);
     FakeTransport *transport = nullptr;
     std::shared_ptr<o30_comm::HopEndpoint> hop;
@@ -3368,6 +3444,7 @@ TEST_CASE("O30 configuration caches use complete returned mounted ranges", "[com
         return next;
     });
     device.open();
+    const auto previous = device.get_configured_speeds();
     transport->on_request(hop->request_id, [hop](const Message &request) {
         if (request.dlc <= o30::protocol::kHeaderBytes) {
             return hop->reply(request);
@@ -3376,37 +3453,19 @@ TEST_CASE("O30 configuration caches use complete returned mounted ranges", "[com
                                                         o30::protocol::rts_of(request.data[0]), request.data[1],
                                                         std::vector<uint8_t>(request.data[2], 60))};
     });
-    using Setter = CommandHandle (HandDevice::*)(const std::vector<double> &);
-    struct Item {
-        Setter set;
-        std::function<std::vector<double>(const HandSnapshot &)> raw;
-    };
-    const std::vector<Item> items{
-        {&HandDevice::set_speeds, [](const auto &s) { return s.configured_speeds.value().raw; }},
-        {&HandDevice::set_accelerations, [](const auto &s) { return s.configured_accelerations.value().raw; }},
-        {&HandDevice::set_current_limits, [](const auto &s) { return s.current_limits.value().raw; }},
-        {&HandDevice::set_stall_detection_times, [](const auto &s) { return s.stall_detection_times.value().raw; }},
-        {&HandDevice::set_stall_thresholds, [](const auto &s) { return s.stall_thresholds.value().raw; }},
-        {&HandDevice::set_stall_hold_currents, [](const auto &s) { return s.stall_hold_currents.value().raw; }},
-    };
-    for (size_t i = 0; i < items.size(); ++i) {
-        CAPTURE(i);
-        auto handle = completed((device.*items[i].set)(std::vector<double>(20, 80)));
-        REQUIRE(handle.stage() == CommandStage::kAcknowledged);
-        REQUIRE(items[i].raw(device.get_snapshot()) == std::vector<double>(20, 60));
-    }
-    // A short write ACK is legal in the existing HOP protocol, but does not
-    // contain the complete mounted telemetry needed to replace a cache.
-    const auto previous = device.get_snapshot().configured_speeds;
+    REQUIRE(completed(device.set_speeds(std::vector<double>(20, 80))).stage() == CommandStage::kAcknowledged);
+    REQUIRE(test_support::require_value(device.get_snapshot().configured_speeds).meta.collected_at ==
+            previous.meta.collected_at);
     transport->on_request(hop->request_id, [hop](const Message &request) {
         return std::vector<Message>{
             o30_comm::hop_reply(hop->response_id(), o30::protocol::kMiSpeed, false, request.data[1], {90})};
     });
-    REQUIRE(completed(device.set_speeds(std::vector<double>(20, 90))).stage() == CommandStage::kAcknowledged);
-    REQUIRE(test_support::require_value(device.get_snapshot().configured_speeds).raw ==
-            test_support::require_value(previous).raw);
+    const auto handle = device.set_speeds(std::vector<double>(20, 90));
+    REQUIRE(handle.wait_for(std::chrono::seconds{1}));
+    REQUIRE(handle.stage() == CommandStage::kFailed);
+    REQUIRE_THROWS_AS(std::rethrow_exception(handle.error()), TimeoutError);
     REQUIRE(test_support::require_value(device.get_snapshot().configured_speeds).meta.collected_at ==
-            test_support::require_value(previous).meta.collected_at);
+            previous.meta.collected_at);
 }
 
 namespace {
@@ -3742,6 +3801,7 @@ TEST_CASE("Lifecycle interruption preserves known partial HOP sends and never re
     for (const bool recover : {false, true}) {
         DYNAMIC_SECTION("recover " << recover) {
             auto config = config_for(Model::kO30);
+            config.o30_classic_can = true;
             config.command_timeout = std::chrono::seconds{3};
             FakeTransport *transport = nullptr;
             std::shared_ptr<o30_comm::HopEndpoint> hop;
@@ -3749,6 +3809,8 @@ TEST_CASE("Lifecycle interruption preserves known partial HOP sends and never re
                 auto next = std::make_unique<FakeTransport>();
                 transport = next.get();
                 install_fake_device(Model::kO30, transport, hop);
+                hop->enforce_wire_format = true;
+                hop->reply_is_fd = false;
                 return next;
             });
             device.open();
@@ -3774,7 +3836,7 @@ TEST_CASE("Lifecycle interruption preserves known partial HOP sends and never re
             }
             REQUIRE_FALSE(device.get_snapshot().configured_speeds);
             for (const auto &message : transport->sent()) {
-                REQUIRE_FALSE((message.is_fd && message.data[0] == o30::protocol::kMiSpeed));
+                REQUIRE_FALSE((!message.is_fd && message.data[0] == o30::protocol::kMiSpeed));
             }
         }
     }
@@ -3832,8 +3894,9 @@ TEST_CASE("Concurrent close interrupts recovery without resurrecting admission o
     REQUIRE_NOTHROW(device.close());
 }
 
-TEST_CASE("O6 configured speed reads preserve the acknowledged setting without IO", "[comm][device][o6][speed]") {
+TEST_CASE("O6 Classic reads and writes configured speeds with opcode 0x05", "[comm][device][o6][speed]") {
     FakeTransport *transport = nullptr;
+    std::atomic<uint8_t> speed{90};
     HandDevice device(config_for(Model::kO6), [&] {
         auto next = std::make_unique<FakeTransport>();
         transport = next.get();
@@ -3845,38 +3908,91 @@ TEST_CASE("O6 configured speed reads preserve the acknowledged setting without I
     const auto capabilities = device.get_capabilities();
     const auto *channel = capabilities.telemetry_channel(TelemetrySemantic::kConfiguredSpeeds);
     REQUIRE(channel != nullptr);
-    REQUIRE(channel->read_mode == ReadMode::kCommandResponse);
-    REQUIRE_FALSE(channel->device_queried);
-    const auto before = transport->sent().size();
-    REQUIRE_THROWS_AS(device.get_configured_speeds(), DeviceNotReadyError);
-    REQUIRE(transport->sent().size() == before);
-    transport->on_request(0x28, [](const Message &request) {
+    REQUIRE(channel->read_mode == ReadMode::kQuery);
+    REQUIRE(channel->device_queried);
+    REQUIRE_FALSE(channel->device_measured);
+    transport->on_request(0x28, [&](const Message &request) {
         if (request.dlc == 7 && request.data[0] == 0x05) {
+            speed.store(request.data[1]);
             return std::vector<Message>{request};
         }
-        // V1.3.2 treats the bare opcode as zero speed, not a query.
         if (request.dlc == 1 && request.data[0] == 0x05) {
             Message response{};
             response.id = request.id;
             response.dlc = 7;
             response.data[0] = 0x05;
+            std::fill_n(response.data.begin() + 1, 6, speed.load());
             return std::vector<Message>{response};
         }
         return classic_angle_reply(Model::kO6, request);
     });
-    REQUIRE(completed(device.set_speeds(std::vector<double>(6, 20))).stage() == CommandStage::kAcknowledged);
-    const auto sent = transport->sent().size();
-    for (int repeat = 0; repeat < 2; ++repeat) {
+    const auto check_read = [&](uint8_t expected) {
+        const auto before = transport->sent().size();
         const auto sample = device.get_configured_speeds();
-        REQUIRE(sample.raw == std::vector<double>(6, 20));
-        REQUIRE(sample.meta.delivery == TelemetryDelivery::kCommandResponse);
-        REQUIRE(sample.meta.origin == TelemetryValueOrigin::kCommandCache);
-        REQUIRE(transport->sent().size() == sent);
-    }
-    device.recover();
-    const auto recovered = transport->sent().size();
-    REQUIRE_THROWS_AS(device.get_configured_speeds(), DeviceNotReadyError);
-    REQUIRE(transport->sent().size() == recovered);
+        REQUIRE(sample.raw == std::vector<double>(6, expected));
+        REQUIRE(sample.meta.delivery == TelemetryDelivery::kQueryResponse);
+        REQUIRE(sample.meta.origin == TelemetryValueOrigin::kDeviceConfigured);
+        const auto frames = transport->sent();
+        REQUIRE(frames.size() == before + 1);
+        REQUIRE(frames.back().dlc == 1);
+        REQUIRE(frames.back().data[0] == 0x05);
+    };
+    check_read(90);
+    const auto before = transport->sent().size();
+    REQUIRE(completed(device.set_speeds(std::vector<double>(6, 20))).stage() == CommandStage::kAcknowledged);
+    const auto frames = transport->sent();
+    REQUIRE(frames.size() == before + 1);
+    REQUIRE(frames.back().dlc == 7);
+    const std::array<uint8_t, 7> write{0x05, 20, 20, 20, 20, 20, 20};
+    REQUIRE(std::equal(write.begin(), write.end(), frames.back().data.begin()));
+    check_read(20);
+    speed.store(43);
+    check_read(43);
+    device.close();
+}
+
+TEST_CASE("L20Lite default tactile keeps the matrix when scalar queries time out", "[comm][device][force-fields]") {
+    using namespace std::chrono_literals;
+    FakeTransport *transport = nullptr;
+    std::atomic<bool> matrix_available{true};
+    HandDevice device(config_for(Model::kL20Lite), [&] {
+        auto next = std::make_unique<FakeTransport>();
+        transport = next.get();
+        install_classic_identity(transport, Model::kL20Lite);
+        return next;
+    });
+    device.open();
+    transport->on_request(0x28, [&](const Message &request) {
+        std::vector<Message> frames;
+        if (matrix_available && request.dlc == 2 && request.data[1] == 0xC6 && request.data[0] >= 0xB1 &&
+            request.data[0] <= 0xB5) {
+            for (uint8_t row = 0; row < 12; ++row) {
+                Message response{};
+                response.id = request.id;
+                response.dlc = 8;
+                response.data[0] = request.data[0];
+                response.data[1] = static_cast<uint8_t>(row << 4);
+                std::fill_n(response.data.begin() + 2, 6, 42);
+                frames.push_back(response);
+            }
+        }
+        return frames;
+    });
+    const auto force = device.get_force(1s);
+    REQUIRE(force.field("fn") != nullptr);
+    REQUIRE(force.field("fn")->raw.size() == 5);
+    REQUIRE(force.field("fns") == nullptr);
+    const auto sent = transport->sent().size();
+    const auto sensors = device.get_sensor_info(100ms);
+    REQUIRE(sensors.size() == 5);
+    REQUIRE(sensors.front().type == "UNKNOWN");
+    REQUIRE(sensors.front().rows == 12);
+    REQUIRE(sensors.front().columns == 6);
+    REQUIRE(transport->sent().size() == sent);
+    REQUIRE(device.get_force(1s).field("fn") != nullptr);
+    REQUIRE_THROWS_AS(device.get_force({"fns"}, 100ms), DeviceNotReadyError);
+    matrix_available = false;
+    REQUIRE_THROWS_AS(device.get_force(100ms), TimeoutError);
     device.close();
 }
 
@@ -3972,7 +4088,7 @@ TEST_CASE("L20Lite measured speed never populates or overwrites configured speed
     device.close();
 }
 
-TEST_CASE("unified polling accepts deployed measured-speed and voltage channels", "[comm][python-phase1]") {
+TEST_CASE("unified polling accepts deployed measured-speed channels", "[comm][python-phase1]") {
     using namespace std::chrono_literals;
     for (const auto model : {Model::kL20Lite, Model::kL20, Model::kL30, Model::kO30}) {
         CAPTURE(model);
@@ -3998,17 +4114,13 @@ TEST_CASE("unified polling accepts deployed measured-speed and voltage channels"
             device.open();
         }
         PollingPlan plan{{TelemetrySemantic::kMeasuredSpeeds, 20ms}};
-        if (model == Model::kO30) {
-            plan.push_back({TelemetrySemantic::kVoltages, 20ms});
-        }
         raw->clear_sent();
         device.start_polling(plan);
         const auto deadline = std::chrono::steady_clock::now() + 2s;
         bool received = false;
         while (std::chrono::steady_clock::now() < deadline) {
             const auto snapshot = device.get_snapshot();
-            received = snapshot.measured_speeds && snapshot.measured_speeds->meta.valid &&
-                       (model != Model::kO30 || (snapshot.voltages && snapshot.voltages->meta.valid));
+            received = snapshot.measured_speeds && snapshot.measured_speeds->meta.valid;
             if (received) {
                 break;
             }
@@ -4168,8 +4280,8 @@ TEST_CASE("Python O30 no-sensor downgrade is recorded after successful metadata 
     using namespace std::chrono_literals;
     auto config = config_for(Model::kO30);
     config.runtime_behavior = RuntimeBehavior::kPython;
-    config.o30_layout = O30Layout::kPythonV25;
     config.side = HandSide::kLeft;
+    config.address = 2;
     config.identity_timeout = 300ms;
     config.response_timeout = 300ms;
     std::shared_ptr<o30_comm::HopEndpoint> hop;
@@ -4198,8 +4310,8 @@ TEST_CASE("Python O30 force fields project one completed shared polling query", 
     using namespace std::chrono_literals;
     auto config = config_for(Model::kO30);
     config.runtime_behavior = RuntimeBehavior::kPython;
-    config.o30_layout = O30Layout::kPythonV25;
     config.side = HandSide::kLeft;
+    config.address = 2;
     config.identity_timeout = 300ms;
     config.response_timeout = 300ms;
     std::shared_ptr<o30_comm::HopEndpoint> hop;
@@ -4245,6 +4357,12 @@ TEST_CASE("Python O30 force fields project one completed shared polling query", 
             REQUIRE(field.query_hz == 1.0);
             REQUIRE(field.achieved_hz > 0);
         }
+    }
+    const auto snapshot = device.get_snapshot();
+    const auto cached = test_support::require_value(snapshot.force);
+    REQUIRE(cached.field("fns"));
+    for (const auto &finger : cached.field("fns")->raw) {
+        CHECK(linkerbot::hand::force_test_support::force_values_equal(finger, {256}));
     }
     device.stop_polling();
     device.close();

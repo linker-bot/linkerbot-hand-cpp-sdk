@@ -22,14 +22,23 @@ namespace linkerbot::hand {
                                   : name == "fts" ? TelemetrySemantic::kForceFts
                                   : name == "fd"  ? TelemetrySemantic::kForceFd
                                   : name == "fds" ? TelemetrySemantic::kForceFds
-                                                  : TelemetrySemantic::kForcePx;
-            const auto *channel = telemetry_channel(semantic);
+                                  : name == "px"  ? TelemetrySemantic::kForcePx
+                                                  : TelemetrySemantic::kForce;
+            const auto *channel =
+                name == "fn" || semantic != TelemetrySemantic::kForce ? telemetry_channel(semantic) : nullptr;
             const auto *native = telemetry_channel(TelemetrySemantic::kForce);
-            if (native && (native->raw_encoding == "o30_tactile_descriptor" ||
-                           native->raw_encoding == "hop_tactile_descriptor")) {
+            if (native &&
+                (native->projection == "tactile_descriptor" || native->raw_encoding == "o30_tactile_descriptor" ||
+                 native->raw_encoding == "hop_tactile_descriptor") &&
+                (native->force_fields.empty() || std::find(native->force_fields.begin(), native->force_fields.end(),
+                                                           name) != native->force_fields.end())) {
                 field.supported = std::nullopt;
                 field.query_channel = TelemetrySemantic::kForce;
-                field.shared_fields.assign(kForceFields.begin(), kForceFields.end());
+                if (native->force_fields.empty()) {
+                    field.shared_fields.assign(kForceFields.begin(), kForceFields.end());
+                } else {
+                    field.shared_fields = native->force_fields;
+                }
                 channel = native;
             } else if (channel) {
                 field.supported = true;
@@ -64,6 +73,15 @@ namespace linkerbot::hand {
         throw ValidationError("unknown force field");
     }
 
+    std::vector<std::string> ForceSample::requested_fields() const {
+        std::vector<std::string> result;
+        result.reserve(fields.size());
+        for (const auto &value : fields) {
+            result.push_back(value.name);
+        }
+        return result;
+    }
+
     const ForceFieldSample *ForceSample::field(std::string_view name) const {
         unified_detail::validate_force_field(name);
         for (const auto &value : fields) {
@@ -91,7 +109,7 @@ namespace linkerbot::hand::unified_detail {
 
     void validate_force_field(std::string_view name) {
         if (std::find(kForceFields.begin(), kForceFields.end(), name) == kForceFields.end()) {
-            throw ValidationError("force fields must be lowercase fn, fns, ft, fts, fd, fds or px");
+            throw ValidationError("unsupported tactile field; use a lowercase public field name");
         }
     }
 
@@ -104,57 +122,21 @@ namespace linkerbot::hand::unified_detail {
             (source.meta.collected_at && *source.meta.collected_at > *target.meta.collected_at)) {
             target.meta = source.meta;
         }
-        if (!source.tactile.empty() || !source.sensors.empty()) {
-            target.raw = source.raw;
-            target.shape = source.shape;
-            target.tactile = source.tactile;
-            target.sensors = source.sensors;
+        if (!source.sensor_info.empty()) {
+            target.sensor_info = source.sensor_info;
         }
-        for (const auto &field : source.fields) {
-            auto found = std::find_if(target.fields.begin(), target.fields.end(),
-                                      [&](const auto &old) { return old.name == field.name; });
-            if (found == target.fields.end()) {
-                target.fields.push_back(field);
-            } else {
-                *found = field;
-            }
+        if (!source.matrix_shapes.empty()) {
+            target.matrix_shapes = source.matrix_shapes;
         }
-        target.unsupported_fields = source.unsupported_fields;
-        target.unsupported_fields.erase(std::remove_if(target.unsupported_fields.begin(),
-                                                       target.unsupported_fields.end(),
-                                                       [&](const auto &name) { return target.field(name); }),
-                                        target.unsupported_fields.end());
-    }
-
-    void merge_python_force_samples(ForceSample &target, const ForceSample &source) {
-        if (target.fields.empty()) {
-            target = source;
-            return;
-        }
-        if (!target.meta.collected_at ||
-            (source.meta.collected_at && *source.meta.collected_at > *target.meta.collected_at)) {
-            target.meta = source.meta;
-        }
-        if (!source.tactile.empty() || !source.sensors.empty() || (target.tactile.empty() && target.sensors.empty())) {
-            target.raw = source.raw;
-            target.shape = source.shape;
-            target.tactile = source.tactile;
-            target.sensors = source.sensors;
-        }
-        std::vector<TelemetrySemantic> queries;
-        for (const auto &field : source.fields) {
-            queries.push_back(field.query_channel);
-        }
-        // Descriptor responses can stop exposing a previously present quantity.
-        // All descriptor fields belong to the same physical force query.
-        if (!source.sensors.empty() || !source.tactile.empty()) {
-            queries.push_back(TelemetrySemantic::kForce);
-        }
+        // A complete query can report fewer quantities than before. Replace its
+        // old fields while leaving other independently timed queries intact.
+        const auto refreshed = [&](TelemetrySemantic query) {
+            return (query == TelemetrySemantic::kForce && !source.sensor_info.empty()) ||
+                   std::any_of(source.fields.begin(), source.fields.end(),
+                               [query](const auto &field) { return field.query_channel == query; });
+        };
         target.fields.erase(std::remove_if(target.fields.begin(), target.fields.end(),
-                                           [&](const auto &field) {
-                                               return std::find(queries.begin(), queries.end(), field.query_channel) !=
-                                                      queries.end();
-                                           }),
+                                           [&](const auto &field) { return refreshed(field.query_channel); }),
                             target.fields.end());
         for (const auto &field : source.fields) {
             auto found = std::find_if(target.fields.begin(), target.fields.end(),
@@ -181,7 +163,6 @@ namespace linkerbot::hand::unified_detail {
                                  const DeviceCapabilities &capabilities) {
         ForceSample result;
         result.meta = meta;
-        result.shape = {5, 4};
         const auto fingers = data.tip_force.to_array();
         for (const auto name : {"fns", "fts", "fds", "px"}) {
             ForceFieldSample field;
@@ -199,19 +180,23 @@ namespace linkerbot::hand::unified_detail {
                                     : field.name == "fds" ? finger.direction_raw
                                                           : finger.proximity;
                 field.sensor_names.emplace_back(kSensors[i]);
-                field.raw.push_back(std::vector<double>{static_cast<double>(raw)});
+                field.raw.push_back(std::vector<ForceValue>{ForceValue{static_cast<int64_t>(raw)}});
                 field.valid_values.push_back(std::vector<bool>{field.name != "fds" || raw <= 127});
                 field.units.push_back(capability.raw_unit ? std::optional<std::string>{*capability.raw_unit}
                                                           : std::nullopt);
                 field.encodings.emplace_back("u8");
             }
+            if (std::all_of(field.valid_values.begin(), field.valid_values.end(),
+                            [](const auto &mask) { return mask && mask->front(); })) {
+                field.valid_values.clear();
+            }
             result.fields.push_back(std::move(field));
         }
-        for (const auto &finger : fingers) {
-            result.raw.insert(result.raw.end(),
-                              {finger.normal, finger.tangential, finger.direction_raw, finger.proximity});
+        for (const auto &field : capabilities.force_fields()) {
+            if (field.supported == false) {
+                result.unsupported_fields.emplace_back(field.name);
+            }
         }
-        result.unsupported_fields = {"ft", "fd"};
         return result;
     }
 
@@ -225,8 +210,10 @@ namespace linkerbot::hand::unified_detail {
 
     NormalForceResultantSample normal_force_resultant(const ForceSample &sample) {
         const auto *field = sample.field("fns");
-        if (!field) {
-            throw UnsupportedOperationError("device sensors do not expose fns");
+        if (!field || !field->meta.valid || field->raw.size() != std::size(kSensors) ||
+            field->sensor_names.size() != std::size(kSensors) ||
+            !std::equal(field->sensor_names.begin(), field->sensor_names.end(), std::begin(kSensors))) {
+            throw UnsupportedOperationError("force sample has no complete fingertip fns field");
         }
         NormalForceResultantSample result;
         result.meta = field->meta;
@@ -236,7 +223,16 @@ namespace linkerbot::hand::unified_detail {
             if (!finger || finger->size() != 1) {
                 throw UnsupportedOperationError("normal force resultant requires one fns value per finger");
             }
-            result.raw.push_back(finger->front());
+            result.raw.push_back(std::visit(
+                [](const auto &value) -> double {
+                    using Value = std::decay_t<decltype(value)>;
+                    if constexpr (std::is_same_v<Value, int64_t> || std::is_same_v<Value, double>) {
+                        return static_cast<double>(value);
+                    } else {
+                        throw UnsupportedOperationError("normal force resultant cannot contain xyz points");
+                    }
+                },
+                finger->front()));
         }
         return result;
     }

@@ -81,8 +81,8 @@ namespace linkerbot::hand::o30 {
               request_id)),
           mapping(*client_), angle(*client_), speed(*client_), acceleration(*client_), current(*client_),
           voltage(*client_), torque(*client_), temperature(*client_), stall(*client_), enable(*client_),
-          fault(*client_), pid(*client_), sensor(*client_), config(*client_), preset(*client_), version(*client_),
-          service(*client_), unit(*client_), comm_error(*client_) {
+          fault(*client_), sensor(*client_), config(*client_), preset(*client_), version(*client_), service(*client_),
+          unit(*client_), comm_error(*client_) {
         for (const auto *channel :
              {"angles", "speeds", "currents", "force", "temperatures", "faults", "version", "stall"}) {
             client_->runtime()->register_channel(channel);

@@ -58,7 +58,7 @@ SDK 目标缓存，便于区分实际反馈与设定值。
 | 身份 / 能力 | 支持 | 支持 | 支持 | 支持 | 支持 | 支持 |
 | 角度反馈 | 查询 | 查询 | 查询 | 查询 | 查询 / 上报 | 查询 |
 | 实时速度 `get_speeds()` | — | — | 查询 | 查询 | 查询 / 上报 | 查询 |
-| 配置速度 `get_configured_speeds()` | 写回复缓存 | 写回复缓存 | 写回复缓存 | — | 目标缓存 | 查询 |
+| 配置速度 `get_configured_speeds()` | 写回复缓存 | 查询 | 写回复缓存 | — | 目标缓存 | 查询 |
 | 配置加速度 | — | 查询 | 写回复缓存 | — | — | 查询 |
 | 实时电流 | 查询 | 查询 | 查询 | 查询 | 查询 / 上报 | 查询 |
 | 电流上限配置 | 查询 | 写回复缓存 | 写回复缓存 | — | 目标缓存 | 查询 |
@@ -115,11 +115,13 @@ Kp 写入为 `0..200`，两个 Kd 为 `0..255`；回复保留设备实际值，�
 ### L6 可选 CAN FD 协议
 
 仅在设备固件支持且需要 CAN FD 时设置 `config.l6_protocol = L6Protocol::kHopV004`。
-默认值仍为 `kClassic`，SDK 不发送设备协议切换命令。型号入口为 `l6::HopL6`。
+默认值仍为 `kClassic`，SDK 不发送设备协议切换命令。选择 HOP 后，统一 `HandDevice` 默认与 Python 一样使用
+`MI=0x01` 的 8 位位置对象（`0..255`）。下表描述 `l6::HopL6` 和显式设置
+`runtime_behavior = RuntimeBehavior::kNative` 时保留的 `MI=0x20` 16 位路径。
 
 | 项目 | HOP CAN FD 与默认 Classic 的差异 |
 | --- | --- |
-| 连接 | CAN FD 标准帧、无 BRS；请求 ID 默认 `0x001`，回复 ID 为 `request_id \| 0x400`；不参与当前自动发现 |
+| 连接 | CAN FD 标准帧、无 BRS；请求 ID 默认 `0x001`，回复 ID 为 `request_id \| 0x400`；统一自动发现可识别 HOP |
 | 角度 | 原始 `0..65535`，百分比线性映射到该范围；不支持 Classic 的角度映射文件 |
 | 速度 / 限流 | 支持设置及主动查询配置，`0..255` 原始计数 |
 | 电流 / 温度 | 支持查询原始计数，物理换算未确认 |
@@ -141,7 +143,7 @@ Kp 写入为 `0..200`，两个 Kd 为 `0..255`；回复保留设备实际值，�
 | 功能 | 读取（HandDevice） | 设置（HandDevice） | 原始范围与语义 |
 | --- | --- | --- | --- |
 | 角度 | `get_angles()` | `set_angles()` / `set_percent_angles()` | 原始 `0..255`；百分比 `0..100` |
-| 配置速度 | `get_configured_speeds()`，写回复缓存 | `set_speeds()` | `0..255`；物理比例存在文档冲突 |
+| 配置速度 | `get_configured_speeds()`，单字节 `0x05` 查询 | `set_speeds()` | `0..255`；物理比例存在文档冲突 |
 | 配置加速度 | `get_configured_accelerations()`，查询 | `set_accelerations()` | `0..254`；`0` 为特殊最大加速度编码，物理比例有冲突 |
 | 实时电流 | `get_currents()` | — | `0..255`，物理比例有冲突 |
 | 电流上限 | `get_current_limits()`，写回复缓存 | `set_current_limits()` | `0..255`，不是电流实测值 |
@@ -158,8 +160,7 @@ Kp 写入为 `0..200`，两个 Kd 为 `0..255`；回复保留设备实际值，�
 
 限制与使用要点：
 
-- **固件 V1.3.2 不应调用原生 `speed.get_blocking()` 查询速度。** 该请求可能将设备速度改成 0。
-  统一 `get_configured_speeds()` 只读写回复缓存，首次写入前可能不可用，恢复连接后缓存失效。
+- 两个速度 getter 都发送协议查询。曾有一台 V1.3.2 实机收到此请求后速度归零。
 - 不支持统一实时速度、扭矩、增益、限位补偿、电压、清故障、使能 / 失能。
 - 速度、限流和实时电流没有可靠统一的物理换算结论，保留原始值和单位置信度。
 
@@ -278,25 +279,20 @@ L30 新增统一 `calibrate()` 和原生 `control.calibrate()`：按 ACK 顺序�
 
 ## O30
 
-显式 `O30Layout::kPythonV25` 提供扭矩限制、运动时间读写，统一向量操作采用紧凑整手协议。
-默认原生挂载 V36 行为保持不变，见 [Python 行为基准](../guides/python-behavior-baseline.md)。
-
-20 关节，HOP / CAN FD 标准帧、无 BRS；请求 ID 默认 `0x001`。
-型号入口为 `o30::O30`；SDK 的 20 关节向量映射到协议槽位，不能把槽位总数当作向量长度。
+O30 使用与 Python SDK 相同的 **V25** 对象：20 个关节映射到 25 个字节。CAN FD 发送一帧且不启用 BRS；Classic CAN 分为五段，每段 5 字节，逐段等待回执。
+写入时槽 1–4 和 15 填零；拇指转动和横滚使用槽 0 和 5。标准帧默认请求/回复 ID：右手 `0x001/0x401`，左手 `0x002/0x402`。
 
 | 功能 | 读取（HandDevice） | 设置（HandDevice） | 原始范围与语义 |
 | --- | --- | --- | --- |
 | 角度 | `get_angles()` | `set_angles()` / `set_percent_angles()` | 原始 `0..255`；百分比 `0..100`，部分轴方向相反 |
 | 实时 / 配置速度 | `get_speeds()` / `get_configured_speeds()`，分别查询 | `set_speeds()` | `0..255`，实际值与设定值分开 |
-| 配置加速度 | `get_configured_accelerations()`，查询 | `set_accelerations()` | `0..255`，物理比例未确认 |
-| 实时电流 / 电流上限 | `get_currents()` / `get_current_limits()`，分别查询 | `set_current_limits()` | `0..255`，MI `0x05` 的实际值与设定值 |
-| 实际扭矩 | `get_torques()` | 不支持扭矩目标写入 | `0..255`，不能直接当作 N·m |
-| 堵转时间 / 阈值 / 保持电流 | 对应 `get_stall_*()`，查询 | 对应 `set_stall_*()` | `0..255`，物理单位未确认，不套用 Classic 手型的换算 |
-| 温度 / 电压 | `get_temperatures()` / `get_voltages()` | 无统一 setter | `0..255` 原始计数，物理单位未确认 |
-| 故障 | `get_faults()` | 不支持清故障 | 逐关节位掩码 |
+| 实时电流 / 电流上限 | `get_currents()` / `get_current_limits()`，分别查询 | `set_current_limits()` | `0..255`，MI `0x04` 的实际值与设定值 |
+| 堵转时间 / 保持电流 | 对应 `get_stall_*()`，查询 | 对应 `set_stall_*()` | `0..255`，物理单位未确认，不套用 Classic 手型的换算 |
+| 温度 | `get_temperatures()` | 无统一 setter | `0..255` 原始计数，物理单位未确认 |
+| 故障 | `get_faults()` | 确认 HOP 0.0.4 后可用 `clear_faults()`、`force_set_angles()` | 逐关节位掩码 |
 | 触觉 | `get_force()` / 按字段读取 | — | 由运行时传感器描述确定字段、形状、编码和单位 |
 
-统一接口不提供 O30 的增益、限位补偿、使能 / 失能及参数保存。
+统一 `save_parameters()` 等待设备确认。增益、扭矩上限、运动时间、堵转阈值及使能/失能不在 O30 统一接口的能力范围。
 专有功能通过以下 Manager 提供：
 
 | 功能 | 型号接口 | 条件与限制 |
@@ -304,9 +300,8 @@ L30 新增统一 `calibrate()` 和原生 `control.calibrate()`：按 ACK 顺序�
 | 配置与通信地址 | `config.get()`、`set_standard_id()`、`set_extended_id()`、`set_control_mode()` | 标准 ID 写成功后 client 跟随新 ID；ACK 丢失时不能假定地址已确定 |
 | 指示灯 / 蜂鸣器 | `config.set_led()` / `set_buzzer()` | 按设备固件语义配置 |
 | 恢复与 Flash 保存 | `config.restore_config(true)`、`restore_all(true)`、`save_to_flash(true)` | 需显式确认；统一 `save_parameters()` 不替代这些操作 |
-| PID 配置 | `pid.get()` / `pid.set()` | 使用 `PidTerm` 选择增益项，原始值不等同于 L6 的增益含义 |
 | 预设动作 | `preset.get()`、`set_non_trigger()`、`set_raw()` | 索引 `1..5`；区分非触发字段与完整预设写入 |
-| 关节映射 | `mapping.get_map()`、`set_map()`、`get_length_and_enable()`、`set_length_and_enable()` | 协议槽位配置，与 SDK 百分比映射不同；当前固件不回复 `get_map()` |
+| 关节映射 | `mapping.get_length_and_enable()`、`set_length_and_enable()` | 协议槽位配置，与 SDK 百分比映射不同 |
 | 传感器描述与数据 | `sensor.select()`、`get_info()`、`read_channel()`、`read_data()`、`read_all_data()` | 按传感器描述解码，保留元数据和原始数据 |
 | 单位与量程 | `unit.query()` / `get_range()` | 查询目标 MI 的解释，不预设所有数值已有固定物理单位 |
 | 通信错误历史 | `comm_error.get_latest_index()` / `get_history()` | 错误历史不能直接当作其他事务的即时 ACK |
@@ -320,7 +315,33 @@ L30 新增统一 `calibrate()` 和原生 `control.calibrate()`：按 ACK 顺序�
 - 触觉字段取决于传感器描述；声明能力中的 `supported=nullopt` 表示待观测，不能当作 `true`。
   `get_normal_force_resultant()` 需要有效的五指 `fns`，不能保证任意传感器配置都满足。
 - 常用接口实机验收不等于所有关节机械到位；报告保留关节 4、8、19 的偏差或不一致结果。
-- Flash 保存、恢复出厂、PID 和工程字段写入不在当前常用功能实机验收范围内。
+- Flash 保存、恢复出厂和工程字段写入不在当前常用功能实机验收范围内。
+
+## 统一运行策略和 RS485
+
+纯 C++ `HandDevice` 默认使用与 Python 相同的运行策略：空轮询配置不发周期查询，需显式配置轮询项。已支持应答的保存命令等待设备应答。
+
+构建包含 `linkerbot::modbus` 时，L6、O6 和 L20 可以使用纯 C++ `HandDevice` 直接连接 RS485。
+自动扫描显式选择 `rs485` 后只读身份寄存器并验证型号；不指定 `slave_ids` 就按 `1、39、40、2…247` 探测有效地址。整段扫描受总时限约束，多个静默站或串口需要更长时间。扫描成功可用候选对象创建 `HandDevice`；已知地址时，也可以直接设置 `HandDeviceConfig::rs485`、串口和地址。
+
+```cpp
+#include <chrono>
+#include <linkerbot/hand/discovery.hpp>
+
+int main() {
+    linkerbot::hand::DiscoveryConfig config;
+    config.backends = {"rs485"};
+    // Windows 使用对应的 COM 号。
+    config.rs485.ports = {"/dev/ttyUSB0"};
+    config.total_timeout = std::chrono::minutes(3);
+    auto report = linkerbot::hand::discover_hands(config);
+    auto hand = report.require_one().create_hand_device();
+    hand->open();
+    hand->close();
+}
+```
+
+C++ 使用 RTU 会话确认串口写入。有发送记录但没有应答时，命令失败且不会自动重发；线路会话不再可信时须显式调用 `recover()`。RS485 完整故障字保存在 `FaultSample::raw_registers`。
 
 ## 运行时确认能力
 
@@ -343,7 +364,7 @@ int main() {
     const auto caps = declared_capabilities(config);
 
     std::cout << "joints=" << caps.joints.size() << '\n';
-    std::cout << "read torque=" << caps.supports(TelemetrySemantic::kTorques) << '\n';
+    std::cout << "read current=" << caps.supports(TelemetrySemantic::kCurrents) << '\n';
     std::cout << "write current limit=" << caps.supports(CommandSemantic::kCurrentLimits) << '\n';
     if (const auto *speed = caps.telemetry_channel(TelemetrySemantic::kConfiguredSpeeds)) {
         std::cout << "speed can_query=" << speed->can_query << '\n';
@@ -353,8 +374,7 @@ int main() {
 }
 ```
 
-本例 O30 可读实际扭矩、可写电流上限，但不可写扭矩目标，也不支持统一参数保存；
-原生 Flash 保存能力需查 O30 的 Manager 表。
+本例 O30 支持查询实时电流、设置电流上限和确认式参数保存。
 构建和链接方式与 [API 使用指南](../guides/usage.md)相同。
 
 可检查的能力字段包括：
@@ -381,7 +401,7 @@ int main() {
 | --- | --- | --- |
 | L6 Classic | `V2.4.5` | 常用读取、角度、速度 / 限流及恢复有实机记录；高级增益、扭矩输出和持久化不在本轮验收范围 |
 | L6 HOP CAN FD（可选） | 尚无实机验收记录 | 离线协议向量和 FakeTransport，不据此宣称设备接入或运动通过 |
-| O6 Classic | `V1.3.2` | 常用接口和恢复有实机记录。原生速度查询可能改变配置 |
+| O6 Classic | `V1.3.2` | 常用接口和恢复有实机记录；该实机收到速度查询后速度归零 |
 | O6 HOP 0.0.4 | `5.0.1` | 右手 CAN FD 常用接口及单关节运动恢复通过。FD→CAN 2.0 切换及经典帧验证见 [O6 HOP 实机记录](../../hardware-acceptance/o6/report.md#o6-hop-2026-11-25) |
 | L20 Lite | `V4.6.10` | 常用接口、缓存及恢复有实机记录；标量触觉不支持，关节 7/8 运动问题保留 |
 | L20 | `V3.0.6` | 常用接口和恢复有实机记录；速度 / 限流写入只验证发送，无配置读回；偶发故障记录保留 |

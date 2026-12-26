@@ -5,6 +5,7 @@
 #include <vector>
 
 #include <linkerbot/hand/o30/protocol.hpp>
+#include <linkerbot/hand/protocol/hop_identity.hpp>
 
 namespace linkerbot::hand::o30 {
 
@@ -29,8 +30,7 @@ namespace linkerbot::hand::o30 {
         const auto board_probe = slice_ascii(deployed_blob, 0x71, 0x08);
         const auto version_probe = slice_ascii(deployed_blob, 0x99, 0x08);
         const bool deployed = std::regex_match(protocol_version, std::regex("[Vv]?0\\.0\\.3")) ||
-                              std::regex_match(board_probe, std::regex("[VMvm]?[0-9]+(\\.[0-9]+){1,2}")) ||
-                              std::regex_search(version_probe, std::regex("^[0-9]{4}-[0-9]{2}"));
+                              hand::protocol::hop::compact_board_layout(board_probe, version_probe);
         return !deployed;
     }
 

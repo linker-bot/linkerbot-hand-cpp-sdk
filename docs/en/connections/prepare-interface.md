@@ -5,7 +5,7 @@ This guide is for the C++ SDK. Build and install the SDK first, then prepare the
 ## Build and link prerequisites
 
 You need a C++17 compiler, CMake 3.16+, and a `linkerbot-transport-cpp` version compatible with the hand SDK.
-Hand and transport versions are independent. Hand 0.3.12 requires transport `0.3.x` at version 0.3.4 or newer.
+Hand 2.0.0 requires Transport `2.0.x` (minimum 2.0.0).
 For build and installation steps, see the [Project quick start](../../../README.md); for Windows, see the [Windows guide](../guides/windows.md).
 
 Save a complete program from this directory as your application's `main.cpp`. After installing the SDK, use this minimal `CMakeLists.txt`:
@@ -13,7 +13,7 @@ Save a complete program from this directory as your application's `main.cpp`. Af
 ```cmake
 cmake_minimum_required(VERSION 3.16)
 project(hand_demo LANGUAGES CXX)
-find_package(linkerbot-hand-cpp 0.3 CONFIG REQUIRED)
+find_package(linkerbot-hand-cpp 2.0 CONFIG REQUIRED)
 add_executable(hand_demo main.cpp)
 target_compile_features(hand_demo PRIVATE cxx_std_17)
 target_link_libraries(hand_demo PRIVATE linkerbot::cpp-sdk)

@@ -52,8 +52,18 @@ namespace linkerbot::hand {
         uint32_t data_bitrate = 5'000'000U;
     };
 
+    struct RS485DiscoveryConfig {
+        std::vector<std::string> ports; // Empty enumerates ports only for an explicit rs485 scan.
+        uint32_t baudrate = 115200;
+        std::vector<uint8_t> slave_ids; // Empty uses all unicast IDs, with 1, 39 and 40 first.
+        // Optional line settings for discovery and the returned open recipes.
+        // The baudrate above applies to every port; matrix_size is device-specific.
+        std::optional<HandRS485Config> line;
+    };
+
     struct DiscoveryConfig {
         DiscoveryConfig();
+        void validate() const;
 
         // An empty list enables every backend offered by the selected source.
         std::vector<std::string> backends;
@@ -66,12 +76,15 @@ namespace linkerbot::hand {
         std::chrono::milliseconds total_timeout{30000};
         size_t route_queue_capacity = 256;
         std::vector<uint8_t> l30_node_ids;
+        // The legacy default selects automatic HOP discovery across all models.
+        // A non-default list requests a directed scan of those HOP endpoints.
         std::vector<uint32_t> o30_request_ids{0x001U, 0x002U};
 
         // Backend-specific settings stay isolated from the common scan policy.
         PCANDiscoveryConfig pcan;
         SLCANDiscoveryConfig slcan;
         MiniCANFDDiscoveryConfig minicanfd;
+        RS485DiscoveryConfig rs485;
     };
 
     class DiscoveryChannel {
@@ -231,6 +244,7 @@ namespace linkerbot::hand {
                                HandDevice::TransportFactory factory, std::optional<uint32_t> nominal_bitrate = {},
                                std::optional<uint32_t> data_bitrate = {},
                                std::optional<std::string> native_channel = {}, std::string configuration_id = {});
+        DiscoveryTransportSpec(std::string channel, std::string native_channel, HandRS485Config serial);
 
         [[nodiscard]] const std::string &provider() const noexcept;
         [[nodiscard]] const std::string &channel() const noexcept;
@@ -243,6 +257,7 @@ namespace linkerbot::hand {
         [[nodiscard]] DiscoveryConnectionKey connection_key() const;
 
     private:
+        friend class DiscoveryCandidate;
         struct ConstructorTag {};
         struct ConstructorArguments {
             std::string provider;
@@ -264,6 +279,7 @@ namespace linkerbot::hand {
         std::optional<uint32_t> nominal_bitrate_;
         std::optional<uint32_t> data_bitrate_;
         std::string configuration_id_;
+        std::optional<HandRS485Config> serial_;
     };
 
     class DiscoveryCandidate {
@@ -287,6 +303,10 @@ namespace linkerbot::hand {
         [[nodiscard]] const DeviceCapabilities *capabilities() const noexcept;
         [[nodiscard]] const std::vector<DiscoveryProblem> &problems() const noexcept;
 
+        // Reuse a caller's runtime/serial policy on an existing endpoint. The
+        // candidate remains the authority for the address and physical identity.
+        [[nodiscard]] DeviceIdentity pin_endpoint(const HandDeviceConfig &config) const;
+        [[nodiscard]] std::unique_ptr<HandDevice> create_bound_device(HandDeviceConfig config) const;
         [[nodiscard]] HandDeviceConfig make_config() const;
         [[nodiscard]] HandDeviceConfig make_config(const HandRuntimeConfig &runtime) const;
         [[nodiscard]] std::unique_ptr<HandDevice> create_hand_device() const;
@@ -445,8 +465,26 @@ namespace linkerbot::hand {
         bool use_default_transport_ = false;
     };
 
+    class RS485DiscoverySource final : public DiscoverySource {
+    public:
+        [[nodiscard]] DiscoveryReport scan(const DiscoveryConfig &config) override;
+    };
+
+    // Read-only protocol/address selection on an already-owned CAN FD channel.
+    // On success updates settings with the verified endpoint for HandDevice.
+    [[nodiscard]] DeviceIdentity select_l30_endpoint(const std::shared_ptr<transport::Session> &session,
+                                                     const std::shared_ptr<transport::DeviceSession> &device,
+                                                     HandDeviceConfig &settings);
+
     // Runs discovery with an explicitly selected/injected source.
     [[nodiscard]] DiscoveryReport discover_hands(const DiscoveryConfig &config, DiscoverySource &source);
+
+    // Probe one already-owned CAN wire. The owner keeps the physical channel
+    // and uses the returned identity to open its own logical device later.
+    [[nodiscard]] std::vector<DiscoveryCandidate>
+    discover_on_device(const DiscoveryConfig &config, const DiscoveryChannel &channel,
+                       const std::shared_ptr<transport::DeviceSession> &device,
+                       const std::optional<std::vector<uint32_t>> &hop_ids = {}, bool hop_brs = false);
 
     // Uses the default PlatformDiscoverySource. On unsupported platforms the
     // report contains an enumeration failure instead of mutating host state.

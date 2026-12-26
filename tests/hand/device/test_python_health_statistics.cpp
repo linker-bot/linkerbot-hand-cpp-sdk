@@ -21,7 +21,6 @@ namespace {
         c.identity_timeout = 500ms;
         c.response_timeout = 300ms;
         if (model == Model::kO30) {
-            c.o30_layout = O30Layout::kPythonV25;
             c.angle_mapping_path.reset();
         }
         return c;
@@ -172,7 +171,7 @@ TEST_CASE("Python force field intent shares one descriptor query at the fastest 
     REQUIRE(state.replace(plan));
     state.read_succeeded(S::kForce, true);
     auto h = health(state);
-    REQUIRE(h.force_fields.size() == 7);
+    REQUIRE(h.force_fields.size() == kForceFields.size());
     REQUIRE(field(h, "fn").requested_hz == 50);
     REQUIRE(field(h, "fns").requested_hz == 20);
     REQUIRE(field(h, "fn").query_hz == 50);
@@ -183,7 +182,7 @@ TEST_CASE("Python force field intent shares one descriptor query at the fastest 
     REQUIRE_FALSE(state.replace(plan));
     REQUIRE(channel(health(state), "force").completed_reads == 1);
     ForceSample observed;
-    observed.sensors.resize(5);
+    observed.sensor_info.resize(5);
     ForceFieldSample f;
     f.name = "fns";
     observed.fields.push_back(f);
@@ -230,7 +229,7 @@ TEST_CASE("Python field polling rejects invalid intent without replacing the cur
     REQUIRE_THROWS_AS(state.replace({force({{"Fn", 100ms}})}), ValidationError);
     REQUIRE_THROWS_AS(state.replace({force({{"fn", 0ms}})}), PollingPlanError);
     REQUIRE_THROWS_AS(state.replace({force({{"fn", 100ms}, {"fn", 50ms}})}), PollingPlanError);
-    REQUIRE_THROWS_AS(state.replace({force({{"fn", std::chrono::milliseconds::max()}})}), PollingPlanError);
+    REQUIRE_THROWS_AS(state.replace({force({{"fn", decltype(ForceFieldPolling::interval)::max()}})}), PollingPlanError);
     REQUIRE(channel(health(state), "force").completed_reads == 1);
     REQUIRE(field(health(state), "fn").requested_hz == 10);
     unified_detail::PythonState classic(config());

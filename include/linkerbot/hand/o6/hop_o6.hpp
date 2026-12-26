@@ -10,6 +10,7 @@
 #include <linkerbot/hand/api/snapshot.hpp>
 #include <linkerbot/hand/o6/hop_protocol.hpp>
 #include <linkerbot/hand/o6/side.hpp>
+#include <linkerbot/hand/protocol/hop_sensors.hpp>
 #include <linkerbot/hand/runtime/call_drain.hpp>
 #include <linkerbot/hand/runtime/device_runtime.hpp>
 #include <memory>
@@ -40,6 +41,7 @@ namespace linkerbot::hand::o6 {
         bool owns_session_ = false;
         uint32_t request_id_;
         bool can_fd_ = true;
+        hand::protocol::hop::SensorCache sensor_cache_;
         DeviceCapabilities capabilities_;
         runtime::CallDrain calls_;
 

@@ -1,11 +1,13 @@
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include <linkerbot/hand/capabilities.hpp>
@@ -80,7 +82,12 @@ namespace linkerbot::hand {
     LINKERBOT_HAND_RAW_VECTOR_SAMPLE(TorqueLimitSample);
     LINKERBOT_HAND_RAW_VECTOR_SAMPLE(MotionTimeSample);
     LINKERBOT_HAND_RAW_VECTOR_SAMPLE(LimitCompensationSample);
+    LINKERBOT_HAND_RAW_VECTOR_SAMPLE(ConfiguredAngleSample);
+    LINKERBOT_HAND_RAW_VECTOR_SAMPLE(VoltageLimitSample);
+    LINKERBOT_HAND_RAW_VECTOR_SAMPLE(TemperatureLimitSample);
+    LINKERBOT_HAND_RAW_VECTOR_SAMPLE(ConfiguredTorqueSample);
     LINKERBOT_HAND_RAW_VECTOR_SAMPLE(StallHoldCurrentSample);
+    LINKERBOT_HAND_RAW_VECTOR_SAMPLE(StallHoldTorqueSample);
 
 #undef LINKERBOT_HAND_RAW_VECTOR_SAMPLE
 
@@ -88,21 +95,20 @@ namespace linkerbot::hand {
         std::vector<uint8_t> raw;
         std::vector<FaultStatus> statuses;
         SampleMeta meta;
+        // Modbus fault registers can retain more than the CAN fault byte.
+        std::vector<uint16_t> raw_registers;
     };
 
-    struct TactileMatrix {
-        std::string name;
-        size_t rows = 0;
-        size_t columns = 0;
-        std::vector<std::vector<double>> raw;
-        std::optional<bool> online;
-    };
+    using ForceScalar = std::variant<int64_t, double>;
+    using ForceValue = std::variant<int64_t, double, std::array<ForceScalar, 3>>;
 
     struct ForceFieldSample {
         std::string name;
         std::vector<std::string> sensor_names;
-        // One vector per finger, including scalars. nullopt means absent.
-        std::vector<std::optional<std::vector<double>>> raw;
+        // One value vector per finger; xyz entries are (x, y, z) triples.
+        // nullopt means the sensor did not provide this field.
+        std::vector<std::optional<std::vector<ForceValue>>> raw;
+        [[nodiscard]] bool has_sensor_value(size_t slot) const { return slot < raw.size() && raw[slot].has_value(); }
         std::vector<std::optional<std::string>> units;
         std::vector<std::optional<std::string>> encodings;
         std::vector<std::optional<std::vector<bool>>> valid_values;
@@ -111,31 +117,15 @@ namespace linkerbot::hand {
         std::optional<std::string> scale_note;
     };
 
-    using TactileFieldSample = o30::SensorField;
-
-    struct TactileSensorSample {
-        std::string sensor_name;
-        uint8_t selected_sensor = 0;
-        std::string sensor_type;
-        std::string data_unit;
-        std::string descriptor;
-        size_t rows = 0;
-        size_t columns = 0;
-        bool available = false;
-        std::vector<uint8_t> raw_data;
-        std::vector<TactileFieldSample> fields;
-    };
-
     struct ForceSample {
-        // Flattened finger-major protocol payload. shape describes dimensions.
-        std::vector<uint8_t> raw;
-        std::vector<size_t> shape;
-        std::vector<std::string> requested_fields;
         std::vector<std::string> unsupported_fields;
         SampleMeta meta;
-        std::vector<TactileMatrix> tactile;
-        std::vector<TactileSensorSample> sensors;
+        // Layout evidence carries no duplicate sample values. Descriptor metadata
+        // comes from the same complete read; RTU can report variable matrix sizes.
+        std::vector<o30::SensorInfo> sensor_info;
+        std::vector<std::array<size_t, 2>> matrix_shapes;
         std::vector<ForceFieldSample> fields;
+        [[nodiscard]] std::vector<std::string> requested_fields() const;
         [[nodiscard]] const ForceFieldSample *field(std::string_view name) const;
         [[nodiscard]] std::string_view status(std::string_view name) const;
     };

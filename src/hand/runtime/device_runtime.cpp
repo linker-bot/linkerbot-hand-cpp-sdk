@@ -103,6 +103,8 @@ namespace linkerbot::hand::runtime {
         };
         thread_local std::optional<SnapshotView> current_snapshot_view;
         thread_local std::optional<size_t> construction_inbox_capacity;
+        thread_local const std::shared_ptr<transport::DeviceSession> *construction_device = nullptr;
+        thread_local const HandDevice::RebindSession *construction_rebind = nullptr;
 
         std::string canonical_channel(std::string_view domain) {
             if (domain == "angle" || domain == "angles") {
@@ -212,7 +214,8 @@ namespace linkerbot::hand::runtime {
             ErrorInfo info;
             info.code = error.code();
             info.message = error.what();
-            info.error_type = error_type_name(error.code());
+            info.error_type = dynamic_cast<const ResponseTimeoutError *>(&error) ? "ResponseTimeoutError"
+                                                                                 : error_type_name(error.code());
             info.context = error.context();
             return info;
         }
@@ -551,6 +554,17 @@ namespace linkerbot::hand::runtime {
             CommandFamilyMetrics metrics;
         };
         std::shared_ptr<transport::Session> session;
+        std::shared_ptr<transport::DeviceSession> attached_device;
+        HandDevice::RebindSession rebind;
+        std::string send_endpoint() const {
+            const auto device = std::atomic_load(&attached_device);
+            return device ? device->endpoint_name() : identity;
+        }
+        std::shared_ptr<transport::RouteInbox> subscribe() {
+            const auto device = std::atomic_load(&attached_device);
+            return device ? device->subscribe_routes(routes, inbox_capacity)
+                          : session->subscribe_routes(routes, inbox_capacity);
+        }
         std::weak_ptr<DeviceRuntime> owner;
         std::string identity;
         std::vector<transport::RouteKey> routes;
@@ -782,7 +796,7 @@ namespace linkerbot::hand::runtime {
             try {
                 // This call gates admission and cancels only queued sends. The
                 // existing drain_sends() waits for claimed I/O outside mutex.
-                (void)session->stop_endpoint(identity, Clock::now());
+                (void)session->stop_endpoint(send_endpoint(), Clock::now());
                 return true;
             } catch (const can::TimeoutError &) {
                 return false;
@@ -1325,7 +1339,7 @@ namespace linkerbot::hand::runtime {
                         continue;
                     }
                     reap_locked();
-                    if (input) {
+                    if (input && input->message.is_rx.value_or(true)) {
                         last_endpoint_receive = Clock::now();
                         cv.notify_all();
                         consume_locked(*input);
@@ -1405,7 +1419,7 @@ namespace linkerbot::hand::runtime {
     void DeviceRuntime::start() {
         auto &p = *impl_;
         p.owner = shared_from_this();
-        p.inbox = p.session->subscribe_routes(p.routes, p.inbox_capacity);
+        p.inbox = p.subscribe();
         p.health.physical_generation = p.inbox->health().generation;
         p.rx = std::thread([&p] { p.run(); });
     }
@@ -1434,6 +1448,10 @@ namespace linkerbot::hand::runtime {
         if (auto existing = runtimes[key].lock()) {
             std::lock_guard<std::mutex> state(existing->impl_->mutex);
             existing->impl_->require_ready();
+            const auto current_device = std::atomic_load(&existing->impl_->attached_device);
+            if (current_device != (construction_device ? *construction_device : nullptr)) {
+                throw ValidationError("hand endpoint already has a different session owner");
+            }
             auto current_routes = existing->impl_->routes;
             std::sort(current_routes.begin(), current_routes.end());
             if (current_routes != routes || existing->impl_->inbox_capacity != capacity) {
@@ -1447,6 +1465,13 @@ namespace linkerbot::hand::runtime {
         auto p = std::make_unique<Impl>();
         p->session = std::move(session);
         p->identity = std::move(identity);
+        if (construction_device && *construction_device) {
+            if ((*construction_device)->channel_session() != p->session) {
+                throw ValidationError("hand device endpoint belongs to a different session");
+            }
+            p->attached_device = *construction_device;
+            p->rebind = *construction_rebind;
+        }
         p->routes = std::move(routes);
         p->inbox_capacity = capacity;
         auto runtime = std::shared_ptr<DeviceRuntime>(new DeviceRuntime(std::move(p)));
@@ -1650,7 +1675,7 @@ namespace linkerbot::hand::runtime {
                 transport::SendOptions options;
                 options.deadline = deadline;
                 options.cancellation = state->abort.token();
-                options.endpoint = p.identity;
+                options.endpoint = p.send_endpoint();
                 options.family = state->plan.command_family;
                 // Admission does not perform I/O. Install the receipt while still
                 // holding runtime state so cancel cannot lose claimed-send evidence.
@@ -1658,7 +1683,10 @@ namespace linkerbot::hand::runtime {
                     if (state->timing && !state->timing->started) {
                         state->timing->started = Clock::now();
                     }
-                    return p.session->submit({state->plan.frames, state->plan.gap, state->plan.initial_delay}, options);
+                    transport::MessageBatch batch{state->plan.frames, state->plan.gap, state->plan.initial_delay};
+                    const auto device = std::atomic_load(&p.attached_device);
+                    return device ? device->submit(std::move(batch), options)
+                                  : p.session->submit(std::move(batch), options);
                 };
                 const auto execution = p.command_executions.find(state->owner);
                 state->receipt = execution != p.command_executions.end() && execution->second.admit_send
@@ -2594,7 +2622,7 @@ namespace linkerbot::hand::runtime {
         if (p.python_endpoint_policy) {
             (void)p.stop_profile_endpoint_locked();
         } else {
-            p.session->cancel_endpoint(p.identity);
+            p.session->cancel_endpoint(p.send_endpoint());
         }
         p.cv.notify_all();
     }
@@ -2699,6 +2727,12 @@ namespace linkerbot::hand::runtime {
         auto &p = *impl_;
         assert_external_lifecycle();
         std::lock_guard<std::mutex> lifecycle(p.lifecycle);
+        try {
+            p.session->check_recovery_allowed();
+        } catch (...) {
+            std::lock_guard<std::mutex> lock(p.mutex);
+            rethrow_as_hand_error(std::current_exception(), p.error_context("runtime.recover"), ErrorCode::kTransport);
+        }
         uint64_t generation;
         std::vector<std::shared_ptr<EventSlot>> slots;
         {
@@ -2740,8 +2774,21 @@ namespace linkerbot::hand::runtime {
             slot->cv.wait(gate, [&] { return !slot->executing; });
         }
         try {
-            const auto next = p.session->recover(generation);
-            auto inbox = p.session->subscribe_routes(p.routes, p.inbox_capacity);
+            uint64_t next;
+            if (auto device = std::atomic_load(&p.attached_device)) {
+                if (!p.rebind) {
+                    throw UnsupportedOperationError("attached endpoint has no recovery function");
+                }
+                auto rebound = p.rebind(device, generation, Deadline::max());
+                if (!rebound || rebound->channel_session() != p.session) {
+                    throw LifecycleError("rebound hand endpoint is on a different channel");
+                }
+                next = rebound->generation();
+                std::atomic_store(&p.attached_device, std::move(rebound));
+            } else {
+                next = p.session->recover(generation);
+            }
+            auto inbox = p.subscribe();
             {
                 std::lock_guard<std::mutex> lock(p.mutex);
                 if (p.destruction_requested) {
@@ -2761,7 +2808,7 @@ namespace linkerbot::hand::runtime {
                 p.poisoned.clear();
                 p.quarantine.clear();
                 if (p.python_endpoint_policy) {
-                    p.session->resume_endpoint(p.identity);
+                    p.session->resume_endpoint(p.send_endpoint());
                 }
                 p.rx_stop = false;
                 p.health.state = DeviceState::ready;
@@ -2914,7 +2961,7 @@ bool linkerbot::hand::unified_detail::RuntimeAccess::uses_response_windows(const
 
 void linkerbot::hand::unified_detail::RuntimeAccess::resume_endpoint(runtime::DeviceRuntime &runtime) {
     const std::lock_guard<std::mutex> lock(runtime.impl_->mutex);
-    runtime.impl_->session->resume_endpoint(runtime.impl_->identity);
+    runtime.impl_->session->resume_endpoint(runtime.impl_->send_endpoint());
     runtime.impl_->python_endpoint_policy = true;
 }
 
@@ -2979,6 +3026,20 @@ linkerbot::hand::unified_detail::RuntimeAccess::InboxScope::InboxScope(size_t ca
 }
 linkerbot::hand::unified_detail::RuntimeAccess::InboxScope::~InboxScope() {
     runtime::construction_inbox_capacity = previous_;
+}
+linkerbot::hand::unified_detail::RuntimeAccess::AttachedSessionScope::AttachedSessionScope(
+    const std::shared_ptr<transport::DeviceSession> &device, const HandDevice::RebindSession &rebind)
+    : previous_device_(runtime::construction_device), previous_rebind_(runtime::construction_rebind) {
+    runtime::construction_device = &device;
+    runtime::construction_rebind = &rebind;
+}
+linkerbot::hand::unified_detail::RuntimeAccess::AttachedSessionScope::~AttachedSessionScope() {
+    runtime::construction_device = previous_device_;
+    runtime::construction_rebind = previous_rebind_;
+}
+std::shared_ptr<linkerbot::transport::DeviceSession>
+linkerbot::hand::unified_detail::RuntimeAccess::attached_session(const runtime::DeviceRuntime &device) {
+    return std::atomic_load(&device.impl_->attached_device);
 }
 size_t linkerbot::hand::unified_detail::RuntimeAccess::inbox_capacity(const runtime::DeviceRuntime &device) {
     const std::lock_guard<std::mutex> lock(device.impl_->mutex);
@@ -3061,15 +3122,14 @@ void linkerbot::hand::unified_detail::RuntimeAccess::stage_boundary(runtime::Dev
     }
 }
 
-void linkerbot::hand::unified_detail::RuntimeAccess::fault_nested_transaction(runtime::DeviceRuntime &device,
-                                                                              std::exception_ptr error) {
+void linkerbot::hand::unified_detail::RuntimeAccess::fault_endpoint(runtime::DeviceRuntime &device,
+                                                                    std::exception_ptr error) {
     auto &p = *device.impl_;
     const std::lock_guard<std::mutex> lock(p.mutex);
     if (p.health.state != runtime::DeviceState::ready) {
         return;
     }
-    // Match a fatal polling failure even if the boundary, rather than the
-    // poll worker, claimed the query. Never fault the shared physical Session.
+    // Reject this device's remaining I/O without faulting its shared Session.
     p.health.state = runtime::DeviceState::faulted;
     p.polling_cancel.cancel();
     p.polling_request_cancel.cancel();

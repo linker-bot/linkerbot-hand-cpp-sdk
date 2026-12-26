@@ -1,10 +1,12 @@
 #include "../../../src/hand/unified/detail/cached_snapshot.hpp"
 #include "../../../src/hand/unified/detail/freshness.hpp"
 #include "../../../validation/fake_classic_hand.hpp"
+#include "hand/support/force_value_assert.hpp"
 #include "hand/support/optional_value.hpp"
 #include <algorithm>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -32,8 +34,8 @@ TEST_CASE("cached snapshots are shaped and zero-I/O before open for all supporte
         HandDeviceConfig config;
         config.model = model;
         config.side = model == Model::kL30 ? HandSide::kUnknown : HandSide::kLeft;
-        if (model == Model::kO30) {
-            config.o30_layout = O30Layout::kPythonV25;
+        if (model == Model::kA30) {
+            config.address = 2;
         }
         int factories = 0;
         const HandDevice device(config, [&] {
@@ -103,6 +105,24 @@ TEST_CASE("cached snapshots retain invalid evidence across close and reset on re
     REQUIRE_FALSE(test_support::require_value(reopened.position_kp).meta.valid);
     REQUIRE((reopened.snapshot_sequence > closed.snapshot_sequence));
     device.close();
+}
+
+TEST_CASE("Python close invalidation advances beyond all published samples", "[comm][python-phase1]") {
+    auto config = validation::config();
+    config.runtime_behavior = RuntimeBehavior::kPython;
+    validation::FakeHand device(config);
+    const auto initial = device.hand.get_cached_snapshot();
+    for (int i = 0; i < 4; ++i) {
+        REQUIRE(device.hand.get_angles().meta.valid);
+    }
+    const auto ready = device.hand.get_cached_snapshot();
+    REQUIRE(ready.snapshot_sequence > initial.snapshot_sequence);
+    device.hand.close();
+    const auto closed = device.hand.get_cached_snapshot();
+    REQUIRE(closed.connection_generation == ready.connection_generation);
+    REQUIRE(closed.snapshot_sequence > ready.snapshot_sequence);
+    REQUIRE_FALSE(test_support::require_value(closed.angles).meta.valid);
+    REQUIRE(device.hand.get_cached_snapshot().snapshot_sequence == closed.snapshot_sequence);
 }
 
 TEST_CASE("identity refresh preserves queued commands generation and polling", "[comm][python-phase1]") {
@@ -178,16 +198,15 @@ TEST_CASE("identity refresh mismatch faults admission and invalidates cached evi
     REQUIRE((cached.connection_generation == before.connection_generation));
 }
 
-TEST_CASE("V25 freshness uses Python torque-limit and motion-time boundaries", "[comm][python-phase1]") {
+TEST_CASE("V25 freshness uses Python current-limit and measured-current boundaries", "[comm][python-phase1]") {
     HandDeviceConfig config;
     config.model = Model::kO30;
     config.side = HandSide::kLeft;
-    config.o30_layout = O30Layout::kPythonV25;
     const auto caps = declared_capabilities(config);
     const auto now = std::chrono::steady_clock::now();
-    for (const auto semantic : {TelemetrySemantic::kTorqueLimits, TelemetrySemantic::kMotionTimes}) {
+    for (const auto semantic : {TelemetrySemantic::kCurrentLimits, TelemetrySemantic::kCurrents}) {
         const auto *channel = caps.telemetry_channel(semantic);
-        const auto limit = semantic == TelemetrySemantic::kTorqueLimits ? 100ms : 300ms;
+        const auto limit = semantic == TelemetrySemantic::kCurrentLimits ? 100ms : 300ms;
         REQUIRE((channel->freshness_ms == static_cast<double>(limit.count())));
         SampleMeta meta;
         meta.valid = true;
@@ -341,25 +360,21 @@ TEST_CASE("force invalidation preserves descriptor evidence while invalidating s
     ForceFieldSample field;
     field.name = "fn";
     field.meta.valid = true;
-    field.raw = {std::vector<double>{42}};
+    field.raw = {std::vector<ForceValue>{ForceValue{int64_t{42}}}};
     force.fields.push_back(field);
-    TactileSensorSample sensor;
-    sensor.available = true;
-    sensor.descriptor = "recorded descriptor";
-    force.sensors.push_back(sensor);
-    TactileMatrix matrix;
-    matrix.online = true;
-    matrix.raw = {{42}};
-    force.tactile.push_back(matrix);
+    o30::SensorInfo sensor;
+    sensor.descriptor = "Fn_U8_1";
+    sensor.total_length = 1;
+    force.sensor_info.push_back(sensor);
+    force.matrix_shapes.push_back({1, 1});
     unified_detail::invalidate_cached_snapshot(snapshot);
     REQUIRE_FALSE(force.meta.valid);
     REQUIRE_FALSE(force.fields.front().meta.valid);
     REQUIRE((force.fields.front().meta.connection_generation == 7));
-    REQUIRE((force.fields.front().raw == field.raw));
-    REQUIRE((force.sensors.front().available));
-    REQUIRE((force.sensors.front().descriptor == sensor.descriptor));
-    REQUIRE((force.tactile.front().online == true));
-    REQUIRE((force.tactile.front().raw == matrix.raw));
+    REQUIRE(force.fields.front().raw == field.raw);
+    REQUIRE(force.sensor_info.front().descriptor == sensor.descriptor);
+    REQUIRE(force.sensor_info.front().total_length == 1);
+    REQUIRE(force.matrix_shapes.front() == std::array<size_t, 2>{1, 1});
 }
 
 TEST_CASE("a changed physical Session cannot revalidate the previous cache generation", "[comm][python-phase1]") {
@@ -383,4 +398,113 @@ TEST_CASE("a changed physical Session cannot revalidate the previous cache gener
     REQUIRE((recovered.connection_generation == before.connection_generation + 1));
     device.close();
     session->close();
+}
+
+TEST_CASE("native recovery backoff is bounded and interrupted by close", "[comm][device][recovery]") {
+    auto config = validation::config();
+    config.recovery_attempts = 3;
+    config.recovery_backoff = 3s;
+    const bool close_early = GENERATE(false, true);
+    config.recovery_timeout = close_early ? 3s : 100ms;
+    config.shutdown_timeout = 1s;
+    std::promise<void> failed;
+    std::atomic<int> calls{0};
+    HandDevice device(config, [&] {
+        const auto attempt = ++calls;
+        if (attempt > 1) {
+            if (attempt == 2) {
+                failed.set_value();
+            }
+            throw TransportError("adapter unavailable");
+        }
+        auto next = std::make_unique<linkerbot::can::FakeTransport>();
+        next->on_request(0x28, validation::l6_reply);
+        return next;
+    });
+    device.open();
+    const auto start = std::chrono::steady_clock::now();
+    auto pending = std::async(std::launch::async, [&] { device.recover_for(3s); });
+    REQUIRE(failed.get_future().wait_for(1s) == std::future_status::ready);
+    if (close_early) {
+        REQUIRE(pending.wait_for(30ms) == std::future_status::timeout);
+        device.close();
+        REQUIRE_THROWS_AS(pending.get(), ClosedError);
+    } else {
+        REQUIRE_THROWS_AS(pending.get(), TimeoutError);
+        device.close();
+    }
+    REQUIRE(std::chrono::steady_clock::now() - start < 900ms);
+    REQUIRE(calls.load() == 2);
+}
+
+TEST_CASE("automatic native recovery retains polling across a failed identity refresh and retry",
+          "[comm][device][recovery]") {
+    auto config = validation::config();
+    config.auto_reconnect = true;
+    config.recovery_attempts = 1;
+    config.reconnect_initial_delay = 10ms;
+    std::atomic<int> calls{0};
+    std::atomic<bool> drop{false};
+    HandDevice device(config, [&] {
+        if (++calls == 2) {
+            throw TransportError("adapter restarting");
+        }
+        auto next = std::make_unique<linkerbot::can::FakeTransport>();
+        next->on_request(0x28, [&](const auto &request) {
+            if (request.data[0] == 0xC0 && drop.exchange(false)) {
+                throw linkerbot::can::TransportIOError("identity write interrupted");
+            }
+            return validation::l6_reply(request);
+        });
+        return next;
+    });
+    device.open();
+    device.start_polling({{TelemetrySemantic::kAngles, 20ms}});
+    drop = true;
+    REQUIRE_THROWS_AS(device.refresh_device_info(500ms), TransportError);
+    const auto until = std::chrono::steady_clock::now() + 2s;
+    while (device.verified_generation() < 2 && std::chrono::steady_clock::now() < until) {
+        std::this_thread::sleep_for(5ms);
+    }
+    REQUIRE(device.verified_generation() == 2);
+    REQUIRE(calls.load() == 3);
+    REQUIRE(device.get_health().polling_active);
+    device.close();
+}
+
+TEST_CASE("identity refresh respects the deadline behind an independent recovery worker", "[comm][device][recovery]") {
+    auto config = validation::config();
+    config.runtime_behavior = RuntimeBehavior::kPython;
+    config.identity_timeout = 1s;
+    std::atomic<int> calls{0};
+    std::promise<void> entered;
+    std::promise<void> release;
+    auto gate = release.get_future().share();
+    HandDevice device(config, [&] {
+        const auto attempt = ++calls;
+        auto next = std::make_unique<linkerbot::can::FakeTransport>();
+        next->on_request(0x28, [&, attempt](const auto &request) {
+            if (attempt == 2 && request.data[0] == 0xC0) {
+                entered.set_value();
+                gate.wait_for(1s);
+            }
+            return validation::l6_reply(request);
+        });
+        return next;
+    });
+    device.open();
+    auto pending = std::async(std::launch::async, [&] { device.recover_for(2s); });
+    const auto started = entered.get_future().wait_for(1s);
+    bool timed_out = false;
+    try {
+        (void)device.refresh_device_info(30ms);
+    } catch (const TimeoutError &) {
+        timed_out = true;
+    }
+    release.set_value();
+    pending.get();
+    REQUIRE(started == std::future_status::ready);
+    REQUIRE(timed_out);
+    REQUIRE(device.verified_generation() == 2);
+    device.close();
 }

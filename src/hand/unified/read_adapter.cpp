@@ -188,9 +188,8 @@ namespace linkerbot::hand::unified_detail {
         case TelemetrySemantic::kAngles:
             return angle_sample(device.angle.get_blocking(timeout), device.capabilities());
         case TelemetrySemantic::kConfiguredSpeeds:
-            // A bare 0x05 is a zero-speed write on O6 V1.3.2. Use the
-            // completed write response instead of sending a destructive query.
-            return projected(device, semantic);
+            static_cast<void>(device.speed.get_blocking(timeout));
+            break;
         case TelemetrySemantic::kConfiguredAccelerations:
             static_cast<void>(device.acceleration.get_blocking(timeout));
             break;
@@ -326,72 +325,4 @@ namespace linkerbot::hand::unified_detail {
         return projected(device, semantic);
     }
 
-    TelemetrySample read_telemetry(o30::O30 &device, TelemetrySemantic semantic, std::chrono::milliseconds timeout) {
-        require_timeout(timeout);
-        switch (semantic) {
-        case TelemetrySemantic::kAngles:
-            return angle_sample(device.angle.get_blocking(timeout), device.capabilities());
-        case TelemetrySemantic::kMeasuredSpeeds: {
-            const auto data = device.speed.get_blocking(timeout, o30::ValueKind::kActual);
-            return raw_vector_sample<MeasuredSpeedSample>(data.speeds, data.timestamp, device.capabilities(), semantic);
-        }
-        case TelemetrySemantic::kConfiguredSpeeds: {
-            const auto data = device.speed.get_blocking(timeout, o30::ValueKind::kSetpoint);
-            return raw_vector_sample<ConfiguredSpeedSample>(data.speeds, data.timestamp, device.capabilities(),
-                                                            semantic);
-        }
-        case TelemetrySemantic::kConfiguredAccelerations: {
-            const auto data = device.acceleration.get_blocking(timeout, o30::ValueKind::kSetpoint);
-            return raw_vector_sample<ConfiguredAccelerationSample>(data.accelerations, data.timestamp,
-                                                                   device.capabilities(), semantic);
-        }
-        case TelemetrySemantic::kCurrents: {
-            const auto data = device.current.get_currents(timeout);
-            return raw_vector_sample<CurrentSample>(data.currents, data.timestamp, device.capabilities(), semantic);
-        }
-        case TelemetrySemantic::kCurrentLimits: {
-            const auto data = device.current.get_current_limits(timeout);
-            return raw_vector_sample<CurrentLimitSample>(data.current_limits, data.timestamp, device.capabilities(),
-                                                         semantic);
-        }
-        case TelemetrySemantic::kTorques: {
-            const auto data = device.torque.get_torques(timeout);
-            return raw_vector_sample<TorqueSample>(data.torques, data.timestamp, device.capabilities(), semantic);
-        }
-        case TelemetrySemantic::kTemperatures: {
-            const auto data = device.temperature.get_blocking(timeout, o30::ValueKind::kActual);
-            return raw_vector_sample<TemperatureSample>(data.temperatures, data.timestamp, device.capabilities(),
-                                                        semantic);
-        }
-        case TelemetrySemantic::kVoltages: {
-            const auto data = device.voltage.get_blocking(timeout, o30::ValueKind::kActual);
-            return raw_vector_sample<VoltageSample>(data.voltages, data.timestamp, device.capabilities(), semantic);
-        }
-        case TelemetrySemantic::kFaults:
-            static_cast<void>(device.fault.get_blocking(timeout, o30::ValueKind::kActual));
-            break;
-        case TelemetrySemantic::kForce: {
-            const auto data = device.sensor.read_all_data(timeout);
-            return descriptor_force_sample(data, sample_meta(data.timestamp, device.capabilities(), semantic));
-        }
-        case TelemetrySemantic::kStallDetectionTimes: {
-            const auto data = device.stall.get_times(timeout, o30::ValueKind::kSetpoint);
-            return raw_vector_sample<StallDetectionTimeSample>(data.times, data.timestamp, device.capabilities(),
-                                                               semantic);
-        }
-        case TelemetrySemantic::kStallThresholds: {
-            const auto data = device.stall.get_thresholds(timeout, o30::ValueKind::kSetpoint);
-            return raw_vector_sample<StallThresholdSample>(data.thresholds, data.timestamp, device.capabilities(),
-                                                           semantic);
-        }
-        case TelemetrySemantic::kStallHoldCurrents: {
-            const auto data = device.stall.get_hold_currents(timeout, o30::ValueKind::kSetpoint);
-            return raw_vector_sample<StallHoldCurrentSample>(data.currents, data.timestamp, device.capabilities(),
-                                                             semantic);
-        }
-        default:
-            throw UnsupportedOperationError("telemetry semantic is not implemented for O30");
-        }
-        return projected(device, semantic);
-    }
 } // namespace linkerbot::hand::unified_detail

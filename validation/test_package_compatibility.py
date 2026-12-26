@@ -44,9 +44,9 @@ class PackageCompatibilityTests(unittest.TestCase):
                 str(ROOT / 'validation/check_package_compatibility.cmake'),
             ], cwd=root, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            for name in ['matching', 'minimum', 'older-patch', 'installed-parent-matching', 'installed-parent-older',
-                         'installed-parent-newer-patch', 'installed-parent-newer-minor', 'newer-patch', 'newer-minor', 'older-minor', 'missing-comm',
-                         'source-matching', 'source-older-patch', 'source-newer-patch', 'source-newer-minor', 'source-older-minor']:
+            for name in ['matching', 'minimum', 'older', 'installed-parent-matching', 'installed-parent-older',
+                         'installed-parent-newer-patch', 'installed-parent-newer-minor', 'newer-patch', 'newer-minor', 'newer-major', 'missing-comm',
+                         'source-matching', 'source-older', 'source-newer-patch', 'source-newer-minor', 'source-newer-major']:
                 self.assertIn(f'{name}: expected configure result observed', result.stdout)
 
 

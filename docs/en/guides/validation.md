@@ -14,10 +14,9 @@ A parent-provided `linkerbot::comm` target is reused and version-checked.
 The legacy empty `LINKERBOT_COMM_SOURCE_DIR=` still selects package discovery through
 `CMAKE_PREFIX_PATH` in AUTO mode. Configure logs identify the selected dependency.
 Use separate build directories when switching dependencies to avoid stale CMake caches.
-Hand 0.3.12 requires transport 0.3.4 or newer in the 0.3 minor line. Source,
-prebuilt and installed-consumer checks reject older patches and other minor lines.
-For paired development, keep the source commit pinned in README and CI; record the
-actual revision and configuration in test reports.
+Hand 2.0.0 requires Transport 2.0.x (minimum 2.0.0) for source builds, prebuilt
+packages and installed consumers. Use matching source versions and record the
+actual revisions and configuration in test reports.
 
 ### Build from source
 
@@ -33,13 +32,14 @@ and supply the same dependency path and build options.
 
 ### Use prebuilt transport
 
-Download a matching SDK and its adjacent `.sha256` file from
-[transport v0.3.4](https://github.com/linker-bot/linkerbot-transport-cpp/releases/tag/v0.3.4).
+Use a matching SDK and its adjacent `.sha256` file from the
+[Transport releases](https://github.com/linker-bot/linkerbot-transport-cpp/releases)
+when available, or build from source as above.
 Match the OS, architecture, compiler and runtime. For Ubuntu 24.04 x86_64,
 run in the download directory:
 
 ```bash
-archive=linkerbot-transport-0.3.4-Linux-x86_64-ubuntu24.04-GNU13.3.0-libstdcxx-abi1-Release.tar.gz
+archive=linkerbot-transport-2.0.0-Linux-x86_64-ubuntu24.04-GNU13.3.0-libstdcxx-abi1-Release.tar.gz
 sha256sum --check "$archive.sha256"
 mkdir -p comm-sdk
 tar -xzf "$archive" -C comm-sdk --strip-components=1

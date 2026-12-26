@@ -80,7 +80,7 @@ TEST_CASE("L20 tactile batch is exclusive and retains only complete aggregate sa
     m.id = 0x28;
     m.dlc = 8;
     m.data[0] = 0xB1;
-    m.data[1] = 1;
+    m.data[1] = 0xFE;
     REQUIRE(batch.consume(m).kind == ProgressKind::unmatched);
     m.data[1] = 0;
     REQUIRE(single.consume(m).kind == ProgressKind::pending);

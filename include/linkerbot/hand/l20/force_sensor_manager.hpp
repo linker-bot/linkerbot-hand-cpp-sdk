@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -42,6 +43,7 @@ namespace linkerbot::hand::l20 {
 
     private:
         void cancel_pending();
+        ForceSensorData read(runtime::Deadline deadline, bool resultant);
         void send_request();
         void set_event_sink(std::function<void(const ForceSensorData &)> sink);
 
@@ -73,10 +75,14 @@ namespace linkerbot::hand::l20 {
         [[nodiscard]] AllFingersData get_blocking(std::chrono::milliseconds timeout_ms = std::chrono::milliseconds{
                                                       1000});
         [[nodiscard]] std::optional<AllFingersData> get_snapshot() const;
+        void set_firmware_version(std::optional<std::array<unsigned, 3>> version);
+        [[nodiscard]] protocol::TactileProfile tactile_profile(std::chrono::milliseconds timeout);
         [[nodiscard]] SingleForceSensorManager &get_finger(const std::string &name);
 
     private:
         std::mutex lifecycle_mutex_;
+        std::atomic<bool> probe_required_{false};
+        protocol::TactileProfile tactile_profile(runtime::Deadline deadline);
         void cancel_pending();
         void set_event_sink(std::function<void(const AllFingersData &)> sink);
         void send_sense_request();

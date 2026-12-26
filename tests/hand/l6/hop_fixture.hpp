@@ -170,6 +170,7 @@ namespace l6_hop_test {
     };
     inline hand::HandDeviceConfig config(uint32_t id = 1) {
         hand::HandDeviceConfig result;
+        result.runtime_behavior = hand::RuntimeBehavior::kNative;
         result.model = hand::Model::kL6;
         result.side = hand::HandSide::kRight;
         result.l6_protocol = hand::L6Protocol::kHopV004;

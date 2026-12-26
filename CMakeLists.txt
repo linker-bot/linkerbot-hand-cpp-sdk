@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(linkerbot-hand-cpp
-    VERSION 0.3.13
+    VERSION 2.0.0
     DESCRIPTION "LinkerBot dexterous hand C++ SDK"
     LANGUAGES CXX
 )
@@ -67,6 +67,7 @@ target_include_directories(linkerbot-cpp-sdk
 )
 
 target_compile_features(linkerbot-cpp-sdk PUBLIC cxx_std_17)
+target_compile_definitions(linkerbot-cpp-sdk PUBLIC LINKERBOT_HAND_HAS_RUNTIME=1)
 # comm-compat keeps flat includes (`"can_dispatcher.hpp"`) working for
 # in-flight consumers; canonical includes are <linkerbot/can/...>.
 target_link_libraries(linkerbot-cpp-sdk
@@ -74,6 +75,10 @@ target_link_libraries(linkerbot-cpp-sdk
         Threads::Threads
         linkerbot::comm-compat
 )
+if(TARGET linkerbot::modbus)
+    target_link_libraries(linkerbot-cpp-sdk PUBLIC linkerbot::modbus)
+    target_compile_definitions(linkerbot-cpp-sdk PRIVATE LINKERBOT_HAND_HAS_RTU=1)
+endif()
 
 if(LINKERBOT_BUILD_TESTS)
     enable_testing()

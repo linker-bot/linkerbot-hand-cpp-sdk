@@ -102,14 +102,6 @@ namespace linkerbot::hand::o30 {
         const bool rts = mi == protocol::kMiCurrent && revision(timeout) == protocol::Revision::kV004;
         return transact(mi, si, static_cast<uint8_t>(payload.size()), payload, rts, timeout);
     }
-    void Client::write_mounted(uint8_t mi, const std::array<uint8_t, kSlotCount> &slots,
-                               std::chrono::milliseconds timeout) {
-        auto operation = this->operation(timeout);
-        for (const auto &segment : kSafeWriteSegments) {
-            const std::vector<uint8_t> slice(slots.begin() + segment.si, slots.begin() + segment.si + segment.edl);
-            (void)write(mi, segment.si, slice, timeout);
-        }
-    }
     std::vector<uint8_t> Client::transact(uint8_t mi, uint8_t si, uint8_t edl, const std::vector<uint8_t> &payload,
                                           bool rts, std::chrono::milliseconds timeout,
                                           std::optional<uint32_t> next_id) {

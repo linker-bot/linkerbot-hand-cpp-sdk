@@ -2,6 +2,7 @@
 #include "../../../src/hand/unified/detail/python_state.hpp"
 #include "../../../src/hand/unified/detail/python_transactions.hpp"
 #include "../../../validation/fake_classic_hand.hpp"
+#include "hand/support/force_value_assert.hpp"
 #include "hand/support/optional_value.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <future>
@@ -237,20 +238,17 @@ TEST_CASE("Python filtered facade wait retains command feedback until a query wa
     REQUIRE((test_support::require_value(value.angles).raw == std::vector<double>(6, 11)));
 }
 
-TEST_CASE("force aggregation replaces one query and updates scalar raw evidence", "[comm][python-phase3]") {
+TEST_CASE("force aggregation replaces fields from the same query", "[comm][python-phase3]") {
     ForceSample previous, next;
     ForceFieldSample fns;
     fns.name = "fns";
     fns.query_channel = TelemetrySemantic::kForceFns;
-    fns.raw = {std::vector<double>{1}};
-    previous.raw = {1};
+    fns.raw = {std::vector<ForceValue>{ForceValue{int64_t{1}}}};
     previous.fields = {fns};
-    fns.raw = {std::vector<double>{2}};
-    next.raw = {2};
+    fns.raw = {std::vector<ForceValue>{ForceValue{int64_t{2}}}};
     next.fields = {fns};
-    unified_detail::merge_python_force_samples(previous, next);
-    REQUIRE((previous.raw == std::vector<uint8_t>{2}));
-    REQUIRE((previous.fields.front().raw.front() == std::vector<double>{2}));
+    unified_detail::merge_force_samples(previous, next);
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(previous.fields.front().raw.front(), {2}));
     ForceSample descriptor;
     ForceFieldSample fn;
     fn.name = "fn";
@@ -259,7 +257,7 @@ TEST_CASE("force aggregation replaces one query and updates scalar raw evidence"
     previous.fields = {fn, fns};
     descriptor.fields = {fn};
     descriptor.unsupported_fields = {"fns"};
-    unified_detail::merge_python_force_samples(previous, descriptor);
+    unified_detail::merge_force_samples(previous, descriptor);
     REQUIRE((previous.field("fns") == nullptr));
     REQUIRE((previous.status("fns") == "unsupported"));
 }
@@ -344,7 +342,6 @@ TEST_CASE("Python production tactile assemblers preserve complete data and rejec
 TEST_CASE("Python O30 force absence degrades immediately without changing other capabilities",
           "[comm][python-phase3]") {
     auto config = profile(Model::kO30);
-    config.o30_layout = O30Layout::kPythonV25;
     PythonState state(config);
     state.initialized();
     ErrorContext context;

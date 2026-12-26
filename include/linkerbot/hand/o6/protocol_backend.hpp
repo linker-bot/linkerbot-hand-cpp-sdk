@@ -19,6 +19,16 @@
 namespace linkerbot::hand::o6::protocol {
     namespace common = ::linkerbot::hand::protocol;
 
+    inline constexpr uint8_t kAngleOpcode = 0x01;
+    inline constexpr uint8_t kCurrentOpcode = 0x02;
+    inline constexpr uint8_t kSpeedOpcode = 0x05;
+    inline constexpr uint8_t kAccelerationOpcode = 0x87;
+    inline constexpr uint8_t kTemperatureOpcode = 0x33;
+    inline constexpr uint8_t kFaultOpcode = 0x35;
+    inline constexpr uint8_t kStallTimeOpcode = 0xC6;
+    inline constexpr uint8_t kStallThresholdOpcode = 0xC5;
+    inline constexpr uint8_t kStallTorqueOpcode = 0xC7;
+
     // Some O6 firmware revisions transmit one trailing reserved byte on tactile
     // rows (DLC=7) even though the business payload remains 10 x 4. Keep the
     // descriptor shape stable while accepting both wire forms.
@@ -43,7 +53,7 @@ namespace linkerbot::hand::o6::protocol {
     inline common::Progress decode_angle(uint32_t id, const can::Message &message,
                                          SampleOrigin origin = SampleOrigin::Query) {
         if (message.id != id || message.is_extended || message.is_fd || message.is_brs || message.dlc != 7 ||
-            message.data[0] != 0x01) {
+            message.data[0] != kAngleOpcode) {
             return common::Progress::unmatched();
         }
         std::array<uint8_t, Angle::kJointCount> raw{};
@@ -61,7 +71,7 @@ namespace linkerbot::hand::o6::protocol {
         message.format = can::FrameFormat::kClassic;
         message.id = id;
         message.dlc = 1;
-        message.data[0] = 0x01;
+        message.data[0] = kAngleOpcode;
         common::TransactionPlan plan;
         plan.domain = "angle";
         plan.keys = {"angle"};
@@ -74,7 +84,7 @@ namespace linkerbot::hand::o6::protocol {
         message.format = can::FrameFormat::kClassic;
         message.id = id;
         message.dlc = 7;
-        message.data[0] = 0x01;
+        message.data[0] = kAngleOpcode;
         for (size_t i = 0; i < raw.size(); ++i) {
             message.data[i + 1] = raw[i];
         }
@@ -102,7 +112,7 @@ namespace linkerbot::hand::o6::protocol {
     // 0x02 is measured current for a bare query and current-limit feedback for a write.
     inline common::Progress decode_current(uint32_t id, const can::Message &message) {
         if (message.id != id || message.is_extended || message.is_fd || message.is_brs || message.dlc != 7 ||
-            message.data[0] != 0x02) {
+            message.data[0] != kCurrentOpcode) {
             return common::Progress::unmatched();
         }
         std::array<uint8_t, kCurrentJointCount> values{};
@@ -114,7 +124,7 @@ namespace linkerbot::hand::o6::protocol {
         message.format = can::FrameFormat::kClassic;
         message.id = id;
         message.dlc = 1;
-        message.data[0] = 0x02;
+        message.data[0] = kCurrentOpcode;
         common::TransactionPlan plan;
         plan.domain = "current";
         plan.keys = {"o6.0x02"};
@@ -128,7 +138,7 @@ namespace linkerbot::hand::o6::protocol {
         message.format = can::FrameFormat::kClassic;
         message.id = id;
         message.dlc = 7;
-        message.data[0] = 0x02;
+        message.data[0] = kCurrentOpcode;
         std::copy(values.begin(), values.end(), message.data.begin() + 1);
         common::TransactionPlan plan;
         plan.domain = "current_limit";
@@ -150,7 +160,7 @@ namespace linkerbot::hand::o6::protocol {
 
     inline common::Progress decode_speed(uint32_t id, const can::Message &message) {
         if (message.id != id || message.is_extended || message.is_fd || message.is_brs || message.dlc != 7 ||
-            message.data[0] != 0x05) {
+            message.data[0] != kSpeedOpcode) {
             return common::Progress::unmatched();
         }
         std::array<float, Speed::kJointCount> values{};
@@ -166,7 +176,7 @@ namespace linkerbot::hand::o6::protocol {
         message.format = can::FrameFormat::kClassic;
         message.id = id;
         message.dlc = 1;
-        message.data[0] = 0x05;
+        message.data[0] = kSpeedOpcode;
         common::TransactionPlan plan;
         plan.domain = "speed";
         plan.keys = {"speed"};
@@ -179,7 +189,7 @@ namespace linkerbot::hand::o6::protocol {
         message.format = can::FrameFormat::kClassic;
         message.id = id;
         message.dlc = 7;
-        message.data[0] = 0x05;
+        message.data[0] = kSpeedOpcode;
         for (size_t i = 0; i < raw.size(); ++i) {
             message.data[i + 1] = raw[i];
         }
@@ -192,7 +202,7 @@ namespace linkerbot::hand::o6::protocol {
     // Acceleration raw is nonlinear: 0 -> 100%, 1-254 -> 0-99%.
     inline common::Progress decode_acceleration(uint32_t id, const can::Message &message) {
         if (message.id != id || message.is_extended || message.is_fd || message.is_brs || message.dlc != 7 ||
-            message.data[0] != 0x87) {
+            message.data[0] != kAccelerationOpcode) {
             return common::Progress::unmatched();
         }
         std::array<float, Acceleration::kJointCount> values{};
@@ -209,7 +219,7 @@ namespace linkerbot::hand::o6::protocol {
         message.format = can::FrameFormat::kClassic;
         message.id = id;
         message.dlc = 1;
-        message.data[0] = 0x87;
+        message.data[0] = kAccelerationOpcode;
         common::TransactionPlan plan;
         plan.domain = "acceleration";
         plan.keys = {"acceleration"};
@@ -223,7 +233,7 @@ namespace linkerbot::hand::o6::protocol {
         message.format = can::FrameFormat::kClassic;
         message.id = id;
         message.dlc = 7;
-        message.data[0] = 0x87;
+        message.data[0] = kAccelerationOpcode;
         for (size_t i = 0; i < raw.size(); ++i) {
             message.data[i + 1] = raw[i];
         }
@@ -237,7 +247,7 @@ namespace linkerbot::hand::o6::protocol {
 
     inline common::Progress decode_temperature(uint32_t id, const can::Message &message) {
         if (message.id != id || message.is_extended || message.is_fd || message.is_brs || message.dlc != 7 ||
-            message.data[0] != 0x33) {
+            message.data[0] != kTemperatureOpcode) {
             return common::Progress::unmatched();
         }
         std::array<float, Temperature::kJointCount> values{};
@@ -253,7 +263,7 @@ namespace linkerbot::hand::o6::protocol {
         message.format = can::FrameFormat::kClassic;
         message.id = id;
         message.dlc = 1;
-        message.data[0] = 0x33;
+        message.data[0] = kTemperatureOpcode;
         common::TransactionPlan plan;
         plan.domain = "temperature";
         plan.keys = {"temperature"};
@@ -264,7 +274,7 @@ namespace linkerbot::hand::o6::protocol {
 
     inline common::Progress decode_fault(uint32_t id, const can::Message &message) {
         if (message.id != id || message.is_extended || message.is_fd || message.is_brs || message.dlc != 7 ||
-            message.data[0] != 0x35) {
+            message.data[0] != kFaultOpcode) {
             return common::Progress::unmatched();
         }
         std::array<uint8_t, Fault::kJointCount> raw{};
@@ -280,7 +290,7 @@ namespace linkerbot::hand::o6::protocol {
         message.format = can::FrameFormat::kClassic;
         message.id = id;
         message.dlc = 1;
-        message.data[0] = 0x35;
+        message.data[0] = kFaultOpcode;
         common::TransactionPlan plan;
         plan.domain = "fault";
         plan.keys = {"fault"};
@@ -293,7 +303,7 @@ namespace linkerbot::hand::o6::protocol {
 
     inline common::Progress decode_stall_time(uint32_t id, const can::Message &message) {
         if (message.id != id || message.is_extended || message.is_fd || message.is_brs || message.dlc != 7 ||
-            message.data[0] != 0xC6) {
+            message.data[0] != kStallTimeOpcode) {
             return common::Progress::unmatched();
         }
         std::array<float, StallTime::kJointCount> values{};
@@ -309,7 +319,7 @@ namespace linkerbot::hand::o6::protocol {
         message.format = can::FrameFormat::kClassic;
         message.id = id;
         message.dlc = 1;
-        message.data[0] = 0xC6;
+        message.data[0] = kStallTimeOpcode;
         common::TransactionPlan plan;
         plan.domain = "stall_time";
         plan.keys = {"stall_time"};
@@ -323,7 +333,7 @@ namespace linkerbot::hand::o6::protocol {
         message.format = can::FrameFormat::kClassic;
         message.id = id;
         message.dlc = 7;
-        message.data[0] = 0xC6;
+        message.data[0] = kStallTimeOpcode;
         for (size_t i = 0; i < raw.size(); ++i) {
             message.data[i + 1] = raw[i];
         }
@@ -335,7 +345,7 @@ namespace linkerbot::hand::o6::protocol {
 
     inline common::Progress decode_stall_threshold(uint32_t id, const can::Message &message) {
         if (message.id != id || message.is_extended || message.is_fd || message.is_brs || message.dlc != 7 ||
-            message.data[0] != 0xC5) {
+            message.data[0] != kStallThresholdOpcode) {
             return common::Progress::unmatched();
         }
         std::array<float, StallLimit::kJointCount> values{};
@@ -351,7 +361,7 @@ namespace linkerbot::hand::o6::protocol {
         message.format = can::FrameFormat::kClassic;
         message.id = id;
         message.dlc = 1;
-        message.data[0] = 0xC5;
+        message.data[0] = kStallThresholdOpcode;
         common::TransactionPlan plan;
         plan.domain = "stall_threshold";
         plan.keys = {"stall_threshold"};
@@ -365,7 +375,7 @@ namespace linkerbot::hand::o6::protocol {
         message.format = can::FrameFormat::kClassic;
         message.id = id;
         message.dlc = 7;
-        message.data[0] = 0xC5;
+        message.data[0] = kStallThresholdOpcode;
         for (size_t i = 0; i < raw.size(); ++i) {
             message.data[i + 1] = raw[i];
         }
@@ -377,7 +387,7 @@ namespace linkerbot::hand::o6::protocol {
 
     inline common::Progress decode_stall_torque(uint32_t id, const can::Message &message) {
         if (message.id != id || message.is_extended || message.is_fd || message.is_brs || message.dlc != 7 ||
-            message.data[0] != 0xC7) {
+            message.data[0] != kStallTorqueOpcode) {
             return common::Progress::unmatched();
         }
         std::array<float, StallLimit::kJointCount> values{};
@@ -393,7 +403,7 @@ namespace linkerbot::hand::o6::protocol {
         message.format = can::FrameFormat::kClassic;
         message.id = id;
         message.dlc = 1;
-        message.data[0] = 0xC7;
+        message.data[0] = kStallTorqueOpcode;
         common::TransactionPlan plan;
         plan.domain = "stall_torque";
         plan.keys = {"stall_torque"};
@@ -407,7 +417,7 @@ namespace linkerbot::hand::o6::protocol {
         message.format = can::FrameFormat::kClassic;
         message.id = id;
         message.dlc = 7;
-        message.data[0] = 0xC7;
+        message.data[0] = kStallTorqueOpcode;
         for (size_t i = 0; i < raw.size(); ++i) {
             message.data[i + 1] = raw[i];
         }

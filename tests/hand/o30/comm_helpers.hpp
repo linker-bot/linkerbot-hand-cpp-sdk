@@ -112,20 +112,15 @@ namespace o30_comm {
         }
 
         void seed_defaults() {
-            const std::array<uint8_t, 16> u8_mis{
+            const std::array<uint8_t, 13> u8_mis{
                 protocol::kMiMapping,        protocol::kMiPosition,         protocol::kMiSpeed,
                 protocol::kMiAcceleration,   protocol::kMiCurrent,          protocol::kMiVoltage,
                 protocol::kMiTorque,         protocol::kMiTemperature,      protocol::kMiStallTime,
                 protocol::kMiStallThreshold, protocol::kMiStallHoldCurrent, protocol::kMiValidJoint,
-                protocol::kMiFault,          protocol::kMiPositionPidP,     protocol::kMiPositionPidI,
-                protocol::kMiPositionPidD};
+                protocol::kMiFault};
             for (const auto mi : u8_mis) {
                 put(mi, std::vector<uint8_t>(protocol::kU8ObjectBytes, 0));
             }
-            put(protocol::kMiSpeedPidP, std::vector<uint8_t>(protocol::kU8ObjectBytes, 0));
-            put(protocol::kMiSpeedPidI, std::vector<uint8_t>(protocol::kU8ObjectBytes, 0));
-            put(protocol::kMiSpeedPidD, std::vector<uint8_t>(protocol::kU8ObjectBytes, 0));
-            put(protocol::kMiPosition16, std::vector<uint8_t>(protocol::kU16ObjectBytes, 0));
             put(protocol::kMiSensorInfo, std::vector<uint8_t>(50, 0));
             put_ascii(protocol::kMiSensorInfo, 0x00, 0x20, "NO_SENSOR");
             put(protocol::kMiConfig, std::vector<uint8_t>(protocol::kConfigBytes, 0));

@@ -25,7 +25,6 @@
 #include <linkerbot/hand/o30/events.hpp>
 #include <linkerbot/hand/o30/fault_manager.hpp>
 #include <linkerbot/hand/o30/mapping_manager.hpp>
-#include <linkerbot/hand/o30/pid_manager.hpp>
 #include <linkerbot/hand/o30/preset_manager.hpp>
 #include <linkerbot/hand/o30/sensor_manager.hpp>
 #include <linkerbot/hand/o30/service_manager.hpp>
@@ -98,7 +97,6 @@ namespace linkerbot::hand::o30 {
         StallManager stall;
         EnableManager enable;
         FaultManager fault;
-        PidManager pid;
         SensorManager sensor;
         ConfigManager config;
         PresetManager preset;

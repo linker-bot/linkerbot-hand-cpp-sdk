@@ -1,5 +1,6 @@
 #pragma once
 #include "classic_response.hpp"
+#include "common.hpp"
 #include "python_l30.hpp"
 #include "python_tactile.hpp"
 #include "runtime_access.hpp"
@@ -43,8 +44,13 @@ namespace linkerbot::hand::unified_detail {
                                           "stall_time",
                                           "stall_threshold",
                                           "stall_torque",
-                                          "limit_compensations"};
-        static_assert(names.size() == static_cast<size_t>(TelemetrySemantic::kLimitCompensations) + 1);
+                                          "limit_compensations",
+                                          "configured_angles",
+                                          "voltage_limits",
+                                          "temperature_limits",
+                                          "configured_torques",
+                                          "stall_hold_torques"};
+        static_assert(names.size() == static_cast<size_t>(TelemetrySemantic::kStallHoldTorques) + 1);
         const auto index = static_cast<size_t>(semantic);
         if (index >= names.size()) {
             throw ValidationError("unknown polling semantic");
@@ -57,6 +63,10 @@ namespace linkerbot::hand::unified_detail {
     // classic_management}.py and each model's tactile/identity transactions.
     inline protocol::TransactionPlan python_transaction(protocol::TransactionPlan plan,
                                                         const HandDeviceConfig &config) {
+        if (uses_object_device(config)) {
+            plan.response_window = config.response_timeout.value_or(std::chrono::milliseconds{100});
+            return plan;
+        }
         if (config.model == Model::kO6 && !plan.consume && plan.command_family == "angle" && plan.frames.size() == 1 &&
             plan.frames.front().data[0] == 1 && plan.frames.front().dlc == 7) {
             // The native O6 setter is dispatch-only. The explicit Python policy

@@ -1,5 +1,5 @@
 #include <linkerbot/hand/errors.hpp>
-#include <linkerbot/hand/protocol/tactile.hpp>
+#include <linkerbot/hand/protocol/hop_descriptor.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -100,48 +100,50 @@ namespace linkerbot::hand::protocol::hop {
     constexpr std::array<const char *, 5> kSensors{"thumb", "index", "middle", "ring", "pinky"};
     ForceSample descriptor_force_sample(const o30::SensorData &data, SampleMeta meta, bool extended_semantics) {
         ForceSample result;
-        result.raw = data.payload;
-        result.shape = data.sensors.empty() ? std::vector<size_t>{data.info.rows, data.info.columns}
-                                            : std::vector<size_t>{data.sensors.size()};
         result.meta = meta;
-        const auto readings = data.sensors.empty()
-                                  ? std::vector<o30::SensorReading>{{data.info, data.payload, data.timestamp}}
-                                  : data.sensors;
-        for (const auto &reading : readings) {
+        std::vector<std::vector<SensorField>> decoded;
+        const auto decode = [&](const o30::SensorReading &reading) {
             const auto &info = reading.info;
             if (info.selected < 1 || info.selected > 5) {
                 throw hand::ProtocolError("invalid tactile sensor identity");
             }
-            TactileSensorSample sensor;
-            sensor.sensor_name = kSensors[info.selected - 1];
-            sensor.selected_sensor = info.selected;
-            sensor.sensor_type = info.type;
-            sensor.data_unit = info.unit;
-            sensor.descriptor = info.descriptor;
-            sensor.rows = info.rows;
-            sensor.columns = info.columns;
-            sensor.available = info.type != "NO_SENSOR" && info.total_length != 0;
-            sensor.raw_data = reading.payload;
-            if (sensor.available) {
+            result.sensor_info.push_back(info);
+            auto &fields = decoded.emplace_back();
+            if (info.type != "NO_SENSOR" && info.total_length != 0) {
                 // Legacy metadata has no verified field layout. Never guess.
                 if (info.descriptor.empty()) {
                     throw UnsupportedOperationError("O30 tactile field decoding requires HOP 0.0.4 descriptors");
                 }
-                sensor.fields = decode_tactile_fields(reading, extended_semantics);
+                if (extended_semantics) {
+                    try {
+                        fields = TactileLayout(info.descriptor).decode(reading.payload);
+                    } catch (const std::invalid_argument &error) {
+                        throw ProtocolError(error.what());
+                    }
+                } else {
+                    fields = decode_tactile_fields(reading, false);
+                }
             }
-            result.sensors.push_back(std::move(sensor));
+        };
+        if (data.sensors.empty()) {
+            decode({data.info, data.payload, data.timestamp});
+        } else {
+            for (const auto &reading : data.sensors) {
+                decode(reading);
+            }
         }
         for (const auto name : kForceFields) {
             ForceFieldSample field;
             field.name = name;
             field.meta = meta;
             bool present = false;
-            for (const auto &sensor : result.sensors) {
-                field.sensor_names.push_back(sensor.sensor_name);
-                std::vector<double> values;
+            for (size_t i = 0; i < decoded.size(); ++i) {
+                const auto &sensor = result.sensor_info[i];
+                field.sensor_names.emplace_back(kSensors[sensor.selected - 1]);
+                std::vector<ForceScalar> values;
                 std::string encoding;
-                for (const auto &decoded : sensor.fields) {
-                    std::string semantic = decoded.semantic;
+                for (const auto &quantity : decoded[i]) {
+                    std::string semantic = quantity.semantic;
                     for (auto &c : semantic) {
                         if (c >= 'A' && c <= 'Z') {
                             c += 'a' - 'A';
@@ -150,22 +152,56 @@ namespace linkerbot::hand::protocol::hop {
                     if (semantic != name) {
                         continue;
                     }
-                    values.insert(values.end(), decoded.values.begin(), decoded.values.end());
+                    const bool integer_encoding = !quantity.encoding.empty() && (quantity.encoding.front() == 'U' ||
+                                                                                 quantity.encoding.front() == 'I');
+                    for (const auto value : quantity.values) {
+                        values.emplace_back(integer_encoding ? ForceScalar{static_cast<int64_t>(value)}
+                                                             : ForceScalar{value});
+                    }
                     if (!encoding.empty()) {
                         encoding += ';';
                     }
-                    encoding += decoded.encoding;
+                    encoding += quantity.encoding;
                 }
                 const bool found = !values.empty();
                 present |= found;
-                field.raw.push_back(found ? std::optional<std::vector<double>>{values} : std::nullopt);
-                field.valid_values.push_back(
-                    found ? std::optional<std::vector<bool>>{std::vector<bool>(values.size(), true)} : std::nullopt);
+                if (name == "xyz") {
+                    if (!found) {
+                        field.raw.emplace_back(std::nullopt);
+                    } else {
+                        if (values.size() % 3 != 0) {
+                            throw ProtocolError("incomplete xyz tactile point");
+                        }
+                        std::vector<ForceValue> points;
+                        points.reserve(values.size() / 3);
+                        for (size_t j = 0; j < values.size(); j += 3) {
+                            points.emplace_back(std::array<ForceScalar, 3>{values[j], values[j + 1], values[j + 2]});
+                        }
+                        field.raw.emplace_back(std::move(points));
+                    }
+                } else {
+                    if (found) {
+                        std::vector<ForceValue> scalars;
+                        scalars.reserve(values.size());
+                        for (const auto &value : values) {
+                            std::visit([&](const auto number) { scalars.emplace_back(number); }, value);
+                        }
+                        field.raw.emplace_back(std::move(scalars));
+                    } else {
+                        field.raw.emplace_back(std::nullopt);
+                    }
+                }
                 field.encodings.push_back(found ? std::optional<std::string>{encoding} : std::nullopt);
-                const bool force = name == "fn" || name == "fns" || name == "ft" || name == "fts";
-                field.units.push_back(found && force && !sensor.data_unit.empty()
-                                          ? std::optional<std::string>{sensor.data_unit}
-                                          : std::nullopt);
+                const bool force = name == "fn" || name == "fns" || name == "ft" || name == "fts" || name == "xyz" ||
+                                   name == "xs" || name == "ys" || name == "zs" || name == "x" || name == "y" ||
+                                   name == "z";
+                if (found && name == "t") {
+                    field.units.emplace_back("degC");
+                } else {
+                    field.units.push_back(found && force && !sensor.unit.empty()
+                                              ? std::optional<std::string>{sensor.unit}
+                                              : std::nullopt);
+                }
             }
             if (present) {
                 result.fields.push_back(std::move(field));

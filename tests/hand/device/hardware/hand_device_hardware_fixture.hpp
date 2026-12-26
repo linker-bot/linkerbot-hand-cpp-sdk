@@ -69,7 +69,9 @@ namespace linkerbot::hand::hardware_test {
             config.side = HandSide::kRight;
         } else if (side) {
             throw std::invalid_argument("HAND_DEVICE_SIDE must be left or right");
-        } else if (*model != Model::kL30 && *model != Model::kO30) {
+        } else if (*model == Model::kO30) {
+            throw std::invalid_argument("O30 acceptance requires explicit HAND_DEVICE_SIDE");
+        } else if (*model != Model::kL30) {
             config.side = HandSide::kLeft;
         }
         config.address = parse_u32(env("HAND_DEVICE_ADDRESS"));
@@ -145,7 +147,7 @@ namespace linkerbot::hand::hardware_test {
             }
             if (!setpoint_reader_) {
                 setpoint_reader_ =
-                    std::make_unique<o30::O30>(session_, config_.address.value_or(o30::protocol::kDefaultRequestId));
+                    std::make_unique<o30::O30>(session_, declared_capabilities(config_).transport.request_id.value());
             }
             return setpoint_reader_.get();
         }

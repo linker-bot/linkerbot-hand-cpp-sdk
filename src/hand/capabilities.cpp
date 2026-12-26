@@ -65,6 +65,8 @@ namespace linkerbot::hand {
             return read_device_info;
         case DeviceOperation::kClearFaults:
             return clear_faults;
+        case DeviceOperation::kForceSetAngles:
+            return force_set_angles;
         case DeviceOperation::kEnable:
             return enable;
         case DeviceOperation::kDisable:
@@ -264,26 +266,6 @@ namespace linkerbot::hand {
             return result;
         }
 
-        std::string_view model_name(Model model) {
-            switch (model) {
-            case Model::kL6:
-                return "L6";
-            case Model::kO6:
-                return "O6";
-            case Model::kL20Lite:
-                return "L20Lite";
-            case Model::kL20:
-                return "L20";
-            case Model::kL30:
-                return "L30";
-            case Model::kO30:
-                return "O30";
-            case Model::kUnknown:
-                break;
-            }
-            return "unknown";
-        }
-
         std::string_view side_name(HandSide side) {
             if (side == HandSide::kLeft) {
                 return "left";
@@ -326,8 +308,8 @@ namespace linkerbot::hand {
     std::string serialize_capabilities(const DeviceCapabilities &capabilities) {
         std::ostringstream out;
         out << std::setprecision(17) << "{\"schema_version\":{\"major\":" << capabilities.schema_version.major
-            << ",\"minor\":" << capabilities.schema_version.minor
-            << "},\"model\":" << quote(model_name(capabilities.model))
+            << ",\"minor\":" << capabilities.schema_version.minor << "},\"model\":"
+            << quote(capabilities.model == Model::kUnknown ? "unknown" : model_spelling(capabilities.model))
             << ",\"side\":" << quote(side_name(capabilities.side))
             << ",\"transport\":{\"kind\":" << static_cast<unsigned>(capabilities.transport.kind) << ",\"request_id\":";
         if (capabilities.transport.request_id) {
@@ -449,6 +431,7 @@ namespace linkerbot::hand {
         out << ",\"operations\":{"
             << "\"read_device_info\":" << (capabilities.operations.read_device_info ? "true" : "false")
             << ",\"clear_faults\":" << (capabilities.operations.clear_faults ? "true" : "false")
+            << ",\"force_set_angles\":" << (capabilities.operations.force_set_angles ? "true" : "false")
             << ",\"enable\":" << (capabilities.operations.enable ? "true" : "false")
             << ",\"disable\":" << (capabilities.operations.disable ? "true" : "false")
             << ",\"save_parameters\":" << (capabilities.operations.save_parameters ? "true" : "false")

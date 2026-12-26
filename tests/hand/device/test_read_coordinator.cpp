@@ -1,3 +1,4 @@
+#include "../../../src/hand/unified/detail/execution_gate.hpp"
 #include "../../../src/hand/unified/detail/read_coordinator.hpp"
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
@@ -183,4 +184,45 @@ TEST_CASE("fulfilled poll demand does not revoke an explicit shared reader", "[c
             REQUIRE((executions == 0));
         }
     }
+}
+
+TEST_CASE("a new reader cannot join a poll rejected during gate admission", "[comm][python-phase3]") {
+    unified_detail::ReadCoordinator<int> reads(1);
+    auto gate = std::make_shared<unified_detail::ExecutionGate>();
+    std::atomic<bool> needed{true};
+    std::promise<void> preparing, evaluate, release;
+    std::promise<bool> demand_seen;
+    auto poll = std::async(std::launch::async, [&] {
+        return reads.read_prepared(
+            1, std::chrono::steady_clock::now() + 2s, [](const auto &) { return 7; },
+            [&](const auto &demand) {
+                preparing.set_value();
+                evaluate.get_future().wait_for(1s);
+                return gate->acquire(false, std::chrono::steady_clock::now() + 1s, {}, [&] {
+                    const auto admitted = demand();
+                    demand_seen.set_value(admitted);
+                    if (!admitted) {
+                        release.get_future().wait_for(1s);
+                    }
+                    return admitted;
+                });
+            },
+            true, {}, [&] { return needed.load(); });
+    });
+    REQUIRE(preparing.get_future().wait_for(1s) == std::future_status::ready);
+    needed = false;
+    evaluate.set_value();
+    REQUIRE_FALSE(demand_seen.get_future().get());
+
+    auto reader = std::async(std::launch::async,
+                             [&] { return reads.read(1, std::chrono::steady_clock::now() + 2s, [] { return 42; }); });
+    const auto admission = std::chrono::steady_clock::now() + 300ms;
+    while (reads.waiter_count() == 0 && std::chrono::steady_clock::now() < admission) {
+        std::this_thread::yield();
+    }
+    const auto joined = reads.waiter_count();
+    release.set_value();
+    REQUIRE(joined == 1);
+    REQUIRE_THROWS_AS(poll.get(), ClosedError);
+    REQUIRE(reader.get() == 42);
 }

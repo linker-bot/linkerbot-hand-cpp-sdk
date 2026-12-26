@@ -10,7 +10,29 @@ import sys
 from pathlib import Path
 
 BASELINE = "3a63e723b9a0046e9a60a58339b9f064ef5b70fd"
-SCENARIOS = ('l6_position_kp', 'l6_position_kd', 'l6_torque_kd', 'l6_torques', 'l6_limit_compensations', 'l6_save_confirmed', 'o30_angles', 'o30_speeds', 'o30_accelerations', 'o30_current_limits', 'o30_torque_limits', 'o30_motion_times', 'o30_stall_detection_times', 'o30_stall_thresholds', 'o30_stall_hold_currents', 'o30_read_angles', 'o30_read_measured_speeds', 'o30_read_configured_speeds', 'o30_read_configured_accelerations', 'o30_read_currents', 'o30_read_current_limits', 'o30_read_torques', 'o30_read_torque_limits', 'o30_read_motion_times', 'o30_read_temperatures', 'o30_read_voltages', 'o30_read_faults', 'o30_read_stall_detection_times', 'o30_read_stall_thresholds', 'o30_read_stall_hold_currents', 'l30_calibrate')
+SCENARIOS = (
+    "l6_position_kp",
+    "l6_position_kd",
+    "l6_torque_kd",
+    "l6_torques",
+    "l6_limit_compensations",
+    "l6_save_confirmed",
+    "o30_angles",
+    "o30_speeds",
+    "o30_current_limits",
+    "o30_stall_detection_times",
+    "o30_stall_hold_currents",
+    "o30_read_angles",
+    "o30_read_measured_speeds",
+    "o30_read_configured_speeds",
+    "o30_read_currents",
+    "o30_read_current_limits",
+    "o30_read_temperatures",
+    "o30_read_faults",
+    "o30_read_stall_detection_times",
+    "o30_read_stall_hold_currents",
+    "l30_calibrate",
+)
 
 
 def python_frames(sdk, scenario):

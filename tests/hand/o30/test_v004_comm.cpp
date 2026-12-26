@@ -69,8 +69,8 @@ TEST_CASE("comm: O30 accepts deployed 0.0.4 legacy identity layout", "[comm][o30
 TEST_CASE("comm: O30 0.0.4 reads faults separately from valid-joint masks", "[comm][o30][v004]") {
     auto h = o30_comm::make_hand();
     modern(h);
-    h.hop->put(0x0C, std::vector<uint8_t>(36, 0));
-    auto valid = std::vector<uint8_t>(36, 0);
+    h.hop->put(0x0C, std::vector<uint8_t>(25, 0));
+    auto valid = std::vector<uint8_t>(25, 0);
     for (auto slot : kJointSlots) {
         valid[slot] = 0x0B;
     }
@@ -79,10 +79,10 @@ TEST_CASE("comm: O30 0.0.4 reads faults separately from valid-joint masks", "[co
     for (size_t i = 0; i < kJointCount; ++i) {
         REQUIRE_FALSE(fault.has_any_fault(i));
     }
-    REQUIRE(o30_comm::last_payload(h.transport) == std::vector<uint8_t>{0x0C, 0, 36});
+    REQUIRE(o30_comm::last_payload(h.transport) == std::vector<uint8_t>{0x0C, 0, 25});
     REQUIRE_THROWS_AS(h.hand->enable.get_blocking(o30_comm::kTimeout), linkerbot::hand::UnsupportedOperationError);
     // Nonzero faults still surface from the correct object.
-    auto bad = std::vector<uint8_t>(36, 0);
+    auto bad = std::vector<uint8_t>(25, 0);
     bad[21] = 0x04;
     h.hop->put(0x0C, bad);
     fault = h.hand->fault.get_blocking(o30_comm::kTimeout);
@@ -223,28 +223,4 @@ TEST_CASE("comm: O30 rejects unexpectedly truncated error history", "[comm][o30]
             o30_comm::hop_reply(0x401, 0x4F, false, req.data[1], std::vector<uint8_t>(req.data[1] ? 14 : 1, 0))};
     });
     REQUIRE_THROWS_AS(h.hand->comm_error.get_history(), ProtocolError);
-}
-
-TEST_CASE("comm: O30 missing first fragment cannot create valid zero-filled identity", "[comm][o30][v004]") {
-    auto transport = std::make_unique<linkerbot::can::FakeTransport>();
-    transport->on_request(1, [](const linkerbot::can::Message &) {
-        return std::vector<linkerbot::can::Message>{
-            o30_comm::hop_reply(0x401, 0x20, false, 61, std::vector<uint8_t>(11, 1))};
-    });
-    O30 hand(std::move(transport));
-    REQUIRE_THROWS_AS(hand.angle.get_halfword(30ms), std::runtime_error);
-}
-
-TEST_CASE("comm: O30 complete out-of-order halfword fragments retain all bytes", "[comm][o30][v004]") {
-    auto transport = std::make_unique<linkerbot::can::FakeTransport>();
-    transport->on_request(1, [](const linkerbot::can::Message &) {
-        return std::vector<linkerbot::can::Message>{
-            o30_comm::hop_reply(0x401, 0x20, false, 61, std::vector<uint8_t>(11, 1)),
-            o30_comm::hop_reply(0x401, 0x20, false, 0, std::vector<uint8_t>(61, 1))};
-    });
-    O30 hand(std::move(transport));
-    const auto data = hand.angle.get_halfword(100ms);
-    for (auto position : data.positions) {
-        REQUIRE(position == 0x0101);
-    }
 }

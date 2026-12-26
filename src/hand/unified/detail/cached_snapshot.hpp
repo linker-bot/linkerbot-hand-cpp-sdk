@@ -14,18 +14,22 @@ namespace linkerbot::hand::unified_detail {
         visit(snapshot.torques, TelemetrySemantic::kTorques);
         visit(snapshot.temperatures, TelemetrySemantic::kTemperatures);
         visit(snapshot.force, TelemetrySemantic::kForce);
-        visit(snapshot.normal_force_resultant, TelemetrySemantic::kForceFns);
         visit(snapshot.faults, TelemetrySemantic::kFaults);
         visit(snapshot.voltages, TelemetrySemantic::kVoltages);
         visit(snapshot.stall_detection_times, TelemetrySemantic::kStallDetectionTimes);
         visit(snapshot.stall_thresholds, TelemetrySemantic::kStallThresholds);
         visit(snapshot.stall_hold_currents, TelemetrySemantic::kStallHoldCurrents);
+        visit(snapshot.stall_hold_torques, TelemetrySemantic::kStallHoldTorques);
         visit(snapshot.position_kp, TelemetrySemantic::kPositionKp);
         visit(snapshot.position_kd, TelemetrySemantic::kPositionKd);
         visit(snapshot.torque_kd, TelemetrySemantic::kTorqueKd);
         visit(snapshot.torque_limits, TelemetrySemantic::kTorqueLimits);
         visit(snapshot.motion_times, TelemetrySemantic::kMotionTimes);
         visit(snapshot.limit_compensations, TelemetrySemantic::kLimitCompensations);
+        visit(snapshot.configured_angles, TelemetrySemantic::kConfiguredAngles);
+        visit(snapshot.voltage_limits, TelemetrySemantic::kVoltageLimits);
+        visit(snapshot.temperature_limits, TelemetrySemantic::kTemperatureLimits);
+        visit(snapshot.configured_torques, TelemetrySemantic::kConfiguredTorques);
     }
 
     inline void shape_cached_samples(HandSnapshot &result, const DeviceCapabilities &capabilities) {
@@ -36,9 +40,7 @@ namespace linkerbot::hand::unified_detail {
             }
             sample.emplace();
             using Sample = typename std::decay_t<decltype(sample)>::value_type;
-            if constexpr (std::is_same_v<Sample, ForceSample>) {
-                sample->shape = channel->shape;
-            } else {
+            if constexpr (!std::is_same_v<Sample, ForceSample>) {
                 sample->raw.resize(channel->channels.size());
                 if constexpr (std::is_same_v<Sample, AngleSample>) {
                     sample->percent.resize(channel->channels.size());

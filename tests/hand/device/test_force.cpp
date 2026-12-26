@@ -1,3 +1,4 @@
+#include "hand/support/force_value_assert.hpp"
 #include "hand/support/optional_value.hpp"
 #include <catch2/catch_test_macros.hpp>
 
@@ -6,6 +7,7 @@
 #include "hand/support/temp_path.hpp"
 #include <linkerbot/hand/angle_mapping.hpp>
 #include <linkerbot/hand/errors.hpp>
+#include <linkerbot/hand/o30/protocol.hpp>
 
 using namespace linkerbot::hand;
 
@@ -45,14 +47,24 @@ TEST_CASE("renamed joints retain legacy calibration only in the original order",
 TEST_CASE("all models declare canonical tactile quantities", "[comm][force-fields]") {
     for (const auto model : supported_models()) {
         const auto &caps = declared_capabilities(model);
-        REQUIRE(caps.force_fields().size() == 7);
+        REQUIRE(caps.force_fields().size() == kForceFields.size());
         REQUIRE(caps.force_field("fn").query_channel == TelemetrySemantic::kForce);
         for (const auto name : kForceFields) {
             const auto field = caps.force_field(name);
-            if (model == Model::kO30) {
+            if (model == Model::kO30 || model == Model::kA30) {
                 REQUIRE_FALSE(field.supported.has_value());
+            } else if (model == Model::kL20) {
+                if (name == "fn" || name == "fns") {
+                    // B0 selects the installed profile; both fields use the same finger reads.
+                    REQUIRE_FALSE(field.supported.has_value());
+                    REQUIRE(field.query_channel == TelemetrySemantic::kForce);
+                    REQUIRE(field.shared_fields == std::vector<std::string_view>{"fn", "fns"});
+                } else {
+                    REQUIRE(field.supported == false);
+                }
             } else if (model == Model::kL20Lite) {
-                REQUIRE(field.supported == (name != "ft" && name != "fd"));
+                REQUIRE(field.supported ==
+                        (name == "fn" || name == "fns" || name == "fts" || name == "fds" || name == "px"));
             } else {
                 REQUIRE(field.supported == (name == "fn"));
             }
@@ -87,16 +99,20 @@ TEST_CASE("matrix force projects five fingers without changing protocol bytes", 
         const auto &force = *result.force;
         const size_t rows = model == Model::kO6 ? 10 : 12;
         const size_t columns = model == Model::kO6 ? 4 : 6;
-        REQUIRE(force.raw.size() == 5 * rows * columns);
-        REQUIRE(force.shape == std::vector<size_t>{5, rows, columns});
-        REQUIRE(force.tactile.size() == 5);
+        REQUIRE(force.field("fn")->raw.size() == 5);
         const auto *fn = force.field("fn");
         REQUIRE(fn != nullptr);
         REQUIRE(fn->sensor_names == std::vector<std::string>{"thumb", "index", "middle", "ring", "pinky"});
         for (size_t finger = 0; finger < 5; ++finger) {
-            REQUIRE(fn->raw[finger] == std::vector<double>(rows * columns, static_cast<double>(finger)));
-            REQUIRE(fn->valid_values[finger] == std::vector<bool>(rows * columns, true));
-            REQUIRE(force.tactile[finger].raw[0] == std::vector<double>(columns, static_cast<double>(finger)));
+            REQUIRE(linkerbot::hand::force_test_support::force_values_equal(
+                fn->raw[finger], std::vector<double>(rows * columns, static_cast<double>(finger))));
+            REQUIRE(fn->valid_values.empty());
+            if (model == Model::kL20) {
+                REQUIRE(force.sensor_info[finger].rows == rows);
+                REQUIRE(force.sensor_info[finger].columns == columns);
+            } else {
+                REQUIRE(force.matrix_shapes[finger] == std::array<size_t, 2>{rows, columns});
+            }
         }
         REQUIRE(force.status("fn") == "available");
         REQUIRE(force.status("fns") == (model == Model::kL20Lite ? "not_read" : "unsupported"));
@@ -128,11 +144,11 @@ TEST_CASE("L20Lite scalar fields preserve undefined direction and independent ag
                                                                               declared_capabilities(Model::kL20Lite))
                                                  .force);
     REQUIRE(force.fields.size() == 5);
-    REQUIRE(force.tactile.size() == 5);
-    REQUIRE(force.raw.size() == 360);
+    REQUIRE(force.field("fn")->raw.size() == 5);
+    REQUIRE(test_support::require_value(force.field("fn")->raw.front()).size() == 72);
     REQUIRE(force.field("fn")->meta.collected_at != force.field("fns")->meta.collected_at);
-    REQUIRE(force.field("fns")->raw[0] == std::vector<double>{0});
-    REQUIRE(force.field("fds")->raw[0] == std::vector<double>{255});
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(force.field("fns")->raw[0], {0}));
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(force.field("fds")->raw[0], {255}));
     REQUIRE(force.field("fds")->valid_values[0] == std::vector<bool>{false});
     REQUIRE(force.field("fds")->valid_values[1] == std::vector<bool>{true});
     REQUIRE(force.status("fns") == "available");
@@ -165,17 +181,17 @@ TEST_CASE("O30 descriptors decode raw quantities with absent fingers", "[comm][f
     meta.valid = true;
     meta.collected_at = now;
     const auto force = unified_detail::descriptor_force_sample(data, meta);
-    REQUIRE(force.sensors.size() == 5);
-    REQUIRE(force.field("fns")->raw[0] == std::vector<double>{256});
-    REQUIRE(force.field("fn")->raw[0] == std::vector<double>{0, 9});
-    REQUIRE(force.field("ft")->raw[0] == std::vector<double>{-2});
-    REQUIRE(force.field("fds")->raw[0] == std::vector<double>{1});
-    REQUIRE(force.field("px")->raw[0] == std::vector<double>{4294967295.0});
+    REQUIRE(force.sensor_info.size() == 5);
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(force.field("fns")->raw[0], {256}));
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(force.field("fn")->raw[0], {0, 9}));
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(force.field("ft")->raw[0], {-2}));
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(force.field("fds")->raw[0], {1}));
+    REQUIRE(linkerbot::hand::force_test_support::force_values_equal(force.field("px")->raw[0], {4294967295.0}));
     REQUIRE(force.field("fns")->units[0] == "g");
     REQUIRE_FALSE(force.field("fds")->units[0].has_value());
     REQUIRE_FALSE(force.field("px")->units[0].has_value());
     REQUIRE_FALSE(force.field("fn")->raw[2].has_value());
-    REQUIRE_FALSE(force.field("fn")->valid_values[2].has_value());
+    REQUIRE(force.field("fn")->valid_values.empty());
     REQUIRE(force.status("ft") == "available");
     REQUIRE(force.status("fd") == "unsupported");
     auto invalidated = force;

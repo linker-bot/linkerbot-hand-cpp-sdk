@@ -22,6 +22,22 @@
 | L20 | 16 | Classic CAN | 左手 `0x28`，右手 `0x27` |
 | L30 | 17 | CAN FD 扩展帧 | NodeID，默认 `1`；HostID 默认 `0` |
 | O30 | 20 | HOP / CAN FD 标准帧，无 BRS | 请求 ID 默认 `0x001` |
+| A30 | 21 | HOP / CAN FD 或 Classic CAN | 必须指定左右手和请求 ID（0..0x3FE） |
+
+A30 通过 `HandDeviceConfig` 显式指定 `model = Model::kA30`、`side` 和 `address`。
+经典 CAN 使用 `a30_classic_can = true`。打开连接时会核验关节映射是否已关闭；软件不会改写映射。
+L30 默认协议保持不变。确认设备支持扭矩协议后，可设置 `l30_protocol = L30Protocol::kTorque`。
+该协议没有自动上报；速度与扭矩设置只在收到确认后更新缓存，位置以查询结果为准。
+
+O30 使用与 Python SDK 相同的 V25 紧凑布局（20 关节、25 字节）。
+默认为 CAN FD；使用经典 CAN 时设置 `o30_classic_can = true`。
+L6 HOP 0.0.4 的经典 CAN 接口用 `l6_protocol = L6Protocol::kHopV004Can`。
+这些选项只选择主机帧格式，不会切换设备模式。
+
+L6、O6、L20 的 Modbus RTU 入口为 `<linkerbot/hand/modbus_device.hpp>`，需同时链接
+`linkerbot::cpp-sdk` 与 `linkerbot::modbus`。同一共享会话内，每个站号仅建一个
+`hand::modbus::RegisterDevice`。构造不通信；身份核验、读写、触觉轮询（写入传感器选择器）
+及支持的清故障均需显式调用。所有端点使用完毕后，由调用方关闭共享会话。
 
 L6 默认使用 Classic CAN；支持 CAN FD 的设备可显式选择[可选 HOP 协议](docs/zh/guides/usage.md#l6-可选-can-fd-协议)。
 O6 固件支持 HOP 0.0.4 时，可显式选择 CAN FD 或 Classic CAN。详见 [O6 HOP 接入与 CAN 模式切换](docs/zh/tutorials/o6.md#o6-hop)。
@@ -35,14 +51,13 @@ O6 固件支持 HOP 0.0.4 时，可显式选择 CAN FD 或 Classic CAN。详见 
 
 ### 1. 获取并构建
 
-两个仓库放在同一级目录。transport 使用与当前 CI 一致的提交；两库版本独立，
-hand 0.3.12 要求 transport `0.3.x` 且不低于 0.3.4。
+将 Hand 与 Transport 2.0.0 源码放在同一级目录。以下克隆命令要求两个公开仓库均已提供相应标签；
+若已取得配套源码，请直接从 `cd linkerbot-hand-cpp` 开始。
 
 ```bash
 mkdir sdk-build && cd sdk-build
-git clone https://github.com/linker-bot/linkerbot-transport-cpp.git
-git -C linkerbot-transport-cpp checkout --detach 0e190032d65ed0b315337b45b3779cf4f650ed68
-git clone https://github.com/linker-bot/linkerbot-hand-cpp-sdk.git linkerbot-hand-cpp
+git clone --branch 2.0.0 https://github.com/linker-bot/linkerbot-transport-cpp.git
+git clone --branch 2.0.0 https://github.com/linker-bot/linkerbot-hand-cpp-sdk.git linkerbot-hand-cpp
 cd linkerbot-hand-cpp
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
@@ -57,9 +72,9 @@ cmake --install build --prefix "$PWD/install"
 这会将 SDK 和配套通信库安装到当前目录的 `install/`，不需要 Catch2 或厂商开发包。
 后续命令均从 `linkerbot-hand-cpp` 源码根目录执行。
 
-hand SDK 0.3.12 的源码、预构建及安装消费者均要求 transport 0.3.x 且不低于 0.3.4。
+Hand SDK 2.0.0 的源码、预构建及安装消费者均要求 Transport 2.0.x，最低版本为 2.0.0。
 
-也可直接使用 transport v0.3.4 的预构建 SDK，省去 transport 编译；
+也可直接使用兼容的 Transport 预构建 SDK，省去 Transport 编译；
 使用 `cmake --preset prebuilt -DLINKERBOT_COMM_PREBUILT_PREFIX=/absolute/path/to/comm-sdk`。
 源码与预构建两种方式、下载校验及下游路径见[构建指南](docs/zh/guides/validation.md)。
 
@@ -125,7 +140,7 @@ int main() try {
 ```cmake
 cmake_minimum_required(VERSION 3.16)
 project(hand_demo LANGUAGES CXX)
-find_package(linkerbot-hand-cpp 0.3 CONFIG REQUIRED)
+find_package(linkerbot-hand-cpp 2.0 CONFIG REQUIRED)
 add_executable(hand_demo main.cpp)
 target_compile_features(hand_demo PRIVATE cxx_std_17)
 target_link_libraries(hand_demo PRIVATE linkerbot::cpp-sdk)

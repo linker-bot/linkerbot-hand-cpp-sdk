@@ -248,7 +248,7 @@ TEST_CASE("comm: O30 preflight fault stops all subsequent angle actions", "[comm
     motion_stopped = false;
     auto h = o30_comm::make_hand();
     h.hop->put_ascii(0x41, 0x61, 8, "0.0.4");
-    auto faults = std::vector<uint8_t>(36, 0);
+    auto faults = std::vector<uint8_t>(25, 0);
     faults[7] = 2; // 实机复现：中指侧摆 SI07 = 02。
     h.hop->put(0x0C, faults);
     size_t attempted = 0;
@@ -385,8 +385,4 @@ TEST_CASE("O30 角度：读取后快照有效", "[o30][control][angle]") {
     auto &hand = test_util::o30_hand();
     static_cast<void>(hand.angle.get_blocking(kTimeout));
     REQUIRE(hand.get_snapshot().angle.has_value());
-}
-
-TEST_CASE("O30 角度：读取 20 个半字位置", "[o30][control][angle]") {
-    REQUIRE(test_util::o30_hand().angle.get_halfword(kTimeout).positions.size() == kJointCount);
 }

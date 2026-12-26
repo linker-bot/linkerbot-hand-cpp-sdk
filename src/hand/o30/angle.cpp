@@ -160,16 +160,6 @@ namespace linkerbot::hand::o30 {
         return detail::read_slots(*client_, protocol::kMiPosition, kind, timeout_ms);
     }
 
-    HalfwordPositionData AngleManager::get_halfword(std::chrono::milliseconds timeout_ms) {
-        auto operation = client_->operation(timeout_ms);
-        protocol::require_positive_timeout(timeout_ms);
-        const auto payload = client_->read(protocol::kMiPosition16, 0, protocol::kU16ObjectBytes, false, timeout_ms);
-        HalfwordPositionData data{};
-        data.positions = project_u16(protocol::as_u16_le_slots(payload));
-        data.timestamp = client_->received_at();
-        return data;
-    }
-
     std::optional<AngleData> AngleManager::get_snapshot() const { return relay_.snapshot(); }
 
     void AngleManager::send_sense_request() { static_cast<void>(get_blocking()); }

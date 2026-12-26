@@ -20,6 +20,9 @@ namespace linkerbot::hand::unified_detail {
                 message.data[0] < 0xB1 || message.data[0] > 0xB5 || (!all && message.data[0] != first)) {
                 return protocol::Progress::unmatched();
             }
+            if (model == Model::kL20 && message.dlc == 4 && message.data[1] == 0xff) {
+                return decode(message); // The selected profile owns tail validation.
+            }
             const auto length = model == Model::kO6 ? 6 : 8;
             if (message.dlc != length) {
                 throw ProtocolError("matching tactile row has an invalid length");

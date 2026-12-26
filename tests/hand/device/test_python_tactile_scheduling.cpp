@@ -59,6 +59,12 @@ namespace {
                 }
                 return rows;
             }
+            if (model == Model::kL20 && opcode == 0xB0) {
+                auto frame = request;
+                frame.dlc = 2;
+                frame.data[1] = 3; // FL matrix only
+                return {frame};
+            }
             if (opcode == 0xC0) {
                 const std::string code = model == Model::kL6    ? "LHL6-1-123-L"
                                          : model == Model::kO6  ? "LHO6-1-123-L"
@@ -248,7 +254,7 @@ TEST_CASE("Python tactile boundaries service complete angle batches under all fe
             device.hand.stop_polling();
             REQUIRE(entered);
             REQUIRE(replaced.stage() == CommandStage::kSuperseded);
-            REQUIRE(sample.tactile.size() == 5);
+            REQUIRE(sample.field("fn")->raw.size() == 5);
             REQUIRE(sample.meta.sequence == 1);
             const auto interstage = between_first_fingers(device.transport->sent());
             const size_t frames = model == Model::kL20 ? 5 : model == Model::kL20Lite ? 2 : 1;
@@ -278,7 +284,7 @@ TEST_CASE("Python continuous angle polls are bounded to four transactions per fi
     const auto sample = force.get();
     device.hand.stop_polling();
     REQUIRE(entered);
-    REQUIRE(sample.tactile.size() == 5);
+    REQUIRE(sample.field("fn")->raw.size() == 5);
     const auto sent = device.transport->sent();
     const auto interstage = between_first_fingers(sent);
     REQUIRE_FALSE(interstage.empty());
@@ -344,7 +350,7 @@ TEST_CASE("Nested angle protocol failure releases its readers and tactile contin
     const auto result = force.get();
     device.hand.stop_polling();
     REQUIRE(entered);
-    REQUIRE(result.tactile.size() == 5);
+    REQUIRE(result.field("fn")->raw.size() == 5);
     REQUIRE(between_first_fingers(device.transport->sent()).size() == 1);
 }
 
@@ -381,7 +387,6 @@ TEST_CASE("O30 V25 yields after complete HOP metadata and selection transactions
         config.model = Model::kO30;
         config.side = HandSide::kLeft;
         config.address = 1;
-        config.o30_layout = O30Layout::kPythonV25;
         config.runtime_behavior = RuntimeBehavior::kPython;
         std::promise<void> entered, resume, incomplete;
         Message withheld{};
@@ -424,7 +429,7 @@ TEST_CASE("O30 V25 yields after complete HOP metadata and selection transactions
         REQUIRE_FALSE(before_completion.empty());
         REQUIRE(std::none_of(before_completion.begin(), before_completion.end(),
                              [](const auto &frame) { return frame.data[0] == o30::protocol::kMiPosition; }));
-        REQUIRE(sample.sensors.size() == 5);
+        REQUIRE(sample.sensor_info.size() == 5);
         const auto sent = raw->sent();
         const auto selection = std::find_if(
             sent.begin(), sent.end(), [](const auto &frame) { return frame.data[0] == o30::protocol::kMiSensorInfo; });
@@ -560,7 +565,7 @@ TEST_CASE("Nested angle feedback failures retain real dispatch and count only su
         const auto result = force.get();
         REQUIRE(command.wait_for(1s));
         REQUIRE(reached == std::future_status::ready);
-        REQUIRE(result.tactile.size() == 5);
+        REQUIRE(result.field("fn")->raw.size() == 5);
         const auto after = device.hand.get_health();
         REQUIRE(after.transaction_latency.count == before.transaction_latency.count + 1);
 
@@ -597,7 +602,7 @@ TEST_CASE("Nested angle physical send failure aborts the tactile batch without r
     REQUIRE(command.send_results().size() == 1);
     REQUIRE(device.script->finger_requests == fingers);
     const auto retained = test_support::require_value(device.hand.get_cached_snapshot().force);
-    REQUIRE(retained.raw == previous.raw);
+    REQUIRE(retained.field("fn")->raw == previous.field("fn")->raw);
     REQUIRE_FALSE(retained.meta.valid);
     REQUIRE(retained.meta.sequence == 0); // Unavailable metadata, retained evidence.
 
@@ -619,7 +624,7 @@ TEST_CASE("Each tactile stage retains its own response window after an angle que
     const auto health = device.hand.get_health();
     device.hand.stop_polling();
     REQUIRE(reached == std::future_status::ready);
-    REQUIRE(result.tactile.size() == 5);
+    REQUIRE(result.field("fn")->raw.size() == 5);
     REQUIRE(device.script->angle_queries == 1);
     REQUIRE(angle_metrics(health).timeouts == 1);
     REQUIRE(angle_metrics(health).completed_reads == 0);
@@ -669,7 +674,7 @@ TEST_CASE("Close during tactile or nested angle responses fences later stages an
         device.hand.open();
         REQUIRE(device.hand.get_cached_snapshot().connection_generation > generation);
         REQUIRE(device.script->angle_writes == 0); // No pending motion replay.
-        REQUIRE(device.hand.get_force(2s).tactile.size() == 5);
+        REQUIRE(device.hand.get_force(2s).field("fn")->raw.size() == 5);
     }
 }
 
@@ -720,7 +725,7 @@ TEST_CASE("Stopping a nested poll drains its physical query without ending tacti
     stop.get();
     REQUIRE(stopping);
     REQUIRE(still_draining == std::future_status::timeout);
-    REQUIRE(force.get().tactile.size() == 5);
+    REQUIRE(force.get().field("fn")->raw.size() == 5);
     REQUIRE(device.script->angle_queries == 1);
     REQUIRE_FALSE(device.hand.get_health().polling_active);
     device.script->hold_angle = false;
@@ -746,7 +751,7 @@ TEST_CASE("Nested polling has a bounded stop and plan replacement cannot count a
     REQUIRE(device.hand.is_open());
     // State-level revision fencing also rejects completions from an old plan.
     inject_angles(device);
-    REQUIRE(force.get().tactile.size() == 5);
+    REQUIRE(force.get().field("fn")->raw.size() == 5);
     REQUIRE_NOTHROW(device.hand.stop_polling());
     REQUIRE_FALSE(device.hand.get_health().polling_active);
     unified_detail::PythonState state(config);
@@ -774,7 +779,7 @@ TEST_CASE("Caller tactile timeout leaves the shared staged operation and logical
     inject_finger(device, 0xB1);
     validation::complete(command);
     REQUIRE(observed([&] { return test_support::require_value(device.hand.get_cached_snapshot().force).meta.valid; }));
-    REQUIRE(test_support::require_value(device.hand.get_cached_snapshot().force).tactile.size() == 5);
+    REQUIRE(test_support::require_value(device.hand.get_cached_snapshot().force).field("fn")->raw.size() == 5);
     REQUIRE(device.hand.get_health().transaction_latency.count == before + 2);
     REQUIRE(device.script->angle_writes == 1);
 }
@@ -800,7 +805,7 @@ TEST_CASE("Continuously replaced angle targets cannot bypass the boundary cap un
             device.hand.start_polling({{TelemetrySemantic::kAngles, 1ms, AngleFeedbackPolicy::kQueryOnly}});
         }
         device.script->resume.set_value();
-        REQUIRE(force.get().tactile.size() == 5);
+        REQUIRE(force.get().field("fn")->raw.size() == 5);
         device.hand.stop_polling();
         const auto sent = device.transport->sent();
         // Close drains any final queued target before inspecting callback-owned data.
@@ -922,7 +927,7 @@ TEST_CASE("Replacing a plan during a nested query fences its counters without lo
     REQUIRE(observed([&] { return device.script->angle_queries == 1; }));
     device.hand.start_polling({{TelemetrySemantic::kAngles, 3s, AngleFeedbackPolicy::kCommandFeedbackOnly}});
     inject_angles(device);
-    REQUIRE(force.get().tactile.size() == 5);
+    REQUIRE(force.get().field("fn")->raw.size() == 5);
     const auto metrics = angle_metrics(device.hand.get_health());
     REQUIRE(metrics.feedback_policy == AngleFeedbackPolicy::kCommandFeedbackOnly);
     REQUIRE(metrics.completed_reads == 0);
@@ -965,7 +970,7 @@ TEST_CASE("Recovery invalidates nested tactile work and resumes scheduling witho
         REQUIRE(device.script->angle_writes == 0);
         REQUIRE(device.hand.get_cached_snapshot().connection_generation > previous.meta.connection_generation);
         device.hand.stop_polling();
-        REQUIRE(device.hand.get_force(2s).tactile.size() == 5);
+        REQUIRE(device.hand.get_force(2s).field("fn")->raw.size() == 5);
         auto fresh = device.hand.set_angles(std::vector<int32_t>(6, 20));
         validation::complete(fresh);
         REQUIRE(device.script->angle_writes == 1);
@@ -989,13 +994,13 @@ TEST_CASE("Nested query transport failure terminates its enclosing tactile opera
     REQUIRE_THROWS_AS(force.get(), TransportError);
     device.hand.stop_polling();
     const auto cached = test_support::require_value(device.hand.get_cached_snapshot().force);
-    REQUIRE(cached.raw == previous.raw);
+    REQUIRE(cached.field("fn")->raw == previous.field("fn")->raw);
     REQUIRE_FALSE(cached.meta.valid);
     REQUIRE(device.script->finger_requests == 6); // Five cached fingers, then only the failed round's first finger.
     REQUIRE(test_support::require_value(device.hand.get_health().recent_error).context.channel == "angle");
     device.script->on_angle = {};
     device.hand.recover_for(2s);
-    REQUIRE(device.hand.get_force(2s).tactile.size() == 5);
+    REQUIRE(device.hand.get_force(2s).field("fn")->raw.size() == 5);
     REQUIRE(test_support::require_value(device.hand.get_cached_snapshot().force).meta.valid);
 }
 
@@ -1015,7 +1020,7 @@ TEST_CASE("Repeated tactile traffic allows other reads and continuously renewed 
         uint64_t sequence = 0;
         for (unsigned i = 0; i < 12; ++i) {
             const auto sample = device.hand.get_force(2s);
-            if (sample.tactile.size() != 5 || sample.meta.sequence <= sequence) {
+            if (!sample.field("fn") || sample.field("fn")->raw.size() != 5 || sample.meta.sequence <= sequence) {
                 return false;
             }
             sequence = sample.meta.sequence;

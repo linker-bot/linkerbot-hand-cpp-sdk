@@ -18,7 +18,7 @@ TEST_CASE("comm: O30i every polling source reaches the correct snapshot and even
     std::array<std::array<uint8_t, 20>, 9> expected{};
     for (size_t i = 0; i < expected.size(); ++i) {
         const auto mi = static_cast<uint8_t>(i == 8 ? (modern ? 0x0C : 0x0D) : (i < 7 ? i + 1 : 0x09));
-        auto wire = std::vector<uint8_t>(36);
+        auto wire = std::vector<uint8_t>(25);
         for (size_t j = 0; j < wire.size(); ++j) {
             wire[j] = static_cast<uint8_t>(i * 20 + j);
         }

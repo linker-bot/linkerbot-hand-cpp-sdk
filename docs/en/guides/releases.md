@@ -41,11 +41,8 @@ relocation checks and header/example compilation still run. Evidence includes cc
 
 Hand SDK packages contain both hand and paired transport static libraries, headers, CMake packages,
 documentation and read-only command-line examples. Test executables and proprietary drivers/libraries
-are excluded. Versions remain independent. Hand 0.3.12 requires transport 0.3.4 or newer in
-the 0.3 minor line in source, prebuilt and installed-consumer builds.
-
-
-The paired source pin and prebuilt downloads use the same v0.3.4 release.
+are excluded. Hand 2.0.0 requires Transport 2.0.x (minimum 2.0.0) in source, prebuilt
+and installed-consumer builds.
 Rebuild hand and downstream consumers with matching transport headers and libraries;
 public transport structures have grown. Dependency pairing itself adds no hardware
 acceptance; the 0.3.12 scheduling evidence has the limited scope linked above.

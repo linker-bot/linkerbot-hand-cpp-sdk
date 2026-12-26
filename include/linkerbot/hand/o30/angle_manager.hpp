@@ -68,10 +68,6 @@ namespace linkerbot::hand::o30 {
         get_slots(std::chrono::milliseconds timeout_ms = std::chrono::milliseconds{100},
                   ValueKind kind = ValueKind::kActual);
 
-        // Full 72-byte read of MI 0x20. Local SI offsets currently fail.
-        [[nodiscard]] HalfwordPositionData
-        get_halfword(std::chrono::milliseconds timeout_ms = std::chrono::milliseconds{200});
-
         [[nodiscard]] std::optional<AngleData> get_snapshot() const;
 
     private:

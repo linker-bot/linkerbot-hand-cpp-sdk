@@ -15,7 +15,6 @@
 
 `interface_name` 是接口或连接标识，不是设备 CAN 地址。Classic CAN 的 `address` 如显式填写，
 必须与左右手推导出的固定 ID 一致；`host_address` 只用于 L30。
-C++ 当前没有 O20 型号，见[支持状态](../tutorials/o20.md)。
 
 <a id="socketcan"></a>
 

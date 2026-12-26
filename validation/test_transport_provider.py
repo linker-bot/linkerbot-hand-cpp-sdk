@@ -6,6 +6,9 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+MINIMUM = '2.0.0'
+VERSION_CASES = [('0.3.4', False), ('1.9.9', False), (MINIMUM, True),
+                 ('2.0.1', True), ('2.1.0', False), ('3.0.0', False)]
 TARGETS = '''
 add_library(linkerbot::comm INTERFACE IMPORTED GLOBAL)
 set_target_properties(linkerbot::comm PROPERTIES LINKERBOT_COMM_VERSION {version})
@@ -20,11 +23,11 @@ class TransportProviderTests(unittest.TestCase):
         self.root = pathlib.Path(self.temp.name)
         self.source = self.root / 'transport-source'
         self.source.mkdir()
-        (self.source / 'CMakeLists.txt').write_text(TARGETS.format(version='0.3.4'), encoding='utf-8')
+        (self.source / 'CMakeLists.txt').write_text(TARGETS.format(version=MINIMUM), encoding='utf-8')
         self.prefix = self.root / 'transport-prefix'
         self.config = self.prefix / 'lib/cmake/linkerbot-comm'
         self.config.mkdir(parents=True)
-        self.package_version('0.3.4')
+        self.package_version(MINIMUM)
         self.configurations = 0
 
     def package_version(self, version):
@@ -54,25 +57,23 @@ class TransportProviderTests(unittest.TestCase):
                         f'-DLINKERBOT_COMM_SOURCE_DIR={self.source}'], 'Transport: SOURCE')
 
     def test_source_version_floor(self):
-        for version in ['0.3.0', '0.3.1', '0.3.2', '0.3.3', '0.3.4', '0.3.5', '0.4.0']:
+        for version, valid in VERSION_CASES:
             with self.subTest(version=version):
                 (self.source / 'CMakeLists.txt').write_text(TARGETS.format(version=version))
-                valid = version in ['0.3.4', '0.3.5']
                 self.configure(['-DLINKERBOT_COMM_PROVIDER=SOURCE',
                                 f'-DLINKERBOT_COMM_SOURCE_DIR={self.source}'],
                                'Transport: SOURCE' if valid else 'requires linkerbot-comm', valid)
 
     def test_prebuilt_version_floor(self):
-        for version in ['0.3.0', '0.3.1', '0.3.2', '0.3.3', '0.3.4', '0.3.5', '0.4.0']:
+        for version, valid in VERSION_CASES:
             with self.subTest(version=version):
                 self.package_version(version)
-                valid = version in ['0.3.4', '0.3.5']
                 self.configure(['-DLINKERBOT_COMM_PROVIDER=PREBUILT',
                                 f'-DLINKERBOT_COMM_PREBUILT_PREFIX={self.prefix}'],
                                'Transport: PREBUILT' if valid else 'compatible', valid)
 
     def test_parent_target_version_floor(self):
-        for version in ['0.3.3', '0.3.4', '0.3.5', '0.4.0']:
+        for version, valid in VERSION_CASES:
             with self.subTest(version=version):
                 parent = self.root / ('parent-' + version)
                 parent.mkdir()
@@ -85,8 +86,7 @@ class TransportProviderTests(unittest.TestCase):
                     '-DLINKERBOT_BUILD_TESTS=OFF', '-DLINKERBOT_BUILD_TOOLS=OFF',
                     '-DLINKERBOT_BUILD_EXAMPLES=OFF', '-DLINKERBOT_ALLOW_DEPENDENCY_DOWNLOADS=OFF',
                 ], capture_output=True, text=True)
-                self.assertEqual(result.returncode == 0, version in ['0.3.4', '0.3.5'],
-                                 result.stdout + result.stderr)
+                self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
 
     @unittest.skipUnless(os.name == 'nt', 'Windows path syntax')
     def test_untyped_windows_source_path(self):
@@ -144,7 +144,7 @@ include("${CMAKE_CURRENT_BINARY_DIR}/fixture-path.cmake")
     def forwarding_package(self):
         canonical = self.prefix / 'lib/cmake/linkerbot-transport'
         canonical.mkdir(parents=True)
-        (canonical / 'linkerbot-transport-config.cmake').write_text(TARGETS.format(version='0.3.4'), encoding='utf-8')
+        (canonical / 'linkerbot-transport-config.cmake').write_text(TARGETS.format(version=MINIMUM), encoding='utf-8')
         (self.config / 'linkerbot-comm-config.cmake').write_text(
             'include(CMakeFindDependencyMacro)\n'
             'find_dependency(linkerbot-transport CONFIG)\n', encoding='utf-8')

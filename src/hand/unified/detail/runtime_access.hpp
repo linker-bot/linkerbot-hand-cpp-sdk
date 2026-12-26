@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <linkerbot/hand/api/device.hpp>
 #include <linkerbot/hand/runtime/device_runtime.hpp>
 #include <map>
 
@@ -19,6 +20,18 @@ namespace linkerbot::hand::unified_detail {
         private:
             std::optional<size_t> previous_;
         };
+        class AttachedSessionScope {
+        public:
+            AttachedSessionScope(const std::shared_ptr<transport::DeviceSession> &, const HandDevice::RebindSession &);
+            ~AttachedSessionScope();
+            AttachedSessionScope(const AttachedSessionScope &) = delete;
+            AttachedSessionScope &operator=(const AttachedSessionScope &) = delete;
+
+        private:
+            const std::shared_ptr<transport::DeviceSession> *previous_device_;
+            const HandDevice::RebindSession *previous_rebind_;
+        };
+        static std::shared_ptr<transport::DeviceSession> attached_session(const runtime::DeviceRuntime &);
         static void initialized_health(runtime::DeviceRuntime &);
         static size_t inbox_capacity(const runtime::DeviceRuntime &);
         using ErrorCapture = std::shared_ptr<std::atomic<uint64_t>>;
@@ -46,7 +59,7 @@ namespace linkerbot::hand::unified_detail {
         using StageBoundary = std::function<void()>;
         static void with_stage_boundaries(StageBoundary, runtime::DeviceRuntime &, const std::function<void()> &);
         static void stage_boundary(runtime::DeviceRuntime &);
-        static void fault_nested_transaction(runtime::DeviceRuntime &, std::exception_ptr);
+        static void fault_endpoint(runtime::DeviceRuntime &, std::exception_ptr);
         using PlanTransform = std::function<runtime::TransactionPlan(runtime::TransactionPlan)>;
         static void with_response_windows(runtime::DeviceRuntime &runtime, PlanTransform transform,
                                           const std::function<void()> &execute,

@@ -2,11 +2,12 @@
 
 #include <linkerbot/hand/capabilities.hpp>
 #include <linkerbot/hand/runtime/device_runtime.hpp>
+#include <linkerbot/hand/runtime/poll_deadline.hpp>
 
 namespace linkerbot::hand::unified_detail {
     // Fixed Python actor bound, counted in logical transactions per boundary,
     // including failed nested transactions, not in physical frames.
-    inline constexpr unsigned kMaxInterstageAngleTransactions = 4;
+    using runtime::kMaxInterstageAngleTransactions;
 
     inline std::chrono::microseconds python_next_tactile_stage(Model model) {
         using namespace std::chrono_literals;

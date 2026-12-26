@@ -8,9 +8,8 @@
 
 namespace linkerbot::hand::o30 {
 
-    // HOP objects are 36 slots wide. O30 only mounts 20 of them; the rest are
-    // reserved and must not be written (see kSafeWriteSegments).
-    inline constexpr size_t kSlotCount = 36;
+    // The V25 whole-hand object carries 20 public joints and five zero-filled slots.
+    inline constexpr size_t kSlotCount = 25;
     inline constexpr size_t kJointCount = 20;
 
     // Slot index of each assembled joint, in the SDK's canonical order.
@@ -72,19 +71,6 @@ namespace linkerbot::hand::o30 {
         0, 1, 6, 11, 16, 21, 2, 7, 12, 17, 22, 8, 13, 18, 23, 4, 9, 14, 19, 24,
     }};
 
-    // Consecutive mounted ranges used when writing a full 20-joint vector.
-    // Unmounted slots (0x01-0x04, 0x0F, 0x19-0x23) are skipped on purpose.
-    struct WriteSegment {
-        uint8_t si;
-        uint8_t edl;
-    };
-
-    inline constexpr std::array<WriteSegment, 3> kSafeWriteSegments{{
-        {0x00, 1},
-        {0x05, 10},
-        {0x10, 9},
-    }};
-
     inline constexpr uint8_t kThumbRotationSi = 0x00;
     inline constexpr uint8_t kThumbRollSi = 0x05;
     // Protocol yaw group includes thumb roll, followed by four-finger abduction.
@@ -122,9 +108,6 @@ namespace linkerbot::hand::o30 {
 
     [[nodiscard]] std::array<uint8_t, kJointCount> project_u8(const std::array<uint8_t, kSlotCount> &slots);
     [[nodiscard]] std::array<uint8_t, kSlotCount> expand_u8(const std::array<uint8_t, kJointCount> &joints);
-
-    [[nodiscard]] std::array<uint16_t, kJointCount> project_u16(const std::array<uint16_t, kSlotCount> &slots);
-    [[nodiscard]] std::array<uint16_t, kSlotCount> expand_u16(const std::array<uint16_t, kJointCount> &joints);
 
     // Flexion helper: 0 % -> raw 0xFF, 100 % -> raw 0x00.
     // Use indexed helpers for rotation, roll and abduction (increasing raw).

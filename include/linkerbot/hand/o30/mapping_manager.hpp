@@ -21,16 +21,10 @@ namespace linkerbot::hand::o30 {
         MappingManager(MappingManager &&) = delete;
         MappingManager &operator=(MappingManager &&) = delete;
 
-        // Reads the 36-byte map at SI 0x00. Current firmware does not answer.
-        [[nodiscard]] std::array<uint8_t, kSlotCount>
-        get_map(std::chrono::milliseconds timeout_ms = std::chrono::milliseconds{100});
-
         // SI 0x24 length + SI 0x25 enable, 2 bytes.
         [[nodiscard]] JointMapping
         get_length_and_enable(std::chrono::milliseconds timeout_ms = std::chrono::milliseconds{100});
 
-        void set_map(const std::array<uint8_t, kSlotCount> &map,
-                     std::chrono::milliseconds timeout_ms = std::chrono::milliseconds{100});
         void set_length_and_enable(uint8_t length, uint8_t enabled,
                                    std::chrono::milliseconds timeout_ms = std::chrono::milliseconds{100});
 

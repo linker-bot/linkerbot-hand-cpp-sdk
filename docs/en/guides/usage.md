@@ -69,13 +69,14 @@ Use `get_capabilities()` for model-specific features and ranges; unsupported ope
 Vector length must match the device's joint count. `0..100` denotes SDK-normalized position; motion direction depends on the model and angle mapping.
 Check sensor samples for `meta.valid` and `meta.stale`; do not interpret raw counts directly as physical units.
 Tactile fields are declared by capabilities; missing values use `std::nullopt` and must not be filled with zeros.
+On every model, `fns` comes directly from the device. The SDK never derives it from the `fn` matrix.
+`get_normal_force_resultant()` requires one reported `fns` value for each fingertip.
 
 ### Model differences
 
 - Enable L30 with `enable()` before motion, disable it when finished, and check both operation results.
-- Unified `get_configured_speeds()` for Classic L6 and O6 reads cached speed-write responses; it may be unavailable before the first write.
-  Neither supports the measured-speed API `get_speeds()`.
-  On O6 V1.3.2, do not query configured speeds through native `speed.get_blocking()`; this query may change the device speed.
+- Classic L6 reads cached speed-write responses; Classic O6 queries configured speeds with a one-byte `0x05`.
+  Neither supports the measured-speed API `get_speeds()`. One tested O6 V1.3.2 unit reset its speed on the query; see the [O6 tutorial](../tutorials/o6.md#notes).
 - L20 lacks configured-speed and current-limit readback. L30 configured-speed caches represent sent targets, not proof of device application.
 - L20 Lite configured speeds, current limits, and stall parameters use write-response caches, which must be rebuilt after reconnecting.
   The validated V4.6.10 firmware lacks some tactile scalar queries; use the capabilities after connection.
@@ -241,8 +242,10 @@ The unified API checks device capabilities; numeric setters also return `Command
 These getters may actively query the device, read write-response caches, or read sent-target caches. Inspect sample fields
 `meta.origin`, `meta.valid`, and `meta.stale`, and see [Model differences](#model-differences).
 L6 gains, torque output and limit compensation are available through the unified API.
-O30 torque-limit and motion-time methods require explicit `O30Layout::kPythonV25`;
-native Managers retain their mounted V36 layout. Use `save_parameters_confirmed()`
+O30 uses V25 by default. For Classic CAN, set `o30_classic_can = true`; supply the hand side for either bus.
+The request ID defaults to 2 for left and 1 for right. Each chunk waits for its own acknowledgment;
+only complete 20-joint samples are published.
+O30 over CAN FD uses one whole-object frame; on Classic CAN it waits for each of five range replies. Use `save_parameters_confirmed()`
 for Classic L6/O6 persistence ACKs; `save_parameters()` retains its earlier semantics.
 L30 `calibrate()` is an ACK-gated disable/unlock/calibrate sequence and never re-enables motion.
 See [Python behavior baseline](python-behavior-baseline.md) for timing, compatibility
@@ -262,9 +265,8 @@ These operations are not provided by generic `HandDevice` setters. Call the corr
 | Response enablement | L6, L20 Lite: `config.set_reply_enabled()` | Disabling responses may cause blocking calls that require them to time out |
 | Factory restore and configuration saving | L6, O6, L20 Lite: `config.restore_factory()`, `save()` | May change addresses and device configuration |
 | O30 configuration restore and saving | `config.restore_config(true)`, `restore_all(true)`, `save_to_flash(true)` | API requires explicit confirmation arguments |
-| O30 PID | `pid.get()`, `pid.set()` | Select the gain term with `PidTerm` |
 | O30 presets | `preset.get()`, `set_non_trigger()`, `set_raw()` | Indices `1..5`; distinguish non-trigger fields from complete raw data |
-| O30 joint mapping | `mapping.set_map()`, `set_length_and_enable()` | Changes protocol-slot mapping; not the unified percentage mapping |
+| O30 joint mapping | `mapping.get_length_and_enable()`, `set_length_and_enable()` | Changes protocol-slot mapping; not the unified percentage mapping |
 | O30 sensor descriptions and raw data | `sensor.select()`, `get_info()`, `read_data()` | Decode by sensor descriptor; retain metadata and raw data |
 | O30 engineering services | `service.get_status()`, `read_field()`, `write_field()` and dedicated identity/sensor-type setters | Use confirmed field and firmware semantics |
 | O30 units, ranges, and communication diagnostics | `unit.query()`, `get_range()`, `comm_error` | Query physical interpretation and device error history |
@@ -314,7 +316,6 @@ A protocol response still does not verify the mechanical effect.
 
 - O30 `enable.set_masks()`, `enable.get_blocking()`, and `fault.set_faults()` throw unsupported-operation exceptions;
   Manager entry points cannot bypass these restrictions.
-- Current O30 firmware does not respond to `mapping.get_map()`; do not make this read a required connection step.
 - O30 temperature and voltage write APIs exist, but their configuration purpose is unconfirmed; they are not recommended for routine tuning.
 - Confirm unit differences before writing: for example, unified L6 stall times use raw 10 ms counts, while its native Manager uses milliseconds.
 
@@ -400,7 +401,10 @@ should you explicitly select `L6Protocol::kHopV004`. `l6::L6` and `HandDevice` w
 still use Classic CAN. This option is not included in automatic discovery and sends no device protocol-switch command.
 
 HOP integration is based on `docs/protocol/L6_协议帧格式0.0.4_CANFD.xlsx` and uses standard CAN FD frames,
-no BRS, and 16-bit positions. Only offline protocol-vector and FakeTransport validation is complete; hardware acceptance is pending.
+no BRS, and 16-bit positions. If the device already uses HOP over Classic CAN, select
+`L6Protocol::kHopV004Can`. A position write uses four frames with up to five payload bytes
+each, without splitting a joint or writing empty slots. The examples and table below use CAN FD.
+Only offline protocol-vector and FakeTransport validation is complete; hardware acceptance is pending.
 
 #### Explicit connection
 

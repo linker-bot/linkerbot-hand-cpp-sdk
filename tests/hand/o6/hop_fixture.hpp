@@ -44,6 +44,7 @@ namespace o6_hop_test {
             put(info, 0x39, "LHO6-03.3-632-R-B-1-D", 32);
             put(info, 0x59, "HOP", 8);
             put(info, 0x61, "1.0.0", 8);
+            put(info, 0x69, "1.0.0", 16);
             put(info, 0xa1, "1.0.3", 8);
             put(info, 0x89, "V0.9.0", 16);
             put(info, 0xa9, "2.0.0", 8);
@@ -186,6 +187,7 @@ namespace o6_hop_test {
 
     inline hand::HandDeviceConfig config(uint32_t id = 1, bool can_fd = true) {
         hand::HandDeviceConfig result;
+        result.runtime_behavior = hand::RuntimeBehavior::kNative;
         result.model = hand::Model::kO6;
         result.side = hand::HandSide::kRight;
         result.o6_protocol = can_fd ? hand::O6Protocol::kHopV004 : hand::O6Protocol::kHopV004Can;

@@ -1,4 +1,5 @@
 #include "../fake_classic_hand.hpp"
+#include <algorithm>
 #include <can_transport.hpp> // exported compatibility include path
 #include <chrono>
 #include <cstdint>
@@ -7,6 +8,7 @@
 #include <iostream>
 #include <linkerbot/can/fake_transport.hpp>
 #include <linkerbot/hand/adapter_transport.hpp>
+#include <linkerbot/hand/capabilities.hpp>
 #include <linkerbot/hand/discovery.hpp>
 #include <linkerbot/hand/l30/l30.hpp>
 #include <linkerbot/hand/l6/l6.hpp>
@@ -84,7 +86,13 @@ namespace {
         const auto health = device.hand.get_health();
         validation::require(health.transaction_latency.count > 0 && health.transaction_latency.p50.has_value(),
                             "installed logical transaction health missing");
-        validation::require(health.force_fields.size() == 7, "installed force field health projection missing");
+        validation::require(health.force_fields.size() == linkerbot::hand::kForceFields.size(),
+                            "installed force field health count differs from the SDK");
+        for (const auto name : linkerbot::hand::kForceFields) {
+            validation::require(std::any_of(health.force_fields.begin(), health.force_fields.end(),
+                                            [name](const auto &field) { return field.field == name; }),
+                                "installed force field health projection missing");
+        }
         const linkerbot::hand::ForceFieldPolling selection{"fn", 100ms};
         validation::require(selection.interval == 100ms, "installed field interval contract failed");
         for (const auto &channel : health.channels) {

@@ -99,7 +99,7 @@ TEST_CASE("L20Lite tactile batches publish only complete data and exclude single
     auto plan = l20lite::protocol::read_force_sensor_all(0x28);
     auto single = l20lite::protocol::read_force_sensor(0x28, 0xB1, "force_sensor_thumb");
     REQUIRE(plan.exclusion_groups == single.exclusion_groups);
-    REQUIRE(plan.gap == std::chrono::microseconds(2500));
+    REQUIRE(plan.gap == std::chrono::microseconds(6000));
     REQUIRE(plan.publish_after_send);
     REQUIRE(plan.preserve_last_success);
     Message m;

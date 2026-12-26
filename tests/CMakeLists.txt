@@ -42,6 +42,14 @@ add_dependencies(tests async-command-probe python-migration-probe python-health-
 find_package(Python3 COMPONENTS Interpreter QUIET)
 set(LINKERBOT_PYTHON_SDK_DIR "" CACHE PATH "Optional Python SDK source checkout for cross-language async vectors")
 if(Python3_Interpreter_FOUND)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET linkerbot::modbus)
+        add_executable(rs485-device-probe EXCLUDE_FROM_ALL ../validation/rs485_device_probe.cpp)
+        target_link_libraries(rs485-device-probe PRIVATE linkerbot::cpp-sdk)
+        add_dependencies(tests rs485-device-probe)
+        add_test(NAME rs485-device-integration COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../validation/rs485_virtual_bus.py" "$<TARGET_FILE:rs485-device-probe>")
+        set_tests_properties(rs485-device-integration PROPERTIES TIMEOUT 20)
+    endif()
     set(health_reference_options)
     if(LINKERBOT_PYTHON_SDK_DIR)
         list(APPEND health_reference_options --python-sdk "${LINKERBOT_PYTHON_SDK_DIR}")
@@ -210,7 +218,7 @@ target_link_libraries(protocol-tests PRIVATE linkerbot-protocol Catch2::Catch2)
 add_test(NAME protocol-vectors COMMAND protocol-tests "[protocol]")
 
 # L20 production plans are also compiled without Runtime or I/O implementations.
-target_sources(protocol-tests PRIVATE protocol/test_l20_vectors.cpp)
+target_sources(protocol-tests PRIVATE protocol/test_l20_vectors.cpp protocol/test_sdk_vectors.cpp)
 
 # L30 production request/report plans are exercised without Runtime/I/O linkage.
 target_sources(protocol-tests PRIVATE protocol/test_l30_vectors.cpp)

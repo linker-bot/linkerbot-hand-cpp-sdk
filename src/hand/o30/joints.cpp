@@ -32,22 +32,6 @@ namespace linkerbot::hand::o30 {
         return slots;
     }
 
-    std::array<uint16_t, kJointCount> project_u16(const std::array<uint16_t, kSlotCount> &slots) {
-        std::array<uint16_t, kJointCount> joints{};
-        for (size_t i = 0; i < kJointCount; ++i) {
-            joints[i] = slots[kJointSlots[i]];
-        }
-        return joints;
-    }
-
-    std::array<uint16_t, kSlotCount> expand_u16(const std::array<uint16_t, kJointCount> &joints) {
-        std::array<uint16_t, kSlotCount> slots{};
-        for (size_t i = 0; i < kJointCount; ++i) {
-            slots[kJointSlots[i]] = joints[i];
-        }
-        return slots;
-    }
-
     namespace {
         uint8_t scaled_raw(double percent) {
             if (!std::isfinite(percent)) {

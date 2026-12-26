@@ -46,6 +46,7 @@ namespace validation {
 
     inline HandDeviceConfig config(size_t capacity = 16, int timeout_ms = 3000) {
         HandDeviceConfig result;
+        result.runtime_behavior = RuntimeBehavior::kNative;
         result.model = Model::kL6;
         result.side = HandSide::kLeft;
         result.interface_name = "offline-validation";

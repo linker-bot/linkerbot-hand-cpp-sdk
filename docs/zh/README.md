@@ -20,7 +20,6 @@
 | L20 | [十六关节控制与传感器](tutorials/l20.md) |
 | L30 | [CAN FD、使能与十七关节控制](tutorials/l30.md) |
 | O30 | [CAN FD、二十关节控制与动态传感器](tutorials/o30.md) |
-| O20 | [当前不支持的说明](tutorials/o20.md) |
 
 ## 指南与参考
 
