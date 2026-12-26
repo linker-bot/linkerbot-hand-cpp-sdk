@@ -11,7 +11,7 @@ permissions:
 
 env:
   COMM_REPOSITORY: ${{ vars.LINKERBOT_COMM_REPOSITORY || format('{0}/linkerbot-transport-cpp', github.repository_owner) }}
-  COMM_REF: 9f8a314a61d36cca71dfbb7277aab75d61e050ba
+  COMM_REF: f0926b00d7c33bdbcb5f109d74252e817b3fb3b8
 
 jobs:
   released-sdk:
