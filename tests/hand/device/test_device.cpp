@@ -2011,32 +2011,24 @@ TEST_CASE("HandDevice recovery faults when baseline initialization fails", "[com
 TEST_CASE("HandDevice rejects work while recovery reinitializes", "[comm][device][recovery]") {
     auto config = config_for(Model::kL6);
     config.recovery_backoff = std::chrono::milliseconds{0};
-    std::atomic<FakeTransport *> active_transport{nullptr};
-    std::atomic<size_t> factory_calls{0};
+    std::promise<void> reconnecting;
+    std::promise<void> resume;
+    auto gate = resume.get_future();
+    size_t factory_calls = 0;
     HandDevice device(config, [&]() {
-        const auto call = factory_calls.fetch_add(1, std::memory_order_acq_rel) + 1;
         auto next = std::make_unique<FakeTransport>();
-        active_transport.store(next.get(), std::memory_order_release);
         std::shared_ptr<o30_comm::HopEndpoint> unused;
-        install_fake_telemetry(Model::kL6, next.get(), unused);
-        install_classic_identity(next.get(), Model::kL6, "LHL6-1-123-L", 0x28, true,
-                                 call == 1 ? std::chrono::milliseconds{0} : std::chrono::milliseconds{100});
+        install_fake_device(Model::kL6, next.get(), unused);
+        if (++factory_calls == 2) {
+            reconnecting.set_value();
+            gate.wait_for(std::chrono::seconds{2});
+        }
         return std::unique_ptr<linkerbot::can::CANTransport>(std::move(next));
     });
 
     device.open();
-    std::exception_ptr recovery_error;
-    std::thread recovery([&] {
-        try {
-            device.recover();
-        } catch (...) {
-            recovery_error = std::current_exception();
-        }
-    });
-    REQUIRE(wait_until([&] {
-        const auto current = active_transport.load(std::memory_order_acquire);
-        return factory_calls.load(std::memory_order_acquire) == 2 && current && !current->sent().empty();
-    }));
+    auto recovery = std::async(std::launch::async, [&] { device.recover(); });
+    REQUIRE(reconnecting.get_future().wait_for(std::chrono::seconds{2}) == std::future_status::ready);
 
     const auto health = device.get_health();
     REQUIRE(health.lifecycle_state == LifecycleState::kRecovering);
@@ -2048,8 +2040,8 @@ TEST_CASE("HandDevice rejects work while recovery reinitializes", "[comm][device
     REQUIRE_THROWS_AS(completed(device.set_angles(std::vector<int32_t>(6, 50))), DeviceNotReadyError);
     REQUIRE_THROWS_AS(device.start_polling(), DeviceNotReadyError);
 
-    recovery.join();
-    REQUIRE_FALSE(recovery_error);
+    resume.set_value();
+    recovery.get();
     REQUIRE(device.is_open());
     REQUIRE(device.get_health().identity_verified);
     device.close();
