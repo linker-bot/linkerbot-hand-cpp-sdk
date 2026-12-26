@@ -117,7 +117,7 @@ namespace linkerbot::hand::l20::protocol {
     }
     inline constexpr std::array<uint8_t, 5> kForcePrefixes{0xB1, 0xB2, 0xB3, 0xB4, 0xB5};
 
-    inline can::Message force_request(uint32_t id, uint8_t prefix) {
+    inline can::Message force_request(uint32_t id, const uint8_t prefix) {
         can::Message message{};
         message.format = can::FrameFormat::kClassic;
         message.id = id;

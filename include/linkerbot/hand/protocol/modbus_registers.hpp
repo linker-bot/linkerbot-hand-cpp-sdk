@@ -151,7 +151,8 @@ namespace linkerbot::hand::modbus {
 
     // FC04 uses the low byte of the geometry word. O6 returns metadata
     // separately and may need two reads (125 registers maximum per request).
-    inline Shape geometry(const Words &words, uint16_t sensor, unsigned limit, const std::optional<Shape> &size = {}) {
+    inline Shape geometry(const Words &words, uint16_t sensor, const unsigned limit,
+                          const std::optional<Shape> &size = {}) {
         if (words.size() < 2) {
             throw std::invalid_argument("invalid matrix metadata response length");
         }
@@ -173,10 +174,10 @@ namespace linkerbot::hand::modbus {
     inline std::vector<Words> matrix_rows(const Words &data, size_t offset, const Shape &shape, uint16_t cell_max) {
         const auto [rows, columns] = shape;
         if (!rows || !columns || rows > 15 || columns > 15 || offset > data.size() ||
-            data.size() - offset < rows * columns) {
+            data.size() - offset < static_cast<size_t>(rows) * columns) {
             throw std::invalid_argument("invalid matrix cells returned by device");
         }
-        auto cell = data.begin() + offset;
+        auto cell = data.data() + offset;
         std::vector<Words> matrix;
         matrix.reserve(rows);
         for (unsigned r = 0; r < rows; ++r) {
@@ -300,8 +301,8 @@ namespace linkerbot::hand::modbus {
         bool variable() const { return layout_.variable; }
         bool chunk() const { return shape_.has_value(); }
         bool last_chunk() const {
-            return !layout_.variable ||
-                   (shape_ && cells_.size() + plan_.back().count == shape_->first * shape_->second);
+            return !layout_.variable || (shape_ && cells_.size() + plan_.back().count ==
+                                                       static_cast<size_t>(shape_->first) * shape_->second);
         }
         bool done() const { return matrices_.size() == 5; }
         unsigned max_exchanges() const {
@@ -339,7 +340,7 @@ namespace linkerbot::hand::modbus {
                     throw std::invalid_argument("invalid matrix metadata response length");
                 }
                 shape_ = geometry(words, sensor(), layout_.max_cells);
-                cells_.reserve(shape_->first * shape_->second);
+                cells_.reserve(static_cast<size_t>(shape_->first) * shape_->second);
                 plan_ = {matrix_chunk(layout_, *shape_, 0)};
                 return;
             } else {
@@ -348,7 +349,7 @@ namespace linkerbot::hand::modbus {
                     throw std::invalid_argument("invalid matrix cells returned by device");
                 }
                 cells_.insert(cells_.end(), words.begin(), words.end());
-                if (cells_.size() < shape_->first * shape_->second) {
+                if (cells_.size() < static_cast<size_t>(shape_->first) * shape_->second) {
                     plan_ = {matrix_chunk(layout_, *shape_, static_cast<unsigned>(cells_.size()))};
                     return;
                 }
@@ -402,10 +403,9 @@ namespace linkerbot::hand::modbus {
         if (indices.empty()) {
             return result;
         }
-        Words values;
-        for (auto index : indices) {
-            values.push_back(block.at(index));
-        }
+        Words values(indices.size());
+        std::transform(indices.begin(), indices.end(), values.begin(),
+                       [&block](auto index) { return block.at(index); });
         result.raw = register_bytes(values, false);
         if (opaque) {
             constexpr auto digits = "0123456789abcdef";
@@ -468,7 +468,7 @@ namespace linkerbot::hand::modbus {
         }
         RegisterIdentity result;
         if (p.uid_start) {
-            const Words uid(block.begin() + *p.uid_start, block.end());
+            const Words uid(block.begin() + static_cast<Words::difference_type>(*p.uid_start), block.end());
             decode_uid(result, model, uid);
             if (!configured && !result.side) {
                 return {};

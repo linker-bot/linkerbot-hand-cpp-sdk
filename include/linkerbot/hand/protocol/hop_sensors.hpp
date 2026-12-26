@@ -209,7 +209,7 @@ namespace linkerbot::hand::protocol::hop {
     public:
         using Sensors = std::array<std::pair<std::string, uint16_t>, 5>;
         SensorRound(const Sensors &sensors, bool batch_fd) {
-            for (uint8_t i = 0; i < sensors.size(); ++i) {
+            for (size_t i = 0; i < sensors.size(); ++i) {
                 const auto &[type, size] = sensors[i];
                 if (!size) {
                     continue;

@@ -1,4 +1,5 @@
 #include "detail/object_device.hpp"
+#include "../detail/checked_optional.hpp"
 #include "../detail/hop_tactile.hpp"
 #include "detail/cached_snapshot.hpp"
 #include "detail/common.hpp"
@@ -100,10 +101,13 @@ namespace linkerbot::hand::unified_detail {
         return core_->query<Bytes>(z::transaction(address_, command, counter, values), deadline);
     }
 
-    ObjectDevice::Bytes ObjectDevice::transfer(uint8_t mi, size_t offset, size_t length, bool configured,
+    ObjectDevice::Bytes ObjectDevice::transfer(uint8_t mi, const size_t offset, size_t length, bool configured,
                                                runtime::Deadline deadline, const Bytes &values, bool batch_fd) {
         const bool fd = caps_.transport.kind == TransportKind::kCanFd;
         const auto capacity = fd && batch_fd && values.empty() ? size_t{255} : o6::hop::max_payload_bytes(fd);
+        if (!values.empty() && values.size() < length) {
+            throw ValidationError("short HOP object write");
+        }
         Bytes result;
         result.reserve(length);
         while (result.size() < length) {
@@ -111,7 +115,8 @@ namespace linkerbot::hand::unified_detail {
             const auto count = std::min(capacity, length - start);
             Bytes write;
             if (!values.empty()) {
-                write.assign(values.begin() + start, values.begin() + start + count);
+                const auto *first = values.data() + start;
+                write.assign(first, first + count);
             }
             auto plan = v25()
                             ? o30::v25::range_transaction(address_, {mi, configured}, offset + start, count, write, fd)
@@ -298,7 +303,8 @@ namespace linkerbot::hand::unified_detail {
             data.timestamp = core_->response_provenance().received_at;
             *fingers[i] = l30::FingerForceData::from_payload(l30::kAllFingers[i], raw, data.timestamp);
         }
-        return *unified_snapshot(source, caps_.model, caps_.side, caps_).force;
+        auto snapshot = unified_snapshot(source, caps_.model, caps_.side, caps_);
+        return std::move(detail::checked_value(snapshot.force, "missing L30 tactile sample"));
     }
 
     void ObjectDevice::publish(T semantic, std::vector<double> values, bool command) {

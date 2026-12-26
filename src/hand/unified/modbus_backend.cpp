@@ -59,18 +59,18 @@ namespace linkerbot::hand::unified_detail {
     } // namespace
 
     std::shared_ptr<Session> session_for(const HandDeviceConfig &config) {
-        if (config.rs485->session) {
-            return config.rs485->session;
+        const auto &serial = serial_config(config);
+        if (serial.session) {
+            return serial.session;
         }
         // Share one physical FIFO and serial port across different units.
-        const auto &serial = *config.rs485;
         auto guard = serial.late_response_guard;
         if (!guard && config.runtime_behavior == RuntimeBehavior::kPython) {
             guard = 200ms;
         }
         linkerbot::modbus::RtuConfig options;
         options.serial.port = config.interface_name;
-        options.serial.baud_rate = config.rs485->baudrate;
+        options.serial.baud_rate = serial.baudrate;
         options.serial.data_bits = serial.data_bits;
         using linkerbot::serial::Parity;
         using linkerbot::serial::StopBits;
@@ -188,15 +188,14 @@ namespace linkerbot::hand::unified_detail {
             void finish_initialization() override { state_.initialized(); }
 
             DeviceIdentity verify_identity(HandSide side, std::chrono::milliseconds timeout) override {
-                const auto admission =
-                    std::chrono::ceil<std::chrono::milliseconds>(config_.rs485->acquire_timeout.value_or(
-                        config_.runtime_behavior == RuntimeBehavior::kPython ? 1s : 0s));
+                const auto &serial = serial_config(config_);
+                const auto admission = std::chrono::ceil<std::chrono::milliseconds>(
+                    serial.acquire_timeout.value_or(config_.runtime_behavior == RuntimeBehavior::kPython ? 1s : 0s));
                 const auto deadline = bounded(admission + timeout);
                 const auto token = cancellation();
                 auto lease = gate_->acquire(false, deadline, token);
                 auto reading = rtu_response(timeout, [&] {
-                    return registers_.identify(
-                        {deadline, token, timeout, config_.rs485->acquire_timeout, config_.rs485->send_timeout});
+                    return registers_.identify({deadline, token, timeout, serial.acquire_timeout, serial.send_timeout});
                 });
                 auto identity = modbus::device_identity(config_.model, unit_, reading, side);
                 identity.meta = metadata(T::kAngles);
@@ -205,15 +204,15 @@ namespace linkerbot::hand::unified_detail {
             }
 
             CommandHandle submit(const CommandRequest &request) override {
+                const auto &serial = serial_config(config_);
                 static std::atomic<uint64_t> direct_id{1};
                 const auto family =
                     request.operation ? CommandFamily::kDiscreteOperation : command_family(request.semantic);
                 auto handle = request.completion ? *request.completion
                                                  : CommandHandle(direct_id++, family, AckSupport::kRequired);
                 const auto window = response_window();
-                const auto admission =
-                    std::chrono::ceil<std::chrono::milliseconds>(config_.rs485->acquire_timeout.value_or(
-                        config_.runtime_behavior == RuntimeBehavior::kPython ? 1s : 0s));
+                const auto admission = std::chrono::ceil<std::chrono::milliseconds>(
+                    serial.acquire_timeout.value_or(config_.runtime_behavior == RuntimeBehavior::kPython ? 1s : 0s));
                 const auto deadline = std::min(request.deadline.value_or(Deadline::max()), bounded(admission + window));
                 const auto token = request.completion ? request.cancellation : cancellation();
                 const auto lease = request.execution_lease
@@ -230,7 +229,7 @@ namespace linkerbot::hand::unified_detail {
                             throw UnsupportedOperationError("operation is unavailable on this Modbus hand");
                         }
                         return registers_.clear_faults(
-                            {deadline, token, window, config_.rs485->acquire_timeout, config_.rs485->send_timeout});
+                            {deadline, token, window, serial.acquire_timeout, serial.send_timeout});
                     }
                     const auto entry =
                         std::find_if(std::begin(kModbusCommands), std::end(kModbusCommands),
@@ -238,9 +237,8 @@ namespace linkerbot::hand::unified_detail {
                     if (entry == std::end(kModbusCommands)) {
                         throw UnsupportedOperationError("command is unavailable on this Modbus hand");
                     }
-                    return registers_.write(
-                        entry->first, {request.raw_values.begin(), request.raw_values.end()},
-                        {deadline, token, window, config_.rs485->acquire_timeout, config_.rs485->send_timeout});
+                    return registers_.write(entry->first, {request.raw_values.begin(), request.raw_values.end()},
+                                            {deadline, token, window, serial.acquire_timeout, serial.send_timeout});
                 });
                 if (result.request_dispatched) {
                     if (request.dispatched) {
@@ -463,9 +461,13 @@ namespace linkerbot::hand::unified_detail {
                 return object_metadata(sample, caps_, semantic);
             }
             template <typename Value> static runtime::Sample publication(Value value, const SampleMeta &meta) {
-                return {
-                    std::move(value),           true,          *meta.collected_at,        meta.connection_generation,
-                    meta.connection_generation, meta.sequence, protocol::Origin::response};
+                return {std::move(value),
+                        true,
+                        detail::checked_value(meta.collected_at, "missing Modbus collection time"),
+                        meta.connection_generation,
+                        meta.connection_generation,
+                        meta.sequence,
+                        protocol::Origin::response};
             }
             TelemetrySample read_value(T semantic, Deadline deadline, bool polling) {
                 const auto started = Clock::now();
@@ -490,7 +492,8 @@ namespace linkerbot::hand::unified_detail {
                             field.meta.sequence = sequence;
                         }
                     }
-                    state_.health_metrics().completed(started, *meta.collected_at);
+                    state_.health_metrics().completed(
+                        started, detail::checked_value(meta.collected_at, "missing Modbus collection time"));
                     if (state_.read_succeeded(semantic, polling)) {
                         std::lock_guard lock(poll_mutex_);
                         ++poll_revision_;
@@ -503,14 +506,14 @@ namespace linkerbot::hand::unified_detail {
                 }
             }
             TelemetrySample acquire(T semantic, Deadline deadline, runtime::CancellationToken token) {
+                const auto &serial = serial_config(config_);
                 if (!caps_.supports(semantic)) {
                     throw UnsupportedOperationError("unsupported Modbus telemetry");
                 }
                 if (semantic == T::kForce) {
                     auto matrices = registers_.read_tactile(
-                        {deadline, token, {}, config_.rs485->acquire_timeout, config_.rs485->send_timeout},
-                        config_.rs485->matrix_size, [&] { return gate_->acquire(false, deadline, token); },
-                        response_window());
+                        {deadline, token, {}, serial.acquire_timeout, serial.send_timeout}, serial.matrix_size,
+                        [&] { return gate_->acquire(false, deadline, token); }, response_window());
                     ForceSample sample;
                     ForceFieldSample field;
                     field.name = "fn";
@@ -543,9 +546,8 @@ namespace linkerbot::hand::unified_detail {
                     throw UnsupportedOperationError("unsupported Modbus telemetry");
                 }
                 const auto lease = gate_->acquire(false, deadline, token);
-                const auto values =
-                    registers_.read(entry->first, {deadline, token, response_window(), config_.rs485->acquire_timeout,
-                                                   config_.rs485->send_timeout});
+                const auto values = registers_.read(
+                    entry->first, {deadline, token, response_window(), serial.acquire_timeout, serial.send_timeout});
                 switch (semantic) {
                 case T::kAngles: {
                     auto value = raw_sample<AngleSample>(values);
@@ -634,7 +636,7 @@ namespace linkerbot::hand::unified_detail {
                         try {
                             auto budget = response_window();
                             if (ticket->semantic == T::kForce) {
-                                budget *= registers_.tactile_max_exchanges(config_.rs485->matrix_size);
+                                budget *= registers_.tactile_max_exchanges(serial_config(config_).matrix_size);
                             }
                             budget += 1s;
                             (void)read_value(ticket->semantic, bounded(budget), true);

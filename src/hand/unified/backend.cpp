@@ -1,4 +1,5 @@
 #include "detail/backend.hpp"
+#include "../detail/checked_optional.hpp"
 #include "../detail/hop_can_mode.hpp"
 #include "../discovery/l30_peer.hpp"
 #include "detail/cached_snapshot.hpp"
@@ -281,8 +282,8 @@ namespace linkerbot::hand::unified_detail {
                 }
                 if (has_command_cache) {
                     const std::lock_guard<std::mutex> lock(progress->mutex);
-                    if (progress->publish_before_dispatch) {
-                        dispatch(progress->sent, *progress->publish_before_dispatch);
+                    if (const auto stamp = progress->publish_before_dispatch) {
+                        dispatch(progress->sent, *stamp);
                     }
                 }
                 deactivate();
@@ -497,7 +498,9 @@ namespace linkerbot::hand::unified_detail {
                         const auto op =
                             runtime.operation(runtime::deadline_after(detail::hop_can_operation_budget(timeout)));
                         return detail::read_hop_can_configuration_blocking(
-                            runtime, capabilities_.transport.request_id.value(), fd, timeout, config_.hop_brs);
+                            runtime,
+                            detail::checked_value(capabilities_.transport.request_id, "missing HOP request ID"), fd,
+                            timeout, config_.hop_brs);
                     }
                 }
                 throw UnsupportedOperationError("CAN configuration is not supported by this device");
@@ -520,8 +523,9 @@ namespace linkerbot::hand::unified_detail {
                         const auto op =
                             runtime.operation(runtime::deadline_after(detail::hop_can_operation_budget(timeout)));
                         return detail::set_hop_can_interface_mode_blocking(
-                            runtime, capabilities_.transport.request_id.value(), fd, mode, save_to_flash, timeout,
-                            config_.hop_brs);
+                            runtime,
+                            detail::checked_value(capabilities_.transport.request_id, "missing HOP request ID"), fd,
+                            mode, save_to_flash, timeout, config_.hop_brs);
                     }
                 }
                 throw UnsupportedOperationError("CAN configuration is not supported by this device");

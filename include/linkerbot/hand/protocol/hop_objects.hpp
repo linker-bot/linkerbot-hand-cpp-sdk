@@ -37,9 +37,8 @@ namespace linkerbot::hand::protocol::hop {
     // coverage and ignore wholly unrelated ranges from the same object.
     class ObjectRange {
     public:
-        ObjectRange(uint8_t mi, uint8_t start, size_t size, bool rts)
-            : mi_(mi), start_(start), rts_(rts), remaining_(size) {
-            if (size == 0 || size > 256U - start) {
+        ObjectRange(uint8_t mi, uint8_t si, size_t size, bool rts) : mi_(mi), start_(si), rts_(rts), remaining_(size) {
+            if (size == 0 || size > 256U - si) {
                 throw std::invalid_argument("invalid HOP object range");
             }
             data_.resize(size);
@@ -74,7 +73,7 @@ namespace linkerbot::hand::protocol::hop {
         bool stage_complete(size_t stage) const {
             const auto first = stage_offset(stage);
             const auto stop = std::min(first + o6::hop::kMaxCan20Payload, data_.size());
-            return std::all_of(seen_.begin() + first, seen_.begin() + stop, [](uint8_t b) { return b != 0; });
+            return std::all_of(seen_.data() + first, seen_.data() + stop, [](uint8_t b) { return b != 0; });
         }
 
         Bytes assembled() const {
@@ -340,7 +339,7 @@ namespace linkerbot::hand::protocol::hop {
                 throw std::invalid_argument("invalid HOP six-axis object length");
             }
             for (size_t i = 0; i < out.size(); ++i) {
-                out[i] = read_u16_le(data.data() + 2 * (o6::hop::kJointSlots[i] - 5));
+                out[i] = read_u16_le(data.data() + 2 * static_cast<size_t>(o6::hop::kJointSlots[i] - 5));
             }
         }
         return out;
@@ -354,7 +353,7 @@ namespace linkerbot::hand::protocol::hop {
         for (const auto &[start, count] : six_spans(width, can_fd)) {
             ObjectRange range(mi, static_cast<uint8_t>(start * width), count * width, rts);
             const auto &payload = range.collect(ranges, next);
-            std::copy(payload.begin(), payload.end(), values.begin() + (start - 5) * width);
+            std::copy(payload.begin(), payload.end(), values.data() + (start - 5) * width);
         }
         if (next != ranges.size()) {
             throw std::invalid_argument("unexpected trailing HOP six-axis ranges");

@@ -52,11 +52,15 @@ namespace linkerbot::hand::unified_detail {
             const auto last = last_seen.find(fns);
             if (field && field->meta.valid && field->meta.collected_at &&
                 (last == last_seen.end() || last->second < *field->meta.collected_at)) {
-                try {
-                    publish_if_new(std::optional{normal_force_resultant(*snapshot.force)}, fns, queue, last_seen);
-                } catch (const UnsupportedOperationError &) {
-                    // A subset of fingertips can expose FnS without a complete resultant.
-                }
+                const auto resultant = [&]() -> std::optional<NormalForceResultantSample> {
+                    try {
+                        return normal_force_resultant(*snapshot.force);
+                    } catch (const UnsupportedOperationError &) {
+                        // A subset of fingertips can expose FnS without a complete resultant.
+                        return std::nullopt;
+                    }
+                };
+                publish_if_new(resultant(), fns, queue, last_seen);
             }
         }
         publish_if_new(snapshot.voltages, TelemetrySemantic::kVoltages, queue, last_seen);

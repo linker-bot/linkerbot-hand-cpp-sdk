@@ -60,7 +60,7 @@ namespace linkerbot::hand::l6::hop {
         }
         std::vector<uint8_t> slots(20);
         for (size_t i = 0; i < kJointSlots.size(); ++i) {
-            std::copy_n(canonical.begin() + 2 * i, 2, slots.begin() + 2 * (kJointSlots[i] - 5));
+            std::copy_n(canonical.data() + 2 * i, 2, slots.data() + 2 * static_cast<size_t>(kJointSlots[i] - 5));
         }
 
         // FD can carry all five roots, classic CAN only two at a time.
@@ -73,7 +73,7 @@ namespace linkerbot::hand::l6::hop {
         plan.publish_after_send = true;
         std::vector<decltype(plan.consume)> checks;
         for (const auto &[start, count] : spans) {
-            const auto first = slots.begin() + 2 * (start - 5);
+            const auto first = slots.data() + 2 * (start - 5);
             auto part = transaction(id, mi, start * 2, count * 2, {first, first + count * 2}, rts, {}, can_fd);
             plan.frames.push_back(part.frames.front());
             checks.push_back(std::move(part.consume));
@@ -87,7 +87,7 @@ namespace linkerbot::hand::l6::hop {
                     continue;
                 }
                 const auto &bytes = std::any_cast<const std::vector<uint8_t> &>(part.value);
-                const auto out = result.begin() + (spans[i].first - 5) * 2;
+                const auto out = result.data() + (spans[i].first - 5) * 2;
                 if ((received & (1U << i)) && !std::equal(bytes.begin(), bytes.end(), out)) {
                     throw ProtocolError("conflicting L6 HOP write replies");
                 }

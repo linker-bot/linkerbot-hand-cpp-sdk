@@ -135,7 +135,7 @@ namespace linkerbot::hand::l30_z::protocol {
     inline constexpr uint8_t kProduct = 0xc0, kVersion = 0xc1, kAddress = 0xc3;
     inline constexpr std::array<uint8_t, 5> kFingers{0xb1, 0xb2, 0xb3, 0xb4, 0xb5};
 
-    inline hand::protocol::TransactionPlan transaction(uint8_t node, uint8_t command, uint8_t counter,
+    inline hand::protocol::TransactionPlan transaction(uint8_t node, const uint8_t command, uint8_t counter,
                                                        const Bytes &payload = {}) {
         const bool write = !payload.empty();
         const auto id = request_id(node, command, write);

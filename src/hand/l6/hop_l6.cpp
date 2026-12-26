@@ -142,7 +142,8 @@ namespace linkerbot::hand::l6 {
             std::vector<uint8_t> values(length);
             for (const auto &[first, count] : hand::protocol::hop::six_spans(width, false)) {
                 const auto chunk = read_range(mi, first * width, count * width, rts, deadline);
-                std::copy(chunk.begin(), chunk.end(), values.begin() + (first - 5) * width);
+                std::copy(chunk.begin(), chunk.end(),
+                          values.begin() + static_cast<std::ptrdiff_t>((first - 5) * width));
             }
             return values;
         }

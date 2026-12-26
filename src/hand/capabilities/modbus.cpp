@@ -7,12 +7,13 @@ namespace linkerbot::hand::unified_detail {
         if (!identity_probe::rule_for(config.model).modbus) {
             throw ValidationError("the configured hand model does not support Modbus RTU");
         }
+        const auto &serial = serial_config(config);
         const auto unit = config.address.value_or(1);
-        if (!config.rs485->baudrate || unit == 0 || unit > 247) {
+        if (!serial.baudrate || unit == 0 || unit > 247) {
             throw ValidationError("Modbus RTU requires positive baudrate and a unit ID within 1..247");
         }
         const auto &profile = modbus::profile(model_spelling(config.model));
-        if (const auto size = config.rs485->matrix_size) {
+        if (const auto size = serial.matrix_size) {
             (void)modbus::matrix_plan(profile, 1, size);
         }
         DeviceCapabilities caps;
@@ -21,7 +22,7 @@ namespace linkerbot::hand::unified_detail {
         caps.joints = declared_capabilities(config.model, config.side).joints;
         auto &transport = caps.transport;
         transport.kind = TransportKind::kRs485;
-        transport.nominal_bitrate = config.rs485->baudrate;
+        transport.nominal_bitrate = serial.baudrate;
         transport.request_id = transport.response_id = unit;
         transport.node_id = static_cast<uint8_t>(unit);
         transport.addressing_note = "Modbus RTU unicast, unit ID 1..247";

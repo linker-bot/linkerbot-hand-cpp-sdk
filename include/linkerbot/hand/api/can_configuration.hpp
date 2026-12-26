@@ -159,6 +159,8 @@ namespace linkerbot::hand::detail {
                 return true;
             }
             break;
+        default:
+            break;
         }
         throw ProtocolError("invalid HOP CAN configuration write");
     }

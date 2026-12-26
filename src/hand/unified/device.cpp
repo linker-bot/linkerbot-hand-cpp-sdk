@@ -1230,13 +1230,15 @@ namespace linkerbot::hand {
             return identity;
         } catch (...) {
             const auto original = std::current_exception();
-            bool mismatch = false;
-            try {
-                std::rethrow_exception(original);
-            } catch (const IdentityMismatchError &) {
-                mismatch = true;
-            } catch (...) {
-            }
+            const bool mismatch = [&] {
+                try {
+                    std::rethrow_exception(original);
+                } catch (const IdentityMismatchError &) {
+                    return true;
+                } catch (...) {
+                    return false;
+                }
+            }();
             const auto invalidate_identity = [&] {
                 {
                     const std::lock_guard<std::mutex> lock(impl_->mutex_);

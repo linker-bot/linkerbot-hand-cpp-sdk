@@ -19,7 +19,7 @@ namespace linkerbot::hand::a30 {
         names[2] = "middle_roll";
         names[3] = "ring_roll";
         names[4] = "pinky_roll";
-        for (size_t i = 1; i < kJointNames.size(); ++i) {
+        for (size_t i = 1; i < kJointCount; ++i) {
             names[i + 4] = kJointNames[i];
         }
         constexpr std::string_view extra[]{"wrist_roll", "wrist_yaw",  "wrist_pitch", "palm_roll",

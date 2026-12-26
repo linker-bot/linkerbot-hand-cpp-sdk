@@ -52,10 +52,13 @@ namespace linkerbot::hand::protocol::classic {
 
         const auto &version(uint8_t opcode) const {
             const auto found = std::find(opcodes.begin(), opcodes.end(), opcode);
-            if (found == opcodes.end() || !versions_[found - opcodes.begin()]) {
-                throw std::invalid_argument("version response is missing");
+            if (found != opcodes.end()) {
+                const auto &value = versions_[found - opcodes.begin()];
+                if (value) {
+                    return *value;
+                }
             }
-            return *versions_[found - opcodes.begin()];
+            throw std::invalid_argument("version response is missing");
         }
         bool complete() const {
             return product_ &&

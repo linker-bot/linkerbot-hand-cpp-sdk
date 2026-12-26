@@ -173,7 +173,7 @@ namespace linkerbot::hand {
                 throw ValidationError("A30 requires an explicit side and HOP request ID within 0..0x3FE");
             }
             auto result = capabilities_detail::a30_profile(config.side);
-            result.transport.request_id = *config.address;
+            result.transport.request_id = config.address;
             result.transport.response_id = *config.address | 0x400U;
             if (config.a30_classic_can) {
                 result.transport.kind = TransportKind::kCan;

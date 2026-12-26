@@ -18,7 +18,7 @@ namespace linkerbot::hand {
         unsigned priority = 0; // Stable public code order can differ from description order.
 
         template <typename Code>
-        constexpr FaultFlag(Code code, const char *name, const char *description, unsigned priority = 0)
+        constexpr FaultFlag(Code code, const char *name, const char *const description, unsigned priority = 0)
             : mask(static_cast<uint8_t>(code)), name(name), description(description), priority(priority) {}
     };
 

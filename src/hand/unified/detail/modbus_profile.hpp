@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../detail/checked_optional.hpp"
 #include <linkerbot/hand/api/config.hpp>
 #include <linkerbot/hand/protocol/modbus_registers.hpp>
 
@@ -35,6 +36,10 @@ namespace linkerbot::hand::unified_detail {
         {"force_fds", TelemetrySemantic::kForceFds},
         {"force_px", TelemetrySemantic::kForcePx},
     };
+
+    inline const HandRS485Config &serial_config(const HandDeviceConfig &config) {
+        return detail::checked_value(config.rs485, "Modbus requires an RS485 configuration");
+    }
 
     DeviceCapabilities modbus_capabilities(const HandDeviceConfig &config);
 } // namespace linkerbot::hand::unified_detail

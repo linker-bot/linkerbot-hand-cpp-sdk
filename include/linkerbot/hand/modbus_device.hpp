@@ -21,7 +21,11 @@ namespace linkerbot::hand::modbus {
 
         [[nodiscard]] RegisterIdentity identify(Options options) {
             // An opaque factory UID remains unverified (no reported side).
-            return decode_identity(model_, read_block(identity_request(profile_), options), side_).value();
+            auto identity = decode_identity(model_, read_block(identity_request(profile_), options), side_);
+            if (!identity) {
+                throw std::bad_optional_access{};
+            }
+            return std::move(*identity);
         }
 
         [[nodiscard]] Words read(const std::string &name, Options options) {
