@@ -4,6 +4,7 @@
 
 ## 2.0.0 — 2026-12-26
 
+- Budget L30 discovery by request count on coarse system timers. Keep the overall timeout and allow unlimited batch sizes.
 - Require Transport C++ 2.0.x (minimum 2.0.0) for source and installed builds. Rebuild consumers with matching headers and libraries.
 - Share device discovery, runtime, recovery and sample publication across CAN, CAN FD and RS485. Keep cached data tied to the connection that received it.
 - Use `ForceSample::fields` for tactile values and `get_sensor_info()` for sensor layout. FnS is available only when reported by the device. See the [migration notes](RELEASE_NOTES.md#200).
