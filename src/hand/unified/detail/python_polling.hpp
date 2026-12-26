@@ -5,7 +5,7 @@
 namespace linkerbot::hand::unified_detail {
     struct PythonPollingPlan {
         PollingPlan queries;
-        std::map<std::string, std::chrono::milliseconds> fields;
+        std::map<std::string, std::chrono::microseconds> fields;
     };
     DeviceCapabilities python_force_capabilities(DeviceCapabilities capabilities);
     std::string python_health_channel(TelemetrySemantic semantic);

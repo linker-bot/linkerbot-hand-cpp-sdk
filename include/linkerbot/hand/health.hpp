@@ -90,6 +90,7 @@ namespace linkerbot::hand {
         std::string channel;
         bool supported = true;
         bool polling_active = false;
+        bool polling_paused = false;
         double requested_hz = 0.0;
         double achieved_hz = 0.0;
         uint64_t missed_deadlines = 0;

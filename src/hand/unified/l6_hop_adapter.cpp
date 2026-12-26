@@ -19,7 +19,9 @@ namespace linkerbot::hand::unified_detail {
                 throw UnsupportedOperationError("unsupported L6 HOP command");
             }
         }
-        return {2, request.ack_expectation != AckExpectation::kNone};
+        const bool split = request.semantic == CommandSemantic::kAngles &&
+                           device.capabilities().transport.kind == TransportKind::kCan;
+        return {split ? 4U : 2U, request.ack_expectation != AckExpectation::kNone};
     }
     TelemetrySample read_telemetry(l6::HopL6 &device, TelemetrySemantic semantic, std::chrono::milliseconds timeout) {
         switch (semantic) {

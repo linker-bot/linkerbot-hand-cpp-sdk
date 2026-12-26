@@ -3,6 +3,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 
 namespace linkerbot::hand::l20 {
 
@@ -14,6 +15,7 @@ namespace linkerbot::hand::l20 {
 
         std::array<std::array<uint8_t, kBytesPerFrame>, kFrameCount> values{};
         std::chrono::steady_clock::time_point timestamp;
+        std::optional<uint16_t> normal_resultant;
     };
 
     struct AllFingersData {
@@ -22,6 +24,7 @@ namespace linkerbot::hand::l20 {
         ForceSensorData middle;
         ForceSensorData ring;
         ForceSensorData pinky;
+        std::optional<uint8_t> sensor_type;
     };
 
 } // namespace linkerbot::hand::l20

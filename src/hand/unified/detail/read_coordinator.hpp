@@ -331,6 +331,18 @@ namespace linkerbot::hand::unified_detail {
                     (entry.requested_by_poll && !entry.poll_cancel.cancelled() &&
                      (!entry.poll_demand || entry.poll_demand())));
         }
+        bool demand_or_retire_locked(unsigned key, const std::shared_ptr<Entry> &entry) {
+            if (demand_locked(*entry)) {
+                return true;
+            }
+            // The worker has already dequeued this entry. Remove its lookup
+            // before reporting rejection, so new readers cannot join it while
+            // the gate unwinds and publishes the rejected poll's error.
+            if (const auto it = entries_.find(key); it != entries_.end() && it->second == entry) {
+                entries_.erase(it);
+            }
+            return false;
+        }
         void run() {
             std::unique_lock<std::mutex> lock(mutex_);
             while (!stopping_) {
@@ -348,16 +360,16 @@ namespace linkerbot::hand::unified_detail {
                 std::exception_ptr error;
                 std::shared_ptr<void> lease;
                 try {
-                    const auto demand = [this, entry] {
+                    const auto demand = [this, key, entry] {
                         const std::lock_guard<std::mutex> guard(mutex_);
-                        return demand_locked(*entry);
+                        return demand_or_retire_locked(key, entry);
                     };
                     if (entry->prepare) {
                         lease = entry->prepare(demand);
                     }
                     {
                         const std::lock_guard<std::mutex> guard(mutex_);
-                        if (!demand_locked(*entry)) {
+                        if (!demand_or_retire_locked(key, entry)) {
                             throw ClosedError("unclaimed read no longer has a reader or poll demand");
                         }
                         active_poll_ = entry->requested_by_poll && !entry->poll_cancel.cancelled() &&

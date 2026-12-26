@@ -61,23 +61,11 @@ namespace linkerbot::hand::o30::protocol {
 
     std::array<uint8_t, kSlotCount> as_u8_slots(const std::vector<uint8_t> &payload) {
         if (payload.size() != kSlotCount) {
-            throw ProtocolError("expected a 36-byte HOP object, got " + std::to_string(payload.size()) + " bytes");
+            throw ProtocolError("expected a 25-byte HOP object, got " + std::to_string(payload.size()) + " bytes");
         }
         std::array<uint8_t, kSlotCount> slots{};
         for (size_t i = 0; i < kSlotCount; ++i) {
             slots[i] = payload[i];
-        }
-        return slots;
-    }
-
-    std::array<uint16_t, kSlotCount> as_u16_le_slots(const std::vector<uint8_t> &payload) {
-        if (payload.size() != kU16ObjectBytes) {
-            throw ProtocolError("expected a 72-byte half-word object, got " + std::to_string(payload.size()) +
-                                " bytes");
-        }
-        std::array<uint16_t, kSlotCount> slots{};
-        for (size_t i = 0; i < kSlotCount; ++i) {
-            slots[i] = read_u16_le(payload.data() + (i * 2));
         }
         return slots;
     }

@@ -37,11 +37,5 @@ namespace linkerbot::hand::o30 {
         std::chrono::steady_clock::time_point timestamp;
     };
 
-    // MI 0x20: 16-bit little-endian positions, 36 slots / 72 bytes.
     // Current firmware only accepts a full-object read.
-    struct HalfwordPositionData {
-        std::array<uint16_t, kJointCount> positions{};
-        std::chrono::steady_clock::time_point timestamp;
-    };
-
 } // namespace linkerbot::hand::o30

@@ -23,7 +23,9 @@ namespace linkerbot::hand {
         kMotionTime,
         kStallConfiguration = 8,
         kLimitCompensation,
-        kDiscreteOperation = 10
+        kDiscreteOperation = 10,
+        kVoltageLimit,
+        kTemperatureLimit
     };
 
     // ACK support describes a protocol capability. ACK expectation describes

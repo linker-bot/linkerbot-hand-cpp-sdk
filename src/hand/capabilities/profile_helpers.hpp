@@ -180,11 +180,11 @@ namespace linkerbot::hand::capabilities_detail {
         return result;
     }
 
-    inline TransportCapability o30_transport() {
+    inline TransportCapability o30_transport(HandSide side) {
         TransportCapability result{TransportKind::kCanFd, 1000000U, std::nullopt, false,
-                                   "CAN FD standard HOP frames without BRS: request 0x001, response 0x401 by default"};
-        result.request_id = 0x001U;
-        result.response_id = 0x401U;
+                                   "V25 HOP CAN FD without BRS: right 0x001/0x401, left 0x002/0x402"};
+        result.request_id = side == HandSide::kLeft ? 2U : 1U;
+        result.response_id = *result.request_id | 0x400U;
         result.id_mask = 0x7FFU;
         result.bit_rate_switch = false;
         result.mtu = 64;

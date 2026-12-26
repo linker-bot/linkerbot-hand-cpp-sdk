@@ -54,6 +54,11 @@ namespace linkerbot::hand::l20 {
         return channel_.get(protocol_.make_read(operation_), deadline);
     }
 
+    ForceSensorData SingleForceSensorManager::read(runtime::Deadline deadline, bool resultant) {
+        return channel_.get(protocol::read_force_sensor(arbitration_id_, command_prefix_, operation_, resultant),
+                            deadline);
+    }
+
     std::optional<ForceSensorData> SingleForceSensorManager::get_snapshot() const { return channel_.snapshot(); }
 
     void SingleForceSensorManager::set_event_sink(std::function<void(const ForceSensorData &)> sink) {
@@ -115,6 +120,21 @@ namespace linkerbot::hand::l20 {
         channel_.stop(true);
     }
 
+    void ForceSensorManager::set_firmware_version(std::optional<std::array<unsigned, 3>> version) {
+        const bool probe = protocol::TactileProfile::needs_probe(version);
+        if (probe_required_.exchange(probe) != probe) runtime_->invalidate("tactile_profile");
+    }
+
+    protocol::TactileProfile ForceSensorManager::tactile_profile(std::chrono::milliseconds timeout) {
+        return tactile_profile(runtime::deadline_after(timeout));
+    }
+
+    protocol::TactileProfile ForceSensorManager::tactile_profile(runtime::Deadline deadline) {
+        if (!probe_required_) return {};
+        if (const auto cached = runtime_->snapshot_as<protocol::TactileProfile>("tactile_profile")) return *cached;
+        return runtime_->query<protocol::TactileProfile>(protocol::read_tactile_profile(arbitration_id_), deadline);
+    }
+
     // Native retains the aggregate transaction. Python response-window scopes
     // read complete fingers sequentially and yield only between them. In both
     // cases publish the aggregate only after every finger has succeeded.
@@ -122,22 +142,24 @@ namespace linkerbot::hand::l20 {
         if (timeout_ms.count() <= 0) {
             throw ValidationError("timeout_ms must be positive");
         }
+        const auto deadline = runtime::deadline_after(timeout_ms);
+        const auto profile = tactile_profile(deadline);
+        if (!profile.available()) throw UnsupportedOperationError(std::string("L20 sensor is unavailable: ") + profile.name());
         if (unified_detail::RuntimeAccess::uses_response_windows(*runtime_)) {
             const auto call = channel_.enter();
-            const auto deadline = runtime::deadline_after(timeout_ms);
             auto operation = runtime_->operation("python.tactile.batch", deadline);
             std::array<ForceSensorData, 5> values{};
             for (size_t index = 0; index < kFingerNames.size(); ++index) {
                 if (index != 0) {
                     unified_detail::RuntimeAccess::stage_boundary(*runtime_);
                 }
-                values[index] = fingers_.at(kFingerNames[index])->get_blocking(runtime::remaining(deadline));
+                values[index] = fingers_.at(kFingerNames[index])->read(deadline, profile.resultant());
             }
-            AllFingersData data{values[0], values[1], values[2], values[3], values[4]};
+            AllFingersData data{values[0], values[1], values[2], values[3], values[4], profile.type};
             return detail::Channel<AllFingersData>::project(
                 runtime_->publish("force_sensor_all", std::move(data), runtime_->response_provenance()));
         }
-        return channel_.get(protocol_.make_read("force_sensor_all"), runtime::deadline_after(timeout_ms));
+        return channel_.get(protocol::read_force_sensor_all(arbitration_id_, profile), deadline);
     }
 
     std::optional<AllFingersData> ForceSensorManager::get_snapshot() const { return channel_.snapshot(); }
@@ -151,8 +173,10 @@ namespace linkerbot::hand::l20 {
     }
 
     void ForceSensorManager::send_sense_request() {
-        channel_.request(protocol_.make_read("force_sensor_all"),
-                         runtime::deadline_after(std::chrono::milliseconds(200)));
+        const auto deadline = runtime::deadline_after(std::chrono::milliseconds(200));
+        const auto profile = tactile_profile(deadline);
+        if (!profile.available()) throw UnsupportedOperationError(std::string("L20 sensor is unavailable: ") + profile.name());
+        channel_.request(protocol::read_force_sensor_all(arbitration_id_, profile), deadline);
     }
 
     void ForceSensorManager::set_event_sink(std::function<void(const AllFingersData &)> sink) {

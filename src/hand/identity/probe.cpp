@@ -1,5 +1,5 @@
 #include "probe.hpp"
-#include "../unified/detail/python_identity.hpp"
+#include "classic_serial.hpp"
 #include "../unified/detail/runtime_access.hpp"
 
 #include <algorithm>
@@ -68,6 +68,13 @@ namespace linkerbot::hand::identity_probe {
             identity.address = target.request_id;
             identity.product_code = factory.product_code;
             identity.serial_number = factory.serial_number;
+            identity.sensor_variant = factory.sensor_variant;
+            identity.raw_identity.assign(product_code.begin(), product_code.end());
+            identity.version_triplets = {
+                {"hardware", {versions.pcb.major, versions.pcb.minor, versions.pcb.patch}},
+                {"firmware", {versions.firmware.major, versions.firmware.minor, versions.firmware.patch}},
+                {"mechanical", {versions.mechanical.major, versions.mechanical.minor, versions.mechanical.patch}}
+            };
             identity.firmware_version = versions.firmware.to_string();
             identity.hardware_version = versions.pcb.to_string();
             identity.mechanical_version = versions.mechanical.to_string();
@@ -90,7 +97,7 @@ namespace linkerbot::hand::identity_probe {
                 std::array<protocol::TransactionPlan, 4> parts{
                     serial_plan(target.request_id), pcb_plan(target.request_id), firmware_plan(target.request_id),
                     mechanical_plan(target.request_id)};
-                parts[0].consume = unified_detail::python_serial(target.request_id, target.model);
+                parts[0].consume = classic_serial(target.request_id, target.model);
                 protocol::TransactionPlan batch;
                 batch.domain = "version.identity";
                 batch.gap = std::chrono::milliseconds{5};
@@ -140,7 +147,11 @@ namespace linkerbot::hand::identity_probe {
                                         ClassicVersions{pcb, firmware, mechanical},
                                         runtime->response_provenance().received_at);
             }
-            auto product_code = runtime->query<std::string>(serial_plan(target.request_id), deadline);
+            auto serial = serial_plan(target.request_id);
+            // L20Lite can send a fourth fragment, including a short final DLC.
+            // Do not verify a truncated product code after only three frames.
+            if (target.model == Model::kL20Lite) serial.consume = classic_serial(target.request_id, target.model);
+            auto product_code = runtime->query<std::string>(std::move(serial), deadline);
             const auto pcb = runtime->query<Version>(pcb_plan(target.request_id), deadline);
             const auto firmware = runtime->query<Version>(firmware_plan(target.request_id), deadline);
             const auto mechanical = runtime->query<Version>(mechanical_plan(target.request_id), deadline);
@@ -177,6 +188,17 @@ namespace linkerbot::hand::identity_probe {
             identity.address = info.node_id;
             identity.product_code = product_code;
             identity.serial_number = std::to_string(info.serial_number);
+            identity.reported_side = identity.side;
+            identity.sensor_variant = std::string(1, info.sensor_type);
+            auto payload = l30::protocol::decode_response_payload(raw_info.data(), raw_info.size(),
+                                                                  l30::protocol::kDeviceInfoBytes);
+            identity.raw_identity.insert(identity.raw_identity.end(), payload.begin(), payload.end());
+            identity.raw_identity.insert(identity.raw_identity.end(), product_code.begin(), product_code.end());
+            identity.version_triplets = {
+                {"hardware", {info.hardware_version.major, info.hardware_version.minor, info.hardware_version.patch}},
+                {"firmware", {info.software_version.major, info.software_version.minor, info.software_version.patch}},
+                {"mechanical", {info.structure_version.major, info.structure_version.minor, info.structure_version.patch}}
+            };
             identity.firmware_version = info.software_version.to_string();
             identity.hardware_version = info.hardware_version.to_string();
             identity.mechanical_version = info.structure_version.to_string();
@@ -243,12 +265,13 @@ namespace linkerbot::hand::identity_probe {
 
     const std::vector<ModelRule> &model_rules() {
         static const std::vector<ModelRule> rules{
-            {Model::kL6, TransportKind::kCan, {"LHL6"}},
-            {Model::kO6, TransportKind::kCan, {"LHO6"}},
+            {Model::kL6, TransportKind::kCan, {"LHL6"}, {"L6", "LHL6"}, true, HopFamily::kSixAxisL6},
+            {Model::kO6, TransportKind::kCan, {"LHO6"}, {"O6", "LHO6"}, true, HopFamily::kSixAxis},
             {Model::kL20Lite, TransportKind::kCan, {"LHT10"}},
-            {Model::kL20, TransportKind::kCan, {"L20", "LHT20", "L25", "LHL25", "LHG20"}},
+            {Model::kL20, TransportKind::kCan, {"L20", "LHT20", "L25", "LHL25", "LHG20"}, {}, true},
             {Model::kL30, TransportKind::kCanFd, {}},
-            {Model::kO30, TransportKind::kCanFd, {}},
+            {Model::kO30, TransportKind::kCanFd, {}, {"O30", "O30I"}, false, HopFamily::kO30},
+            {Model::kA30, TransportKind::kCanFd, {}, {"A30"}, false, HopFamily::kA30},
         };
         return rules;
     }
@@ -263,20 +286,64 @@ namespace linkerbot::hand::identity_probe {
         return *found;
     }
 
-    Model classic_model_from_product_code(std::string_view code) {
+    static Model model_from_product_code(std::string_view code, bool hop) {
         const auto parts = identity_detail::split_product(code);
         if (parts.empty()) {
             return Model::kUnknown;
         }
         const auto prefix = identity_detail::upper(parts.front());
         for (const auto &rule : model_rules()) {
-            for (const auto expected : rule.factory_prefixes) {
+            for (const auto expected : hop ? rule.hop_prefixes : rule.factory_prefixes) {
                 if (prefix == expected) {
                     return rule.model;
                 }
             }
         }
         return Model::kUnknown;
+    }
+
+    Model classic_model_from_product_code(std::string_view code) {
+        return model_from_product_code(code, false);
+    }
+
+    Model hop_model_from_product_code(std::string_view code) {
+        return model_from_product_code(code, true);
+    }
+
+    ClassicProduct classify_classic_product(std::string_view product, uint32_t address) {
+        ClassicProduct result;
+        result.product = product;
+        try {
+            result.model = classic_model_from_product_code(product);
+            const auto fields = identity_detail::split_product(product);
+            const auto side = fields.size() > 3 ? identity_detail::upper(fields[3]) : std::string{};
+            if (side == "L" || side == "R")
+                result.side = side == "L" ? HandSide::kLeft : HandSide::kRight;
+            if (result.model == Model::kUnknown) {
+                result.code = "unknown_model";
+                result.message = "unrecognized classic product code '" + result.product + "'";
+            } else if (result.side == HandSide::kUnknown) {
+                result.code = "malformed_identity";
+                result.message = "classic product code has no valid hand side";
+            } else {
+                result.product = parse_factory_identity(product, rule_for(result.model).factory_prefixes,
+                                                        *identity_side(result.side)).product_code;
+                if (address != l6::kLeftArbitrationId && address != l6::kRightArbitrationId) {
+                    result.code = "unsupported_address";
+                    result.message = "classic control supports only the default 0x27/0x28 addresses";
+                } else if ((address == l6::kLeftArbitrationId) != (result.side == HandSide::kLeft)) {
+                    result.code = "identity_mismatch";
+                    result.message = "product code side disagrees with the responding CAN address";
+                } else {
+                    result.code = "identity_pending";
+                    result.message = "complete classic identity needs verification";
+                }
+            }
+        } catch (const IdentityProtocolError &error) {
+            result.code = "malformed_identity";
+            result.message = error.what();
+        }
+        return result;
     }
 
     protocol::TransactionPlan classic_product_plan(uint32_t arbitration_id) {
@@ -318,7 +385,7 @@ namespace linkerbot::hand::identity_probe {
             return probe_l30(runtime, target, deadline);
         case Model::kO30:
             return probe_o30(runtime, target, deadline);
-        case Model::kUnknown:
+        default: // HOP-only devices read identity through the shared object device.
             break;
         }
         throw UnsupportedOperationError("no identity probe is registered for the requested model");

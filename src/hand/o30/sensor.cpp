@@ -10,6 +10,7 @@
 #include <vector>
 
 #include <linkerbot/hand/o30/protocol.hpp>
+#include <linkerbot/hand/protocol/hop_descriptor.hpp>
 
 namespace linkerbot::hand::o30 {
     namespace {
@@ -28,50 +29,13 @@ namespace linkerbot::hand::o30 {
                 }
                 return;
             }
-            size_t total = 0, start = 0;
-            while (start < text.size()) {
-                const auto end = text.find(';', start);
-                const auto field = text.substr(start, end == std::string::npos ? end : end - start);
-                const auto a = field.find('_');
-                const auto b = a == std::string::npos ? a : field.find('_', a + 1);
-                if (a == std::string::npos || b == std::string::npos) {
-                    throw protocol::ProtocolError("malformed tactile descriptor");
-                }
-                const auto semantic = field.substr(0, a);
-                const std::array<std::string, 11> semantics{"Fn",  "Ft", "Fd", "Px", "FnS", "FtS",
-                                                            "FdS", "x",  "y",  "z",  "xyz"};
-                if (std::find(semantics.begin(), semantics.end(), semantic) == semantics.end()) {
-                    throw protocol::ProtocolError("unknown tactile descriptor semantic");
-                }
-                const auto type = field.substr(a + 1, b - a - 1);
-                const size_t width = type == "U8" || type == "I8"                      ? 1
-                                     : type == "U16" || type == "I16"                  ? 2
-                                     : type == "U32" || type == "I32" || type == "F32" ? 4
-                                                                                       : 0;
-                if (!width || b + 1 == field.size() || field[b + 1] == '0') {
-                    throw protocol::ProtocolError("invalid tactile descriptor type/count");
-                }
-                size_t count = 0;
-                for (size_t i = b + 1; i < field.size(); ++i) {
-                    if (field[i] < '0' || field[i] > '9' || count > 767) {
-                        throw protocol::ProtocolError("invalid tactile descriptor count");
-                    }
-                    count = count * 10 + static_cast<size_t>(field[i] - '0');
-                }
-                total += count * width * (semantic == "xyz" ? 3 : 1);
-                if (total > 767) {
-                    throw protocol::ProtocolError("tactile descriptor exceeds 767 bytes");
-                }
-                if (end == std::string::npos) {
-                    break;
-                }
-                start = end + 1;
-                if (start == text.size()) {
-                    throw protocol::ProtocolError("empty tactile descriptor field");
-                }
-            }
-            if (total != expected) {
-                throw protocol::ProtocolError("tactile descriptor length does not match total_length");
+            try {
+                const hand::protocol::hop::TactileLayout layout(text);
+                const auto &last = layout.fields().back();
+                if (last.offset + last.length != expected || expected > 767)
+                    throw protocol::ProtocolError("tactile descriptor length does not match total_length");
+            } catch (const std::invalid_argument &error) {
+                throw protocol::ProtocolError(error.what());
             }
         }
     }
@@ -184,16 +148,17 @@ namespace linkerbot::hand::o30 {
     SensorData SensorManager::read_data(std::chrono::milliseconds timeout_ms) {
         auto operation = client_->operation(timeout_ms);
         const std::lock_guard<std::recursive_mutex> lock(mutex_);
-        auto data = read_selected(timeout_ms);
-        if (!data.info.total_length || data.info.type == "NO_SENSOR") {
+        auto reading = read_selected(timeout_ms);
+        if (!reading.info.total_length || reading.info.type == "NO_SENSOR") {
             throw protocol::ProtocolError("sensor has no data; skip MI 0x32-0x34");
         }
+        SensorData data{std::move(reading.info), std::move(reading.payload), reading.timestamp, {}};
         relay_.push(data);
         return data;
     }
 
-    SensorData SensorManager::read_selected(std::chrono::milliseconds timeout_ms) {
-        SensorData data{};
+    SensorReading SensorManager::read_selected(std::chrono::milliseconds timeout_ms) {
+        SensorReading data{};
         data.info = get_info(timeout_ms);
         const bool modern = client_->revision(timeout_ms) == protocol::Revision::kV004;
         if (!modern && data.info.total_length > 256) {
@@ -230,6 +195,7 @@ namespace linkerbot::hand::o30 {
             }
             return value;
         };
+        bool has_data = false;
         for (uint8_t index = 1; index <= 5; ++index) {
             select(index, remaining());
             auto reading = read_selected(remaining());
@@ -237,16 +203,13 @@ namespace linkerbot::hand::o30 {
                 throw protocol::ProtocolError("tactile sensor identity changed during read");
             }
             if (!reading.payload.empty()) {
-                static_cast<void>(decode_tactile_fields({reading.info, reading.payload, reading.timestamp}));
-            }
-            if (index == 1) {
-                result.info = reading.info;
+                static_cast<void>(decode_tactile_fields(reading));
+                has_data = true;
             }
             result.timestamp = reading.timestamp;
-            result.payload.insert(result.payload.end(), reading.payload.begin(), reading.payload.end());
-            result.sensors.push_back({std::move(reading.info), std::move(reading.payload), reading.timestamp});
+            result.sensors.push_back(std::move(reading));
         }
-        if (result.payload.empty()) {
+        if (!has_data) {
             throw UnsupportedOperationError("O30 reports no available fingertip sensors");
         }
         // Publish only a complete validated round, never intermediate fingers.

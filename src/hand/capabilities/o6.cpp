@@ -48,9 +48,9 @@ namespace linkerbot::hand::capabilities_detail {
             };
             profile.telemetry = {
                 angle_telemetry(joints, "u8"),
-                telemetry(TelemetrySemantic::kConfiguredSpeeds, names, ReadMode::kCommandResponse, "u8",
-                          {o6::kJointCount}, u8, "count", "write-response cache; bare 0x05 resets speed on V1.3.2",
-                          Confidence::kConflicting, false, false),
+                telemetry(TelemetrySemantic::kConfiguredSpeeds, names, ReadMode::kQuery, "u8",
+                          {o6::kJointCount}, u8, "count", "configuration value, not measured speed",
+                          Confidence::kConflicting, false),
                 telemetry(TelemetrySemantic::kConfiguredAccelerations, names, ReadMode::kQuery, "u8", {o6::kJointCount},
                           acceleration, "count", "configuration value, not measured acceleration",
                           Confidence::kConflicting, false),

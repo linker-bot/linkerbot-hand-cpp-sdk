@@ -9,18 +9,40 @@
 #include <vector>
 
 namespace linkerbot::hand {
-    enum class Model : uint8_t { kUnknown, kL6, kO6, kL20Lite, kL20, kL30, kO30 };
+    enum class Model : uint8_t { kUnknown, kL6, kO6, kL20Lite, kL20, kL30, kO30, kA30 };
 
-    inline constexpr std::array<Model, 6> kSupportedModels{Model::kL6,  Model::kO6,  Model::kL20Lite,
-                                                           Model::kL20, Model::kL30, Model::kO30};
+    inline constexpr std::array<Model, 7> kSupportedModels{Model::kL6,  Model::kO6,  Model::kL20Lite,
+                                                           Model::kL20, Model::kL30, Model::kO30, Model::kA30};
 
-    [[nodiscard]] constexpr const std::array<Model, 6> &supported_models() noexcept { return kSupportedModels; }
+    [[nodiscard]] constexpr const auto &supported_models() noexcept { return kSupportedModels; }
+
+    [[nodiscard]] constexpr const char *model_spelling(Model model) noexcept {
+        switch (model) {
+        case Model::kL6:
+            return "L6";
+        case Model::kO6:
+            return "O6";
+        case Model::kL20Lite:
+            return "L20Lite";
+        case Model::kL20:
+            return "L20";
+        case Model::kL30:
+            return "L30";
+        case Model::kA30:
+            return "A30";
+        case Model::kO30:
+            return "O30";
+        case Model::kUnknown:
+            return "Unknown";
+        }
+        return "Unknown";
+    }
 
     enum class HandSide : uint8_t { kUnknown, kLeft, kRight };
 
     enum class AngleFeedbackPolicy : uint8_t { kQueryOnly, kCommandFeedbackOnly, kAdaptive };
 
-    enum class TransportKind : uint8_t { kCan, kCanFd };
+    enum class TransportKind : uint8_t { kCan, kCanFd, kRs485 };
 
     enum class Confidence : uint8_t { kMeasured, kDocumented, kApproximate, kConflicting, kUnknown };
 
@@ -71,7 +93,10 @@ namespace linkerbot::hand {
         kStallDetectionTimes = 10,
         kStallThresholds,
         kStallHoldCurrents,
-        kLimitCompensations
+        kLimitCompensations,
+        kVoltageLimits,
+        kTemperatureLimits,
+        kStallHoldTorques
     };
 
     enum class TelemetrySemantic : uint8_t {
@@ -100,7 +125,12 @@ namespace linkerbot::hand {
         kStallDetectionTimes = 22,
         kStallThresholds,
         kStallHoldCurrents,
-        kLimitCompensations
+        kLimitCompensations,
+        kConfiguredAngles,
+        kVoltageLimits,
+        kTemperatureLimits,
+        kConfiguredTorques,
+        kStallHoldTorques
     };
 
     enum class DeviceOperation : uint8_t {
@@ -110,7 +140,8 @@ namespace linkerbot::hand {
         kDisable,
         kCalibrate = 4,
         kSaveParameters = 5,
-        kSaveParametersConfirmed
+        kSaveParametersConfirmed,
+        kForceSetAngles
     };
 
     struct NumericRange {
@@ -201,6 +232,13 @@ namespace linkerbot::hand {
         std::optional<uint32_t> minimum_period_ms;
         // Milliseconds, including fractional periods (e.g. 2 / 60 Hz).
         std::optional<double> freshness_ms;
+        // Optional SDK display and polling hints; no change to wire validation.
+        double recommended_hz = 0;
+        double estimated_transaction_s = 0;
+        std::string_view projection = "raw_vector";
+        std::vector<std::string_view> force_fields;
+        std::optional<uint32_t> max_matrix_cells;
+        bool decoded_statuses = false;
     };
 
     struct TransportCapability {
@@ -231,12 +269,16 @@ namespace linkerbot::hand {
         // HOP MI 0x35 CAN controller settings. Default false leaves classic profiles unchanged.
         bool read_can_configuration = false;
         bool write_can_configuration = false;
+        bool force_set_angles = false;
+        bool read_stall_protection = false;
+        bool write_stall_protection = false;
 
         [[nodiscard]] bool supports(DeviceOperation operation) const noexcept;
         [[nodiscard]] bool acknowledged(DeviceOperation operation) const noexcept;
     };
 
-    inline constexpr std::array<std::string_view, 7> kForceFields{"fn", "fns", "ft", "fts", "fd", "fds", "px"};
+    inline constexpr std::array<std::string_view, 15> kForceFields{
+        "fn", "fns", "ft", "fts", "fd", "fds", "px", "xyz", "xs", "ys", "zs", "t", "x", "y", "z"};
 
     struct ForceFieldCapability {
         std::string_view name;
@@ -266,6 +308,9 @@ namespace linkerbot::hand {
         std::vector<ForceFieldCapability> observed_force_fields;
         // Observed only in the current verified connection generation.
         std::vector<TelemetrySemantic> firmware_unsupported_telemetry;
+        std::vector<std::string_view> identity_fields;
+        Confidence stall_confidence = Confidence::kUnknown;
+        std::string_view fault_profile = "joint";
 
         [[nodiscard]] bool supports(CommandSemantic semantic) const noexcept;
         [[nodiscard]] bool supports(TelemetrySemantic semantic) const noexcept;
@@ -283,6 +328,10 @@ namespace linkerbot::hand {
     struct HandDeviceConfig;
     // Resolves protocol-specific ranges and the configured request/response IDs.
     [[nodiscard]] DeviceCapabilities declared_capabilities(const HandDeviceConfig &config);
+
+    // Complete public descriptions with rates, sensor layout and scale notes,
+    // without changing the device's raw command/telemetry profiles in place.
+    [[nodiscard]] DeviceCapabilities describe_capabilities(DeviceCapabilities profile);
 
     [[nodiscard]] std::string serialize_capabilities(const DeviceCapabilities &capabilities);
     [[nodiscard]] std::string to_json(const DeviceCapabilities &capabilities);

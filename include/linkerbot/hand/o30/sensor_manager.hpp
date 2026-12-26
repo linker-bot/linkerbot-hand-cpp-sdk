@@ -43,7 +43,7 @@ namespace linkerbot::hand::o30 {
 
     private:
         void set_event_sink(std::function<void(const SensorData &)> sink);
-        SensorData read_selected(std::chrono::milliseconds timeout_ms);
+        SensorReading read_selected(std::chrono::milliseconds timeout_ms);
         std::vector<uint8_t> read_bank(uint8_t channel, const SensorInfo &info, bool modern,
                                        std::chrono::milliseconds timeout_ms);
         std::recursive_mutex mutex_;

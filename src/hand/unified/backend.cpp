@@ -1,18 +1,23 @@
+#include "detail/common.hpp"
+#include "../detail/hop_can_mode.hpp"
+#include "../discovery/l30_peer.hpp"
 #include "detail/backend.hpp"
 #include "detail/cached_snapshot.hpp"
 #include "detail/connection_initializer.hpp"
 #include "detail/force.hpp"
-#include "detail/o30_v25.hpp"
+#include <linkerbot/hand/o30/v25.hpp>
 #include "detail/python_stage_scheduling.hpp"
 #include "detail/python_state.hpp"
 #include "detail/python_transactions.hpp"
 #include "detail/read_coordinator.hpp"
 
 #include "detail/command_handle_access.hpp"
+#include "detail/command_scheduler.hpp"
 #include "detail/dispatch_guard.hpp"
 #include "detail/execution_gate.hpp"
 #include "detail/freshness.hpp"
 #include "detail/model_adapters.hpp"
+#include "detail/object_device.hpp"
 #include "detail/runtime_access.hpp"
 
 #include <algorithm>
@@ -26,6 +31,7 @@
 
 #include <linkerbot/hand/conversion.hpp>
 #include <linkerbot/hand/errors.hpp>
+#include <linkerbot/hand/l6/torque.hpp>
 #include <linkerbot/transport/session.hpp>
 #ifdef __linux__
 #include <linkerbot/can/socketcan_transport.hpp>
@@ -33,36 +39,6 @@
 
 namespace linkerbot::hand::unified_detail {
     namespace {
-        [[nodiscard]] CommandFamily command_family(CommandSemantic semantic) {
-            switch (semantic) {
-            case CommandSemantic::kAngles:
-                return CommandFamily::kAngleTarget;
-            case CommandSemantic::kSpeeds:
-                return CommandFamily::kSpeedSetting;
-            case CommandSemantic::kAccelerations:
-                return CommandFamily::kAccelerationSetting;
-            case CommandSemantic::kCurrentLimits:
-                return CommandFamily::kCurrentLimit;
-            case CommandSemantic::kPositionKp:
-            case CommandSemantic::kPositionKd:
-            case CommandSemantic::kTorqueKd:
-                return CommandFamily::kControlGain;
-            case CommandSemantic::kTorqueLimits:
-                return CommandFamily::kTorqueLimit;
-            case CommandSemantic::kTorques:
-                return CommandFamily::kTorqueTarget;
-            case CommandSemantic::kMotionTimes:
-                return CommandFamily::kMotionTime;
-            case CommandSemantic::kLimitCompensations:
-                return CommandFamily::kLimitCompensation;
-            case CommandSemantic::kStallDetectionTimes:
-            case CommandSemantic::kStallThresholds:
-            case CommandSemantic::kStallHoldCurrents:
-                return CommandFamily::kStallConfiguration;
-            }
-            throw UnsupportedOperationError("unknown command semantic");
-        }
-
         [[nodiscard]] uint64_t next_command_id() {
             static std::atomic<uint64_t> next{1};
             return next.fetch_add(1, std::memory_order_relaxed);
@@ -153,21 +129,28 @@ namespace linkerbot::hand::unified_detail {
                 std::chrono::milliseconds settle{0};
                 if constexpr (std::is_same_v<Device, l6::L6>) {
                     if (!request.operation && request.semantic == CommandSemantic::kTorques) {
-                        dispatch_guard_->reserve(runtime::Clock::now() + std::chrono::milliseconds{20});
+                        const auto delays = l6::Torque::settling_delays(request.raw_values);
+                        dispatch_guard_->reserve(runtime::Clock::now() + delays.first);
                         dispatch_guard_->wait(deadline, request.cancellation, request.generation_valid);
-                        settle = std::find(request.raw_values.begin(), request.raw_values.end(), 0.0) !=
-                                         request.raw_values.end()
-                                     ? std::chrono::milliseconds{150}
-                                     : std::chrono::milliseconds{20};
+                        settle = delays.second;
                     }
                 }
                 struct Progress {
                     std::mutex mutex;
                     uint64_t sent = 0;
                     bool active = true;
+                    std::optional<runtime::Deadline> publish_before_dispatch;
+                };
+                // L30 writes these targets without an ACK. Its managers publish
+                // the local configuration after the send completes.
+                const bool has_command_cache = std::is_same_v<Device, l30::L30> && !request.operation &&
+                    (request.semantic == CommandSemantic::kSpeeds || request.semantic == CommandSemantic::kCurrentLimits);
+                auto dispatch = [handle, callback = request.dispatched](uint64_t frames, runtime::Deadline at) mutable {
+                    if (callback) callback(frames, at);
+                    else command_detail::CommandHandleAccess::mark_dispatched(handle, frames, at);
                 };
                 auto progress = std::make_shared<Progress>();
-                auto observe = [progress, handle, request, deadline, guard = dispatch_guard_,
+                auto observe = [progress, handle, request, deadline, dispatch, has_command_cache, guard = dispatch_guard_,
                                 settle](const transport::SendResult &sent, bool final_send) mutable {
                     const std::lock_guard<std::mutex> lock(progress->mutex);
                     command_detail::CommandHandleAccess::record_send_result(handle, sent);
@@ -189,30 +172,40 @@ namespace linkerbot::hand::unified_detail {
                          !(request.delivery && request.delivery->preserved()))) {
                         return;
                     }
-                    if (request.dispatched) {
-                        request.dispatched(progress->sent, *sent.completed_at);
+                    if (has_command_cache) {
+                        progress->publish_before_dispatch = *sent.completed_at;
                     } else {
-                        command_detail::CommandHandleAccess::mark_dispatched(handle, progress->sent,
-                                                                             *sent.completed_at);
+                        dispatch(progress->sent, *sent.completed_at);
                     }
                 };
-                // O30 writes the three safe mounted ranges sequentially, each
-                // with its own ACK. Dispatch means the last range was sent;
-                // earlier receipts (including a revision query) still count.
+                // An object write on Classic CAN dispatches on the last range.
                 auto final_send = [this, operation = request.operation](const runtime::TransactionPlan &plan) {
+                    if constexpr (std::is_same_v<Device, ObjectDevice>) {
+                        if (plan.frames.empty()) return false;
+                        const auto &data = plan.frames.back().data;
+                        if (config_.model == Model::kO30) {
+                            if (operation == DeviceOperation::kSaveParameters)
+                                return true;
+                            if (operation == DeviceOperation::kForceSetAngles && data[0] != o30::protocol::kMiPosition)
+                                return false;
+                            return data[1] + data[2] == o30::v25::kWireSize;
+                        }
+                        if (config_.model == Model::kA30)
+                            return data[1] + data[2] == a30::kWireSize;
+                        if (uses_six_axis_objects(config_) && !operation) {
+                            namespace hop = protocol::hop;
+                            const auto last_slot = *std::max_element(o6::hop::kJointSlots.begin(),
+                                                                    o6::hop::kJointSlots.end());
+                            return data[1] + data[2] == (last_slot + 1) * hop::six_width(hop::mi_of(data[0]));
+                        }
+                        return operation != DeviceOperation::kEnable || data[2] == 1;
+                    }
                     if constexpr (std::is_same_v<Device, l30::L30>) {
                         if (operation == DeviceOperation::kCalibrate) {
                             return !plan.frames.empty() &&
                                    ((plan.frames.back().id >> 21U) & 0xFU) == l30::protocol::kParentConfig &&
                                    ((plan.frames.back().id >> 13U) & 0xFFU) == l30::protocol::kSubCalibrate;
                         }
-                    }
-                    if constexpr (std::is_same_v<Device, o30::O30>) {
-                        if (config_.o30_layout == O30Layout::kPythonV25) {
-                            return true;
-                        }
-                        return !plan.command_family.empty() && !plan.frames.empty() &&
-                               plan.frames.back().data[1] == o30::kSafeWriteSegments.back().si;
                     }
                     return true;
                 };
@@ -236,14 +229,11 @@ namespace linkerbot::hand::unified_detail {
                             std::move(observe), std::move(final_send), request.cancellation,
                             [&] {
                                 if (request.operation) {
-                                    outcome = operate_device(*device_, *request.operation, bounded.timeout);
+                                    if constexpr (std::is_same_v<Device, ObjectDevice>)
+                                        outcome = device_->operate(*request.operation, deadline, bounded.raw_values);
+                                    else
+                                        outcome = operate_device(*device_, *request.operation, bounded.timeout);
                                     return;
-                                }
-                                if constexpr (std::is_same_v<Device, o30::O30>) {
-                                    if (config_.o30_layout == O30Layout::kPythonV25) {
-                                        outcome = submit_v25(*device_, bounded);
-                                        return;
-                                    }
                                 }
                                 outcome = submit_command(*device_, bounded);
                             },
@@ -276,6 +266,12 @@ namespace linkerbot::hand::unified_detail {
                     }
                     deactivate();
                     throw;
+                }
+                if (has_command_cache) {
+                    const std::lock_guard<std::mutex> lock(progress->mutex);
+                    if (progress->publish_before_dispatch) {
+                        dispatch(progress->sent, *progress->publish_before_dispatch);
+                    }
                 }
                 deactivate();
                 if (request.ack_expectation == AckExpectation::kRequired) {
@@ -316,8 +312,8 @@ namespace linkerbot::hand::unified_detail {
                     const auto *channel = capabilities_.telemetry_channel(semantic);
                     if (channel && (channel->read_mode == ReadMode::kCommandCache ||
                                     channel->read_mode == ReadMode::kCommandResponse)) {
-                        (void)read_telemetry(*device_, semantic, timeout);
                         try {
+                            (void)read_telemetry(*device_, semantic, timeout);
                             auto cached =
                                 telemetry_sample(snapshot(config_.model, config_.side, capabilities_), semantic);
                             if (!std::visit([](const auto &value) { return value.meta.valid; }, cached)) {
@@ -406,12 +402,6 @@ namespace linkerbot::hand::unified_detail {
                         return telemetry_sample(snapshot(config_.model, config_.side, capabilities_), semantic);
                     }
                 }
-                if constexpr (std::is_same_v<Device, o30::O30>) {
-                    if (config_.o30_layout == O30Layout::kPythonV25 && semantic != TelemetrySemantic::kForce &&
-                        semantic != TelemetrySemantic::kForceFns) {
-                        return read_v25(*device_, semantic, runtime::remaining(deadline), capabilities_);
-                    }
-                }
                 return read_telemetry(*device_, semantic, runtime::remaining(deadline));
             }
 
@@ -446,6 +436,38 @@ namespace linkerbot::hand::unified_detail {
                 return handle;
             }
 
+            std::vector<o30::SensorInfo> read_sensor_info(std::chrono::milliseconds timeout) override {
+                if constexpr (std::is_same_v<Device, ObjectDevice>) {
+                    const auto deadline = runtime::deadline_after(timeout);
+                    auto lease = execution_gate_->acquire(false, deadline);
+                    dispatch_guard_->wait(deadline, {});
+                    return device_->sensor_info(deadline);
+                }
+                if constexpr (std::is_same_v<Device, l20::L20>) {
+                    const auto deadline = runtime::deadline_after(timeout);
+                    auto lease = execution_gate_->acquire(false, deadline);
+                    dispatch_guard_->wait(deadline, {});
+                    std::vector<o30::SensorInfo> result;
+                    with_windows([&] {
+                        result = l20::protocol::sensor_info(device_->force_sensor.tactile_profile(runtime::remaining(deadline)));
+                    });
+                    return result;
+                }
+                return DeviceBackend::read_sensor_info(timeout);
+            }
+
+            void write_can_configuration(uint8_t si, const std::vector<uint8_t> &payload,
+                                         std::chrono::milliseconds timeout) override {
+                if constexpr (std::is_same_v<Device, ObjectDevice>) {
+                    const auto deadline = runtime::deadline_after(timeout);
+                    auto lease = execution_gate_->acquire(true, deadline);
+                    dispatch_guard_->wait(deadline, {});
+                    device_->write_can_configuration(si, payload, deadline);
+                } else {
+                    DeviceBackend::write_can_configuration(si, payload, timeout);
+                }
+            }
+
             [[nodiscard]] HopCanConfiguration read_can_configuration(std::chrono::milliseconds timeout) override {
                 if (timeout.count() <= 0) {
                     throw ValidationError("CAN configuration timeout must be positive");
@@ -453,9 +475,16 @@ namespace linkerbot::hand::unified_detail {
                 const auto deadline = runtime::deadline_after(timeout);
                 auto lease = execution_gate_->acquire(false, deadline);
                 dispatch_guard_->wait(deadline, {});
-                if constexpr (std::is_same_v<Device, o6::HopO6> || std::is_same_v<Device, l6::HopL6> ||
-                              std::is_same_v<Device, o30::O30>) {
+                if constexpr (std::is_same_v<Device, o6::HopO6> || std::is_same_v<Device, l6::HopL6>) {
                     return device_->config.get_can_configuration(timeout);
+                } else if constexpr (std::is_same_v<Device, ObjectDevice>) {
+                    if (config_.model == Model::kO30 || uses_six_axis_objects(config_)) {
+                        auto &runtime = *device_->runtime();
+                        const bool fd = capabilities_.transport.kind == TransportKind::kCanFd;
+                        const auto op = runtime.operation(runtime::deadline_after(detail::hop_can_operation_budget(timeout)));
+                        return detail::read_hop_can_configuration_blocking(
+                            runtime, capabilities_.transport.request_id.value(), fd, timeout, config_.hop_brs);
+                    }
                 }
                 throw UnsupportedOperationError("CAN configuration is not supported by this device");
             }
@@ -468,9 +497,16 @@ namespace linkerbot::hand::unified_detail {
                 const auto deadline = runtime::deadline_after(timeout);
                 auto lease = execution_gate_->acquire(true, deadline);
                 dispatch_guard_->wait(deadline, {});
-                if constexpr (std::is_same_v<Device, o6::HopO6> || std::is_same_v<Device, l6::HopL6> ||
-                              std::is_same_v<Device, o30::O30>) {
+                if constexpr (std::is_same_v<Device, o6::HopO6> || std::is_same_v<Device, l6::HopL6>) {
                     return device_->config.set_can_interface_mode(mode, save_to_flash, timeout);
+                } else if constexpr (std::is_same_v<Device, ObjectDevice>) {
+                    if (config_.model == Model::kO30 || uses_six_axis_objects(config_)) {
+                        auto &runtime = *device_->runtime();
+                        const bool fd = capabilities_.transport.kind == TransportKind::kCanFd;
+                        const auto op = runtime.operation(runtime::deadline_after(detail::hop_can_operation_budget(timeout)));
+                        return detail::set_hop_can_interface_mode_blocking(
+                            runtime, capabilities_.transport.request_id.value(), fd, mode, save_to_flash, timeout, config_.hop_brs);
+                    }
                 }
                 throw UnsupportedOperationError("CAN configuration is not supported by this device");
             }
@@ -485,29 +521,6 @@ namespace linkerbot::hand::unified_detail {
             [[nodiscard]] HandSnapshot native_snapshot(Model model, HandSide side,
                                                        const DeviceCapabilities &capabilities) const {
                 auto result = unified_snapshot(device_->get_snapshot(), model, side, capabilities);
-                if constexpr (std::is_same_v<Device, o30::O30>) {
-                    if (config_.o30_layout == O30Layout::kPythonV25) {
-                        project_v25(*device_, result, capabilities);
-                        return result;
-                    }
-                    const auto feedback = [&](auto &sample, const char *domain) {
-                        if (!sample) {
-                            return;
-                        }
-                        const auto native = device_->runtime()->snapshot(domain);
-                        if (native && native->origin == protocol::Origin::command_feedback &&
-                            native->received_at == sample->meta.collected_at) {
-                            sample->meta.delivery = TelemetryDelivery::kCommandResponse;
-                        }
-                    };
-                    feedback(result.angles, "angle/relay_");
-                    feedback(result.configured_speeds, "speed/relay_");
-                    feedback(result.configured_accelerations, "acceleration/relay_");
-                    feedback(result.current_limits, "current_limit");
-                    feedback(result.stall_detection_times, "stall/times_relay_");
-                    feedback(result.stall_thresholds, "stall/thresholds_relay_");
-                    feedback(result.stall_hold_currents, "stall/hold_relay_");
-                }
                 return result;
             }
 
@@ -553,6 +566,13 @@ namespace linkerbot::hand::unified_detail {
                 return device_->runtime()->runtime_health().device_generation;
             }
 
+            [[nodiscard]] bool a30_mapping_verified() const override {
+                if constexpr (std::is_same_v<Device, ObjectDevice>) {
+                    return device_->a30_mapping_verified();
+                }
+                return false;
+            }
+
             [[nodiscard]] HandHealth health() const override {
                 auto health = device_->health();
                 auto current = snapshot(Model::kUnknown, HandSide::kUnknown, capabilities_);
@@ -575,30 +595,12 @@ namespace linkerbot::hand::unified_detail {
                     channel->feedback_samples = std::max<uint64_t>(channel->feedback_samples, 1);
                 };
                 update(current.angles, TelemetrySemantic::kAngles, "angles");
-                if constexpr (std::is_same_v<Device, o30::O30>) {
-                    if (config_.o30_layout == O30Layout::kPythonV25) {
-                        update(current.measured_speeds, TelemetrySemantic::kMeasuredSpeeds, "speeds");
-                        update(current.voltages, TelemetrySemantic::kVoltages, "voltages");
-                        const auto ensure = [&](const char *name) {
-                            if (std::none_of(health.channels.begin(), health.channels.end(),
-                                             [name](const auto &channel) { return channel.channel == name; })) {
-                                ChannelMetrics channel;
-                                channel.channel = name;
-                                health.channels.push_back(std::move(channel));
-                            }
-                        };
-                        if (current.torque_limits) {
-                            ensure("torque_limits");
-                            update(current.torque_limits, TelemetrySemantic::kTorqueLimits, "torque_limits");
-                        }
-                        if (current.motion_times) {
-                            ensure("motion_times");
-                            update(current.motion_times, TelemetrySemantic::kMotionTimes, "motion_times");
-                        }
-                    }
+                if (config_.model == Model::kO30) {
+                    update(current.measured_speeds, TelemetrySemantic::kMeasuredSpeeds, "speeds");
+                    update(current.configured_speeds, TelemetrySemantic::kConfiguredSpeeds, "configured_speeds");
+                } else {
+                    update(current.configured_speeds, TelemetrySemantic::kConfiguredSpeeds, "speeds");
                 }
-                // These configuration channels also declare freshness bounds.
-                update(current.configured_speeds, TelemetrySemantic::kConfiguredSpeeds, "speeds");
                 if (python_) {
                     python_->project_health(health);
                 }
@@ -606,14 +608,33 @@ namespace linkerbot::hand::unified_detail {
             }
 
             [[nodiscard]] DeviceIdentity verify_identity(HandSide side, std::chrono::milliseconds timeout) override {
+                return refresh_identity(side, timeout, {});
+            }
+
+            [[nodiscard]] DeviceIdentity refresh_identity(HandSide side, std::chrono::milliseconds timeout,
+                                                          IdentityMismatchObserver on_mismatch) override {
                 if (reads_) {
                     const auto valid = read_generation();
                     auto value = reads_->read_prepared(
                         std::numeric_limits<unsigned>::max(), runtime::deadline_after(timeout),
-                        [this, side, valid](const std::shared_ptr<void> &lane) {
+                        [this, side, valid, on_mismatch = std::move(on_mismatch)](const std::shared_ptr<void> &lane) {
                             ReadValue result;
-                            with_windows([&] { result = identity_direct(side, config_.identity_timeout, valid, lane); },
-                                         valid, true);
+                            try {
+                                with_windows(
+                                    [&] { result = identity_direct(side, config_.identity_timeout, valid, lane); },
+                                    valid, true);
+                            } catch (const IdentityMismatchError &error) {
+                                // A timed out waiter no longer owns the error.
+                                // Fault the same endpoint before releasing its lane,
+                                // leaving this coordinator entry free to report the
+                                // original mismatch to any caller still waiting.
+                                if (on_mismatch && on_mismatch(error)) {
+                                    ++read_epoch_;
+                                    python_->stop_polling();
+                                    RuntimeAccess::fault_endpoint(*device_->runtime(), std::current_exception());
+                                }
+                                throw;
+                            }
                             return result;
                         },
                         [this, valid](const std::function<bool()> &demand) {
@@ -634,6 +655,15 @@ namespace linkerbot::hand::unified_detail {
                 auto lease = prepared ? prepared : execution_gate_->acquire(false, deadline, {}, valid);
                 dispatch_guard_->wait(deadline, {}, valid);
                 auto identity = read_identity(*device_, side, runtime::remaining(deadline));
+                if constexpr (std::is_same_v<Device, l20::L20>) {
+                    const auto firmware = identity.version_triplets.find("firmware");
+                    std::optional<std::array<unsigned, 3>> version;
+                    if (firmware != identity.version_triplets.end() && firmware->second.size() == 3) {
+                        const auto &v = firmware->second;
+                        version = std::array<unsigned, 3>{v[0], v[1], v[2]};
+                    }
+                    device_->force_sensor.set_firmware_version(version);
+                }
                 if (python_) {
                     const auto view = python_->view();
                     const auto previous = view.samples.find("python/identity");
@@ -668,6 +698,8 @@ namespace linkerbot::hand::unified_detail {
             DeviceIdentity initialize_identity(HandSide side, std::chrono::milliseconds timeout) override {
                 DeviceIdentity result;
                 with_windows([&] { result = identity_direct(side, timeout); }, {}, true);
+                verify_l30_peer(*device_->runtime(), config_, runtime::Deadline{
+                    runtime::Clock::duration{execution_deadline_.load(std::memory_order_acquire)}});
                 return result;
             }
             void start_polling(const PollingPlan &plan) override {
@@ -707,40 +739,22 @@ namespace linkerbot::hand::unified_detail {
                             return;
                         } catch (const UnsupportedFirmwareError &) {
                             return;
+                        } catch (const UnsupportedOperationError &) {
+                            if (config_.model != Model::kA30) throw;
+                            // A failed identity refresh leaves the A30 map
+                            // unverified until the user retries that read.
+                            return;
                         }
                     };
                     device_->runtime()->start_polling({std::move(task)});
                     return;
                 }
-                if constexpr (std::is_same_v<Device, o30::O30>) {
-                    if (config_.o30_layout == O30Layout::kPythonV25) {
-                        std::vector<runtime::DeviceRuntime::PollTask> tasks;
-                        for (const auto &channel : plan) {
-                            runtime::DeviceRuntime::PollTask task;
-                            task.name = "v25/" + std::to_string(static_cast<unsigned>(channel.semantic));
-                            task.period = channel.interval;
-                            if (channel.semantic == TelemetrySemantic::kMeasuredSpeeds) {
-                                task.name = "speeds";
-                            }
-                            if (channel.semantic == TelemetrySemantic::kVoltages) {
-                                task.name = "voltages";
-                            }
-                            task.run = [this, semantic = channel.semantic](runtime::CancellationToken token) {
-                                if (semantic == TelemetrySemantic::kForce || semantic == TelemetrySemantic::kForceFns) {
-                                    (void)read_telemetry(*device_, semantic, std::chrono::milliseconds{1000});
-                                } else {
-                                    (void)read_v25(*device_, semantic, std::chrono::milliseconds{100}, capabilities_);
-                                }
-                            };
-                            tasks.push_back(std::move(task));
-                        }
-                        device_->runtime()->start_polling(std::move(tasks));
-                        return;
-                    }
-                }
                 start_device_polling(*device_, plan);
             }
 
+            bool disconnected() const override {
+                return device_->runtime()->wait_for_fault(runtime::Clock::now());
+            }
             void assert_external_lifecycle() const override { device_->runtime()->assert_external_lifecycle(); }
             void stop_admission() override {
                 if (python_) {
@@ -784,7 +798,7 @@ namespace linkerbot::hand::unified_detail {
                 }
             }
             void wait_quiet(std::chrono::milliseconds quiet, runtime::Deadline deadline,
-                            const std::function<bool()> &cancelled) override {
+                            const std::function<bool()> &cancelled, runtime::CancellationToken) override {
                 RuntimeAccess::wait_endpoint_quiet(*device_->runtime(), quiet, deadline, cancelled);
             }
             std::shared_ptr<void> prepare_command(runtime::CancellationToken cancellation,
@@ -797,7 +811,7 @@ namespace linkerbot::hand::unified_detail {
             void set_execution_deadline(runtime::Deadline deadline) override {
                 execution_deadline_.store(deadline.time_since_epoch().count(), std::memory_order_release);
             }
-            void recover() override {
+            void recover(runtime::Deadline, runtime::CancellationToken) override {
                 ++read_epoch_;
                 if (reads_) {
                     reads_->invalidate();
@@ -948,8 +962,7 @@ namespace linkerbot::hand::unified_detail {
                                 try {
                                     service_angle_boundary(valid, lane);
                                 } catch (const TransportError &) {
-                                    RuntimeAccess::fault_nested_transaction(*device_->runtime(),
-                                                                            std::current_exception());
+                                    RuntimeAccess::fault_endpoint(*device_->runtime(), std::current_exception());
                                     throw;
                                 }
                             },
@@ -965,26 +978,17 @@ namespace linkerbot::hand::unified_detail {
                                            [semantic](const auto &field) { return field.query_channel != semantic; }),
                             force->fields.end());
                         if (semantic != TelemetrySemantic::kForce) {
-                            force->raw.clear();
-                            force->tactile.clear();
-                            force->sensors.clear();
-                            force->shape = {5};
-                            for (const auto &field : force->fields) {
-                                force->meta = field.meta;
-                                for (const auto &finger : field.raw) {
-                                    if (finger) {
-                                        for (const auto value : *finger) {
-                                            force->raw.push_back(static_cast<uint8_t>(value));
-                                        }
-                                    }
-                                }
-                            }
+                            force->sensor_info.clear();
+                            force->matrix_shapes.clear();
+                            if (!force->fields.empty()) force->meta = force->fields.front().meta;
                         }
                     }
                     if (const auto *force = std::get_if<ForceSample>(&result)) {
                         python_->observe_force(*force);
                     }
-                    python_->read_succeeded(semantic, polling, poll_revision);
+                    if (python_->read_succeeded(semantic, polling, poll_revision)) {
+                        device_->runtime()->wake_polling();
+                    }
                     return result;
                 } catch (const HandError &error) {
                     try {
@@ -1058,12 +1062,17 @@ namespace linkerbot::hand::unified_detail {
                                                           const HandDeviceConfig &config,
                                                           std::shared_ptr<transport::Session> owned_session) {
             const bool injected = static_cast<bool>(session);
+            if (uses_object_device(config)) {
+                return backend<ObjectDevice, 0>(std::make_unique<ObjectDevice>(session, config),
+                                                std::move(owned_session), config);
+            }
             switch (config.model) {
             case Model::kL6: {
                 const auto side = concrete_side<l6::Side>(config.side);
-                if (config.l6_protocol == L6Protocol::kHopV004) {
+                if (config.l6_protocol != L6Protocol::kClassic) {
                     auto hand =
-                        std::make_unique<l6::HopL6>(side, session, config.address.value_or(l6::hop::kDefaultRequestId));
+                        std::make_unique<l6::HopL6>(side, session, config.address.value_or(l6::hop::kDefaultRequestId),
+                                                    config.l6_protocol == L6Protocol::kHopV004);
                     return backend<l6::HopL6, l6::kJointCount>(std::move(hand), std::move(owned_session), config);
                 }
                 auto hand =
@@ -1110,15 +1119,7 @@ namespace linkerbot::hand::unified_detail {
                                                           config.auto_start_periodic_reports);
                 return backend<l30::L30, l30::kJointCount>(std::move(hand), std::move(owned_session), config);
             }
-            case Model::kO30: {
-                const auto request_id = config.o30_layout == O30Layout::kPythonV25
-                                            ? config.address.value_or(config.side == HandSide::kLeft ? 2U : 1U)
-                                            : config.address.value_or(o30::protocol::kDefaultRequestId);
-                auto hand = injected ? std::make_unique<o30::O30>(session, request_id)
-                                     : std::make_unique<o30::O30>(config.interface_name, request_id);
-                return backend<o30::O30, o30::kJointCount>(std::move(hand), std::move(owned_session), config);
-            }
-            case Model::kUnknown:
+            default: // HOP-only models were handled by uses_object_device above.
                 break;
             }
             throw ValidationError("HandDevice model must not be Unknown");
@@ -1135,6 +1136,8 @@ namespace linkerbot::hand::unified_detail {
     std::unique_ptr<DeviceBackend> make_backend(const HandDeviceConfig &config,
                                                 const HandDevice::TransportFactory &transport_factory,
                                                 const std::shared_ptr<transport::Session> &shared_session) {
+        if (config.rs485)
+            return make_modbus_backend(config);
         auto session = shared_session;
         std::shared_ptr<transport::Session> owned_session;
         if (transport_factory) {

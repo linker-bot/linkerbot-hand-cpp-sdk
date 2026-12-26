@@ -4,6 +4,8 @@
 
 namespace linkerbot::hand {
     namespace {
+        constexpr std::string_view kWhitespace = " \t\r\n\v\f";
+
         std::string trim(std::string_view value) {
             const auto zero = value.find('\0');
             value = value.substr(0, zero);
@@ -12,11 +14,11 @@ namespace linkerbot::hand {
                     throw IdentityProtocolError("identity is not ASCII");
                 }
             }
-            const auto first = value.find_first_not_of(" \t\r\n\v\f");
+            const auto first = value.find_first_not_of(kWhitespace);
             if (first == std::string_view::npos) {
                 return {};
             }
-            return std::string(value.substr(first, value.find_last_not_of(" \t\r\n\v\f") - first + 1));
+            return std::string(value.substr(first, value.find_last_not_of(kWhitespace) - first + 1));
         }
     }
 
@@ -71,17 +73,31 @@ namespace linkerbot::hand {
             const auto model = identity_detail::upper(parts[0]);
             if (std::none_of(expected_models.begin(), expected_models.end(),
                              [&](auto expected) { return model == identity_detail::upper(std::string(expected)); })) {
-                throw IdentityMismatchError("unexpected factory model: " + parts[0]);
+                std::string message = "expected factory model ";
+                bool first = true;
+                for (auto expected : expected_models) {
+                    if (!first)
+                        message += " or ";
+                    first = false;
+                    message += expected;
+                }
+                throw IdentityMismatchError(message + ", got " + parts[0]);
             }
             const auto label = identity_detail::upper(parts[3]);
             if (label != "L" && label != "R") {
-                throw IdentityProtocolError("factory product code has unknown side");
+                throw IdentityProtocolError("factory product code has an unknown side");
             }
             const auto side = label == "L" ? IdentitySide::kLeft : IdentitySide::kRight;
             if (side != expected_side) {
-                throw IdentityMismatchError("factory side does not match configured endpoint");
+                throw IdentityMismatchError("factory product code side does not match the configured endpoint");
             }
-            return {trim(product_code), parts[0], parts[2], side};
+            const auto field = [&](size_t index, bool uppercase) -> std::optional<std::string> {
+                if (index >= parts.size() || parts[index].empty())
+                    return std::nullopt;
+                return uppercase ? identity_detail::upper(parts[index]) : parts[index];
+            };
+            return {trim(product_code), parts[0], parts[2], side, parts[1],
+                    field(4, true), field(5, false), field(6, true)};
         }
     }
 

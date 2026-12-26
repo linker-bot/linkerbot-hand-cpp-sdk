@@ -1,5 +1,9 @@
 #include "profile_helpers.hpp"
+#include "profiles.hpp"
+#include "../unified/detail/common.hpp"
+#include "../unified/detail/modbus_profile.hpp"
 #include <linkerbot/hand/api/config.hpp>
+#include <linkerbot/hand/identity.hpp>
 #include <linkerbot/hand/l6/hop_protocol.hpp>
 #include <linkerbot/hand/l6/joints.hpp>
 #include <linkerbot/hand/o6/hop_protocol.hpp>
@@ -7,32 +11,39 @@
 
 namespace linkerbot::hand {
     namespace {
-        DeviceCapabilities make_o6_hop_capabilities(const HandDeviceConfig &config) {
-            if (config.model != Model::kO6) {
-                throw ValidationError("O6 HOP protocol is only valid for O6");
-            }
-            // Validate the enum even when no device I/O takes place.
-            (void)declared_capabilities(config.model, config.side);
+        DeviceCapabilities make_byte_hop_capabilities(const HandDeviceConfig &config) {
+            const auto &rule = identity_probe::rule_for(config.model);
+            const auto &legacy = rule.uses_l6_hop_profile() ? capabilities_detail::l6_profile(config.side)
+                                                            : capabilities_detail::o6_profile(config.side);
             using namespace capabilities_detail;
-            const bool can_fd = config.o6_protocol == O6Protocol::kHopV004;
+            using C = CommandSemantic;
+            using T = TelemetrySemantic;
+            namespace hop = protocol::hop;
+            const bool l6 = config.l6_protocol != L6Protocol::kClassic;
+            const bool python = config.runtime_behavior == RuntimeBehavior::kPython;
+            const bool can_fd = l6 ? config.l6_protocol == L6Protocol::kHopV004
+                                   : config.o6_protocol == O6Protocol::kHopV004;
             DeviceCapabilities result;
-            result.model = Model::kO6;
+            result.model = config.model;
             result.side = config.side;
-            const auto id = config.address.value_or(o6::hop::kDefaultRequestId);
+            const auto id = config.address.value_or(rule.default_hop_id.value_or(o6::hop::kDefaultRequestId));
             result.transport = {can_fd ? TransportKind::kCanFd : TransportKind::kCan, 1000000U, std::nullopt, false,
-                                can_fd ? "O6 HOP 0.0.4 standard CAN FD; response ID = request ID | 0x400; no BRS"
-                                       : "O6 HOP 0.0.4 standard CAN 2.0; response ID = request ID | 0x400"};
+                                can_fd ? "Six-axis HOP standard CAN FD; response ID = request ID | 0x400; no BRS"
+                                       : "Six-axis HOP standard CAN 2.0; response ID = request ID | 0x400"};
             result.transport.request_id = id;
             result.transport.response_id = o6::hop::response_id(id);
             result.transport.mtu = can_fd ? 64 : 8;
-            const auto &legacy = declared_capabilities(Model::kO6, config.side);
             result.joints = legacy.joints;
             for (auto &joint : result.joints) {
                 joint.raw_angle_range = {0, 255, true, 1};
-                joint.percent_mapping = PercentMapping{0, 255, "raw_min", "raw_max", Confidence::kUnknown};
+                if (!python) {
+                    joint.percent_mapping = PercentMapping{0, 255, "raw_min", "raw_max", Confidence::kUnknown};
+                } else if (joint.percent_mapping) {
+                    joint.percent_mapping->confidence = Confidence::kApproximate;
+                }
                 joint.physical_angle_mapping.reset();
             }
-            const auto names = channels(o6::kJointNames);
+            const auto names = channels(result.joints);
             result.commands = {
                 angle_command(result.joints, "u8", AckSupport::kRequired, true),
                 command(CommandSemantic::kSpeeds, names, u8_range(), "u8", "count", std::nullopt, Confidence::kUnknown,
@@ -70,6 +81,26 @@ namespace linkerbot::hand {
                           std::nullopt, std::nullopt, "shape and units are supplied by sensor metadata",
                           Confidence::kDocumented),
             };
+            if (python || rule.hop_only()) {
+                for (const auto &item : hop::kSixWrites) {
+                    if (result.command(item.semantic) ||
+                        (!l6 && (item.semantic == C::kPositionKp || item.semantic == C::kPositionKd ||
+                                 item.semantic == C::kTorques)))
+                        continue;
+                    const auto encoding = hop::six_width(item.mi) == 2 ? "u16_le_hop_object" : "u8";
+                    result.commands.push_back(command(item.semantic, names, u8_range(), encoding, std::nullopt,
+                                                      std::nullopt, Confidence::kUnknown, AckSupport::kRequired));
+                }
+                for (const auto &item : hop::kSixReads) {
+                    if (result.telemetry_channel(item.semantic) ||
+                        (!l6 && (item.semantic == T::kPositionKp || item.semantic == T::kPositionKd)))
+                        continue;
+                    const auto encoding = hop::six_width(item.mi) == 2 ? "u16_le_hop_object" : "u8";
+                    result.telemetry.push_back(telemetry(item.semantic, names, ReadMode::kQuery, encoding, {6},
+                                                        u8_range(), std::nullopt, std::nullopt,
+                                                        Confidence::kUnknown, !item.configured));
+                }
+            }
             result.telemetry.front().unit_confidence = Confidence::kDocumented;
             for (auto &channel : result.telemetry) {
                 channel.source = TelemetrySource::kDevice;
@@ -88,64 +119,84 @@ namespace linkerbot::hand {
     } // namespace
 
     DeviceCapabilities declared_capabilities(const HandDeviceConfig &config) {
-        if (config.o30_layout != O30Layout::kMountedV36 && config.o30_layout != O30Layout::kPythonV25) {
-            throw ValidationError("unknown O30 layout");
+        if (config.rs485)
+            return unified_detail::modbus_capabilities(config);
+        if (config.o6_protocol == O6Protocol::kAuto || config.runtime_behavior == RuntimeBehavior::kAuto) {
+            auto resolved = config;
+            unified_detail::resolve_defaults(resolved);
+            return declared_capabilities(resolved);
         }
-        if (config.o30_layout == O30Layout::kPythonV25 && config.model != Model::kO30) {
-            throw ValidationError("V25 layout is only valid for O30");
-        }
-        if (config.l6_protocol != L6Protocol::kClassic && config.l6_protocol != L6Protocol::kHopV004) {
+        if (config.l6_protocol != L6Protocol::kClassic && config.l6_protocol != L6Protocol::kHopV004 &&
+            config.l6_protocol != L6Protocol::kHopV004Can) {
             throw ValidationError("unknown L6 protocol");
         }
         if (config.o6_protocol != O6Protocol::kClassic && config.o6_protocol != O6Protocol::kHopV004 &&
             config.o6_protocol != O6Protocol::kHopV004Can) {
             throw ValidationError("unknown O6 protocol");
         }
-        if (config.l6_protocol != L6Protocol::kClassic && config.model != Model::kL6) {
+        const bool python = config.runtime_behavior == RuntimeBehavior::kPython;
+        if (config.model != Model::kUnknown && config.o6_protocol == O6Protocol::kClassic &&
+            identity_probe::rule_for(config.model).six_axis_hop_only())
+            throw ValidationError(std::string(model_spelling(config.model)) + " requires HOP over Classic CAN or CAN FD");
+        if (config.l6_protocol != L6Protocol::kClassic &&
+            (config.model == Model::kUnknown ||
+             !(python ? identity_probe::rule_for(config.model).uses_l6_hop_profile()
+                      : config.model == Model::kL6))) {
             throw ValidationError("L6 HOP protocol is only valid for L6");
         }
-        if (config.o6_protocol != O6Protocol::kClassic) {
-            return make_o6_hop_capabilities(config);
+        if (config.o6_protocol != O6Protocol::kClassic &&
+            (config.model == Model::kUnknown ||
+             identity_probe::rule_for(config.model).hop_family != identity_probe::HopFamily::kSixAxis)) {
+            throw ValidationError("O6-style HOP protocol requires a compatible six-axis model");
+        }
+        if (config.o30_classic_can && config.model != Model::kO30)
+            throw ValidationError("O30 Classic CAN is only valid for O30");
+        if (config.a30_classic_can && config.model != Model::kA30)
+            throw ValidationError("A30 classic CAN is only valid for A30");
+        if (config.l30_protocol != L30Protocol::kLegacy &&
+            (config.l30_protocol != L30Protocol::kTorque || config.model != Model::kL30))
+            throw ValidationError("invalid L30 protocol selection");
+        if (config.o6_protocol != O6Protocol::kClassic ||
+            (config.l6_protocol != L6Protocol::kClassic && config.runtime_behavior == RuntimeBehavior::kPython)) {
+            return make_byte_hop_capabilities(config);
+        }
+        if (config.model == Model::kA30) {
+            if (!config.address || *config.address > 0x3feU ||
+                (config.side != HandSide::kLeft && config.side != HandSide::kRight))
+                throw ValidationError("A30 requires an explicit side and HOP request ID within 0..0x3FE");
+            auto result = capabilities_detail::a30_profile(config.side);
+            result.transport.request_id = *config.address;
+            result.transport.response_id = *config.address | 0x400U;
+            if (config.a30_classic_can) {
+                result.transport.kind = TransportKind::kCan;
+                result.transport.mtu = 8;
+            }
+            return result;
+        }
+        if (config.l30_protocol == L30Protocol::kTorque) {
+            auto result = capabilities_detail::torque_profile(config.side);
+            if (config.address && (*config.address < 1 || *config.address > 31))
+                throw ValidationError("L30 node ID must be within 1..31");
+            result.transport.node_id = static_cast<uint8_t>(config.address.value_or(1));
+            return result;
         }
         if (config.l6_protocol == L6Protocol::kClassic) {
             auto result = declared_capabilities(config.model, config.side);
-            if (config.o30_layout == O30Layout::kPythonV25) {
-                if (config.model != Model::kO30) {
-                    throw ValidationError("V25 layout is only valid for O30");
-                }
-                if (config.side != HandSide::kLeft && config.side != HandSide::kRight) {
-                    throw ValidationError("O30 V25 requires an explicit side");
-                }
+            if (python && result.operations.save_parameters_confirmed)
+                result.operations.acknowledged_operations.push_back(DeviceOperation::kSaveParameters);
+            if (config.model == Model::kO30) {
+                if (config.side != HandSide::kLeft && config.side != HandSide::kRight)
+                    throw ValidationError("O30 requires an explicit side");
                 const auto request_id = config.address.value_or(config.side == HandSide::kLeft ? 2U : 1U);
                 if (request_id > 0x3FE) {
                     throw ValidationError("O30 V25 request ID must be 0..0x3FE");
                 }
                 result.transport.request_id = request_id;
                 result.transport.response_id = request_id | 0x400U;
-                using namespace capabilities_detail;
-                const auto names = channels(result.joints);
-                const auto u8 = u8_range();
-                for (const auto semantic : {CommandSemantic::kTorqueLimits, CommandSemantic::kMotionTimes}) {
-                    result.commands.push_back(command(semantic, names, u8, "u8_v25_object", "count", std::nullopt,
-                                                      Confidence::kUnknown, AckSupport::kRequired));
-                }
-                for (const auto semantic : {TelemetrySemantic::kTorqueLimits, TelemetrySemantic::kMotionTimes}) {
-                    auto channel = telemetry(semantic, names, ReadMode::kQuery, "u8_v25_object", {20}, u8, "count",
-                                             std::nullopt, Confidence::kUnknown, false);
-                    channel.freshness_ms = semantic == TelemetrySemantic::kTorqueLimits ? 100 : 300;
-                    result.telemetry.push_back(std::move(channel));
-                }
-                // Mounted revisions use different wire indices. Do not carry
-                // their index notes into an explicitly selected V25 profile.
-                for (auto &command : result.commands) {
-                    command.raw_scale_note = "compact V25 write; ACK is not independent configuration readback";
-                }
-                for (auto &channel : result.telemetry) {
-                    if (channel.semantic != TelemetrySemantic::kForce) {
-                        channel.raw_scale_note = channel.device_measured
-                                                     ? "compact V25 actual value"
-                                                     : "compact V25 configured value; queried independently";
-                    }
+                if (config.o30_classic_can) {
+                    result.transport.kind = TransportKind::kCan;
+                    result.transport.mtu = 8;
+                    result.transport.addressing_note = "O30 V25 HOP Classic CAN; 5-byte object ranges";
                 }
             }
             if (config.model == Model::kL20Lite && config.runtime_behavior == RuntimeBehavior::kPython) {
@@ -169,7 +220,7 @@ namespace linkerbot::hand {
             }
             return result;
         }
-        if (config.model != Model::kL6 || config.l6_protocol != L6Protocol::kHopV004) {
+        if (config.model != Model::kL6 || config.l6_protocol == L6Protocol::kClassic) {
             throw ValidationError("L6 HOP protocol is only valid for L6");
         }
         // Validate the enum even when no device I/O takes place.
@@ -184,6 +235,11 @@ namespace linkerbot::hand {
         result.transport.request_id = id;
         result.transport.response_id = l6::hop::response_id(id);
         result.transport.mtu = 64;
+        if (config.l6_protocol == L6Protocol::kHopV004Can) {
+            result.transport.kind = TransportKind::kCan;
+            result.transport.mtu = 8;
+            result.transport.addressing_note = "L6 HOP 0.0.4 Classic CAN; response ID = request ID | 0x400";
+        }
         const auto &legacy = declared_capabilities(Model::kL6, config.side);
         result.joints = legacy.joints;
         for (auto &joint : result.joints) {

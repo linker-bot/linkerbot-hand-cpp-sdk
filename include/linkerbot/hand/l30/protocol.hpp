@@ -161,6 +161,30 @@ namespace linkerbot::hand::l30::protocol {
 
     [[nodiscard]] std::vector<uint8_t> empty_request_payload();
 
+    // One acknowledged operation at a time. Listing the frames does not
+    // issue them; every stage must succeed before the next can be sent.
+    struct ControlStep {
+        const char *key;
+        uint8_t parent, subcommand;
+        std::vector<uint8_t> payload;
+        uint8_t wire_bytes;
+    };
+    inline const std::vector<ControlStep> &control_sequence(std::string_view operation) {
+        static const ControlStep disable{"disable", kParentControl, kSubDisable, empty_request_payload(),
+                                          kEmptyRequestBytes};
+        static const std::vector<ControlStep> off{disable};
+        static const std::vector<ControlStep> on{
+            {"enable", kParentControl, kSubEnable, empty_request_payload(), kEmptyRequestBytes}};
+        static const std::vector<ControlStep> calibration{
+            {"calibrate_disable", disable.parent, disable.subcommand, disable.payload, disable.wire_bytes},
+            {"calibrate_unlock", kParentConfig, kSubConfigUnlock, {6, 0, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC}, 12},
+            {"calibrate", kParentConfig, kSubCalibrate, empty_request_payload(), kEmptyRequestBytes}};
+        if (operation == "enable") return on;
+        if (operation == "disable") return off;
+        if (operation == "calibrate") return calibration;
+        throw std::invalid_argument("unsupported L30 control operation");
+    }
+
     [[nodiscard]] std::vector<uint8_t> ack_payload(uint8_t status = kStatusOk);
 
     [[nodiscard]] std::vector<uint8_t> encode_i16_vector(const std::array<int16_t, kJointCount> &values);

@@ -1,10 +1,12 @@
+#include "detail/common.hpp"
 #include "detail/python_state.hpp"
 #include "detail/cached_snapshot.hpp"
 #include "detail/force.hpp"
 #include "detail/freshness.hpp"
 #include "detail/python_transactions.hpp"
 #include <algorithm>
-#include <linkerbot/hand/o30/v25.hpp>
+#include <linkerbot/hand/l6/protocol_backend.hpp>
+#include <linkerbot/hand/runtime/poll_deadline.hpp>
 
 namespace linkerbot::hand::unified_detail {
     namespace {
@@ -53,7 +55,7 @@ namespace linkerbot::hand::unified_detail {
         health_ = metrics;
     }
     void PythonState::observe_force(const ForceSample &sample) {
-        if (sample.sensors.size() != 5) {
+        if (sample.sensor_info.size() != 5) {
             return;
         }
         const std::lock_guard<std::mutex> lock(mutex_);
@@ -81,11 +83,24 @@ namespace linkerbot::hand::unified_detail {
         }
     }
     std::string PythonState::domain(S semantic) const {
-        if (config_.model == Model::kO30 && semantic != S::kForce && semantic != S::kForceFns) {
-            return o30::v25::domain(o30::v25::object(semantic));
-        }
+        if (config_.rs485)
+            return "rtu/" + std::to_string(static_cast<unsigned>(semantic));
+        if (uses_object_device(config_))
+            return "object/" + std::to_string(static_cast<unsigned>(semantic));
         if (config_.model == Model::kL20Lite && force_scalar(semantic)) {
             return "python/" + std::string(python_polling_domain(semantic));
+        }
+        if (config_.model == Model::kL6) {
+            switch (semantic) {
+            case S::kStallDetectionTimes:
+                return l6::protocol::stall_domain(l6::kStallTimeOpcode);
+            case S::kStallThresholds:
+                return l6::protocol::stall_domain(l6::kStallThresholdOpcode);
+            case S::kStallHoldCurrents:
+                return l6::protocol::stall_domain(l6::kStallTorqueOpcode);
+            default:
+                break;
+            }
         }
         std::string result = python_polling_domain(semantic);
         if (semantic == S::kConfiguredSpeeds) {
@@ -96,9 +111,6 @@ namespace linkerbot::hand::unified_detail {
         if (config_.model == Model::kL30) {
             result = "l30." + (semantic == S::kForce ? std::string("force_sensor") : result);
         }
-        if (config_.model == Model::kO30 && (semantic == S::kForce || semantic == S::kForceFns)) {
-            result = "force";
-        }
         return result;
     }
     void PythonState::visible_locked(bool command_feedback) {
@@ -108,10 +120,10 @@ namespace linkerbot::hand::unified_detail {
         }
         changed_.notify_all();
     }
-    void PythonState::publish(const std::string &name, const runtime::Sample &sample) {
+    uint64_t PythonState::publish(const std::string &name, const runtime::Sample &sample) {
         const std::lock_guard<std::mutex> lock(mutex_);
         if (stopped_) {
-            return;
+            return 0;
         }
         const auto found = domains_.find(name);
         const bool identity = name == "python/identity";
@@ -123,31 +135,34 @@ namespace linkerbot::hand::unified_detail {
                     ++poll->second.timeouts;
                 }
             }
-            return;
+            return 0;
         }
         if (found == domains_.end() && !identity) {
-            return;
+            return 0;
         }
         if (found != domains_.end() && found->second == S::kAngles &&
             sample.origin == protocol::Origin::command_feedback) {
             const auto *command = base_capabilities_.command(CommandSemantic::kAngles);
             if (!command || !command->returns_current_state) {
-                return; // A target echo is not a measurement or sampling evidence.
+                return 0; // A target echo is not a measurement or sampling evidence.
             }
         }
         // Keep only complete, declared channels. Partial assembler domains and
         // externally published names cannot grow the retained view.
         current_.samples[name] = sample;
+        uint64_t sequence = 0;
         if (identity) {
             auto value = std::any_cast<DeviceIdentity>(sample.value);
-            value.meta.sequence = ++identity_sequence_;
+            sequence = ++identity_sequence_;
+            value.meta.sequence = sequence;
             current_.samples[name].value = std::move(value);
         }
         const bool command = sample.origin == protocol::Origin::command_feedback;
         if (found != domains_.end()) {
             const auto semantic = found->second;
             auto &meta = current_.metadata[semantic];
-            meta.sequence = ++sequences_[semantic];
+            sequence = ++sequences_[semantic];
+            meta.sequence = sequence;
             meta.collected_at = sample.received_at;
             meta.connection_generation = sample.device_generation;
             meta.valid = true;
@@ -155,9 +170,15 @@ namespace linkerbot::hand::unified_detail {
             meta.delivery = command                                     ? TelemetryDelivery::kCommandResponse
                             : sample.origin == protocol::Origin::report ? TelemetryDelivery::kPeriodicReport
                                                                         : TelemetryDelivery::kQueryResponse;
-            if (auto poll = polls_.find(semantic); poll != polls_.end() && poll->second.enabled) {
+            if (auto poll = polls_.find(semantic); command && semantic == S::kAngles && poll != polls_.end()) {
                 auto &state = poll->second;
-                if (command && semantic == S::kAngles) {
+                state.consecutive_failures = 0;
+                if (state.paused) {
+                    state.paused = false;
+                    state.enabled = true;
+                    state.next = now_() + state.channel.interval;
+                }
+                if (state.enabled) {
                     ++state.commands;
                     if (state.channel.angle_feedback != AngleFeedbackPolicy::kQueryOnly) {
                         ++state.feedback;
@@ -167,6 +188,7 @@ namespace linkerbot::hand::unified_detail {
             }
         }
         visible_locked(command);
+        return sequence;
     }
     PythonState::View PythonState::view(bool include_feedback) const {
         const std::lock_guard<std::mutex> lock(mutex_);
@@ -216,13 +238,13 @@ namespace linkerbot::hand::unified_detail {
         if (semantic == S::kForce) {
             return config_.model != Model::kL30;
         }
-        if (config_.model == Model::kL6) {
+        if (config_.model == Model::kL6 || config_.l6_protocol != L6Protocol::kClassic) {
             return semantic == S::kTorques || semantic == S::kPositionKp || semantic == S::kPositionKd ||
                    semantic == S::kTorqueKd || semantic == S::kTemperatures || semantic == S::kCurrents ||
                    semantic == S::kLimitCompensations || semantic == S::kStallDetectionTimes ||
                    semantic == S::kStallThresholds || semantic == S::kStallHoldCurrents;
         }
-        if (config_.model == Model::kO6) {
+        if (config_.model == Model::kO6 || config_.o6_protocol != O6Protocol::kClassic) {
             return semantic == S::kConfiguredSpeeds || semantic == S::kConfiguredAccelerations ||
                    semantic == S::kTemperatures || semantic == S::kStallDetectionTimes ||
                    semantic == S::kStallThresholds || semantic == S::kStallHoldCurrents;
@@ -249,17 +271,25 @@ namespace linkerbot::hand::unified_detail {
         const std::lock_guard<std::mutex> lock(mutex_);
         return plan_sequence_;
     }
-    void PythonState::read_succeeded(S semantic, bool polling, std::optional<uint64_t> revision) {
+    bool PythonState::read_succeeded(S semantic, bool polling, std::optional<uint64_t> revision) {
         const std::lock_guard<std::mutex> lock(mutex_);
         if (optional(semantic)) {
             failures_.erase(semantic);
             verified_.insert(semantic);
         }
         if (revision && *revision != plan_sequence_) {
-            return; // Completion from an earlier plan cannot enter the new window.
+            return false; // Completion from an earlier plan cannot enter the new window.
         }
+        bool rearmed = false;
         if (auto poll = polls_.find(semantic); poll != polls_.end()) {
-            ++poll->second.reads;
+            auto &state = poll->second;
+            state.consecutive_failures = 0;
+            if (state.paused && !polling) {
+                state.paused = false;
+                state.enabled = true;
+                rearmed = true;
+            }
+            ++state.reads;
             if (!(semantic == S::kAngles &&
                   poll->second.channel.angle_feedback == AngleFeedbackPolicy::kCommandFeedbackOnly)) {
                 ++poll->second.feedback;
@@ -268,23 +298,31 @@ namespace linkerbot::hand::unified_detail {
                 }
             }
         }
+        return rearmed;
     }
     void PythonState::read_failed(S semantic, bool sent, const HandError &error, bool polling,
                                   std::optional<uint64_t> revision) {
         const std::lock_guard<std::mutex> lock(mutex_);
-        if (polling && (!revision || *revision == plan_sequence_)) {
+        if (polling && error.code() != ErrorCode::kUnsupportedOperation &&
+            (!revision || *revision == plan_sequence_)) {
             if (auto poll = polls_.find(semantic); poll != polls_.end()) {
-                ++poll->second.timeouts;
+                auto &state = poll->second;
+                ++state.timeouts;
+                if (state.enabled && ++state.consecutive_failures >= 3) {
+                    state.paused = true;
+                    state.enabled = false;
+                }
             }
         }
         if (!ready_ || !sent || !optional(semantic) || verified_.count(semantic) || disabled_.count(semantic)) {
             return;
         }
         const auto status = error.context().native_status.value_or(0);
-        const bool unavailable_o30 = config_.model == Model::kO30 && semantic == S::kForce &&
-                                     (error.code() == ErrorCode::kUnsupportedOperation ||
-                                      (error.code() == ErrorCode::kProtocol && (status & 0x03) && !(status & ~0x23)));
-        if (unavailable_o30 || error.code() == ErrorCode::kUnsupportedFirmware ||
+        const bool absent_hop_sensors = semantic == S::kForce && uses_object_device(config_) &&
+                                        error.code() == ErrorCode::kUnsupportedOperation;
+        const bool unsupported_o30_request = config_.model == Model::kO30 && semantic == S::kForce &&
+                                             error.code() == ErrorCode::kProtocol && (status & 0x03) && !(status & ~0x23);
+        if (absent_hop_sensors || unsupported_o30_request || error.code() == ErrorCode::kUnsupportedFirmware ||
             ((error.code() == ErrorCode::kTimeout || error.code() == ErrorCode::kProtocol) &&
              ++failures_[semantic] >= 3)) {
             disable_locked(semantic);
@@ -319,7 +357,8 @@ namespace linkerbot::hand::unified_detail {
     bool PythonState::replace(const PollingPlan &plan) {
         const std::lock_guard<std::mutex> lock(mutex_);
         auto resolved = resolve_python_polling(plan, capabilities_locked(base_capabilities_));
-        if (plan_ && same_plan(*plan_, plan)) {
+        if (plan_ && same_plan(*plan_, plan) &&
+            std::none_of(polls_.begin(), polls_.end(), [](const auto &item) { return item.second.paused; })) {
             return false;
         }
         auto retained = plan;
@@ -331,7 +370,7 @@ namespace linkerbot::hand::unified_detail {
                               now + (channel.semantic == S::kAngles &&
                                              channel.angle_feedback == AngleFeedbackPolicy::kCommandFeedbackOnly
                                          ? channel.interval
-                                         : std::chrono::milliseconds{0}),
+                                         : std::chrono::microseconds{0}),
                               now});
         }
         plan_ = std::move(retained);
@@ -354,6 +393,9 @@ namespace linkerbot::hand::unified_detail {
             (void)semantic;
             if (state.enabled && (!result || state.next < *result)) {
                 result = state.next;
+            } else if (state.paused && !result) {
+                // Keep the worker asleep until an explicit read or feedback rearms it.
+                result = runtime::Deadline::max();
             }
         }
         return result;
@@ -370,9 +412,10 @@ namespace linkerbot::hand::unified_detail {
         const std::lock_guard<std::mutex> lock(mutex_);
         const auto now = now_();
         auto selected = polls_.end();
+        runtime::DuePoll<runtime::Deadline, S> due{now};
         for (auto it = polls_.begin(); it != polls_.end(); ++it) {
-            if ((!only || it->first == *only) && it->second.enabled && it->second.next <= now &&
-                (selected == polls_.end() || it->second.next < selected->second.next)) {
+            if ((!only || it->first == *only) && it->second.enabled &&
+                due.consider(it->second.next, it->first)) {
                 selected = it;
             }
         }
@@ -380,8 +423,7 @@ namespace linkerbot::hand::unified_detail {
             return std::nullopt;
         }
         auto &state = selected->second;
-        const auto periods = static_cast<uint64_t>((now - state.next) / state.channel.interval) + 1;
-        state.next += state.channel.interval * periods;
+        const auto periods = runtime::advance_poll(state.next, state.channel.interval, now);
         const bool command_only =
             selected->first == S::kAngles && state.channel.angle_feedback == AngleFeedbackPolicy::kCommandFeedbackOnly;
         state.missed += command_only ? periods : periods - 1;
@@ -419,8 +461,9 @@ namespace linkerbot::hand::unified_detail {
                 if (const auto found = polls_.find(semantic); found != polls_.end()) {
                     const auto &state = found->second;
                     channel.polling_active = state.enabled;
+                    channel.polling_paused = state.paused;
                     channel.requested_hz =
-                        state.enabled ? 1000.0 / static_cast<double>(state.channel.interval.count()) : 0;
+                        (state.enabled || state.paused) ? 1'000'000.0 / static_cast<double>(state.channel.interval.count()) : 0;
                     const auto seconds = std::chrono::duration<double>(now - state.started).count();
                     channel.achieved_hz = seconds > 0 ? static_cast<double>(state.feedback) / seconds : 0;
                     channel.completed_reads = state.reads;
@@ -442,13 +485,13 @@ namespace linkerbot::hand::unified_detail {
             metrics.query_channel = field.query_channel;
             if (!stopped_) {
                 if (const auto found = field_intervals_.find(metrics.field); found != field_intervals_.end()) {
-                    metrics.requested_hz = 1000.0 / static_cast<double>(found->second.count());
+                    metrics.requested_hz = 1'000'000.0 / static_cast<double>(found->second.count());
                 }
                 if (field.query_channel) {
                     const auto found = polls_.find(field.query_channel.value_or(S::kForce));
                     if (found != polls_.end() && found->second.enabled) {
                         const auto &state = found->second;
-                        metrics.query_hz = 1000.0 / static_cast<double>(state.channel.interval.count());
+                        metrics.query_hz = 1'000'000.0 / static_cast<double>(state.channel.interval.count());
                         const auto elapsed = std::chrono::duration<double>(now - state.started).count();
                         if (elapsed > 0 && field.supported.value_or(false)) {
                             metrics.achieved_hz = static_cast<double>(state.feedback) / elapsed;
@@ -507,7 +550,7 @@ namespace linkerbot::hand::unified_detail {
             if (!snapshot.force) {
                 snapshot.force = sample;
             } else {
-                merge_python_force_samples(*snapshot.force, sample);
+                merge_force_samples(*snapshot.force, sample);
             }
         }
 
@@ -569,20 +612,21 @@ namespace linkerbot::hand::unified_detail {
                 throw ProtocolError("force scalar response must contain five values");
             }
             ForceSample result;
-            result.shape = {5};
             ForceFieldSample sample;
             sample.name = field;
             sample.query_channel = semantic;
             for (size_t i = 0; i < 5; ++i) {
                 const auto value = message.data[i + 1];
-                result.raw.push_back(value);
                 sample.sensor_names.emplace_back(names.at(i));
-                sample.raw.push_back(std::vector<double>{static_cast<double>(value)});
+                sample.raw.push_back(std::vector<ForceValue>{ForceValue{static_cast<int64_t>(value)}});
                 sample.units.push_back(std::nullopt);
                 sample.encodings.emplace_back("u8");
                 sample.valid_values.push_back(
                     std::vector<bool>{semantic != TelemetrySemantic::kForceFds || value <= 127});
             }
+            if (std::all_of(sample.valid_values.begin(), sample.valid_values.end(),
+                            [](const auto &mask) { return mask && mask->front(); }))
+                sample.valid_values.clear();
             result.fields.push_back(std::move(sample));
             return protocol::Progress::complete(std::move(result));
         };

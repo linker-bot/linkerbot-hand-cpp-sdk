@@ -18,11 +18,6 @@
 #include <linkerbot/hand/runtime/device_runtime.hpp>
 
 namespace linkerbot::hand::detail {
-    inline constexpr uint8_t kHopCanMi = 0x35;
-    inline constexpr uint8_t kHopCanRequestIdSi = 0x00;
-    inline constexpr uint8_t kHopCanInterfaceSi = 0x06;
-    inline constexpr uint8_t kHopCanSaveSi = 0x1E;
-
     struct HopCanFrameResult {
         std::vector<uint8_t> payload;
         bool is_fd = false;
@@ -42,12 +37,13 @@ namespace linkerbot::hand::detail {
     [[nodiscard]] inline std::optional<HopCanFrameResult>
     exchange_hop_frame(runtime::DeviceRuntime &runtime, uint32_t request_id, bool send_is_fd, uint8_t mi, uint8_t si,
                        uint8_t edl, const std::vector<uint8_t> &payload, bool rts, bool accept_either_format,
-                       bool configuration_write, runtime::Deadline deadline) {
+                       bool configuration_write, runtime::Deadline deadline, bool brs = false) {
         if (request_id > 0x3FEU) {
             throw ValidationError("HOP request ID must be 0..0x3FE");
         }
         const auto response_id = request_id | 0x400U;
         auto frame = protocol::hop::build_message(request_id, mi, si, edl, payload, rts);
+        frame.is_brs = send_is_fd && brs;
         if (!send_is_fd) {
             const auto useful = protocol::hop::kHeaderBytes + payload.size();
             if (useful > 8) {
@@ -220,30 +216,32 @@ namespace linkerbot::hand::detail {
         return result;
     }
 
-    template <typename Runtime> [[nodiscard]] auto hop_can_exchange(Runtime &runtime, uint32_t request_id) {
-        return [&runtime, request_id](bool send_is_fd, uint8_t mi, uint8_t si, uint8_t edl,
+    template <typename Runtime> [[nodiscard]] auto hop_can_exchange(Runtime &runtime, uint32_t request_id,
+                                                                     bool brs = false) {
+        return [&runtime, request_id, brs](bool send_is_fd, uint8_t mi, uint8_t si, uint8_t edl,
                                       const std::vector<uint8_t> &payload, bool rts, bool accept_either_format,
                                       bool configuration_write, runtime::Deadline deadline) {
             return exchange_hop_frame(runtime, request_id, send_is_fd, mi, si, edl, payload, rts, accept_either_format,
-                                      configuration_write, deadline);
+                                      configuration_write, deadline, brs);
         };
     }
 
     [[nodiscard]] inline HopCanConfiguration read_hop_can_configuration_blocking(runtime::DeviceRuntime &runtime,
                                                                                  uint32_t request_id, bool wire_is_fd,
-                                                                                 std::chrono::milliseconds timeout) {
+                                                                                 std::chrono::milliseconds timeout,
+                                                                                 bool brs = false) {
         if (timeout.count() <= 0) {
             throw ValidationError("CAN configuration timeout must be positive");
         }
         auto operation = runtime.operation(runtime::deadline_after(hop_can_operation_budget(timeout)));
-        return read_hop_can_configuration(wire_is_fd, hop_can_exchange(runtime, request_id),
+        return read_hop_can_configuration(wire_is_fd, hop_can_exchange(runtime, request_id, brs),
                                           [timeout] { return runtime::deadline_after(timeout); });
     }
 
     [[nodiscard]] inline HopCanModeSwitchResult
     set_hop_can_interface_mode_blocking(runtime::DeviceRuntime &runtime, uint32_t request_id, bool wire_is_fd,
                                         HopCanInterfaceMode mode, bool save_to_flash,
-                                        std::chrono::milliseconds timeout) {
+                                        std::chrono::milliseconds timeout, bool brs = false) {
         if (timeout.count() <= 0) {
             throw ValidationError("CAN configuration timeout must be positive");
         }
@@ -251,7 +249,7 @@ namespace linkerbot::hand::detail {
             throw ValidationError("CAN interface mode must be classic CAN 2.0 (1) or CAN FD (2)");
         }
         auto operation = runtime.operation(runtime::deadline_after(hop_can_operation_budget(timeout)));
-        return set_hop_can_interface_mode(wire_is_fd, mode, save_to_flash, hop_can_exchange(runtime, request_id),
+        return set_hop_can_interface_mode(wire_is_fd, mode, save_to_flash, hop_can_exchange(runtime, request_id, brs),
                                           [timeout] { return runtime::deadline_after(timeout); });
     }
 } // namespace linkerbot::hand::detail

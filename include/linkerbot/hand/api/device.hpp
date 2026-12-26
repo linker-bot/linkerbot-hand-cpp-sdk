@@ -25,6 +25,7 @@ namespace linkerbot::can {
 
 namespace linkerbot::transport {
     class Session;
+    class DeviceSession;
 }
 
 namespace linkerbot::hand {
@@ -37,6 +38,12 @@ namespace linkerbot::hand {
         explicit HandDevice(HandDeviceConfig config);
         HandDevice(HandDeviceConfig config, TransportFactory transport_factory);
         HandDevice(HandDeviceConfig config, std::shared_ptr<transport::Session> shared_session);
+        // Borrow one logical endpoint from the same TransportRuntime as other
+        // attached devices. The caller owns its channel lease.
+        using RebindSession = std::function<std::shared_ptr<transport::DeviceSession>(
+            const std::shared_ptr<transport::DeviceSession> &, uint64_t, std::chrono::steady_clock::time_point)>;
+        HandDevice(HandDeviceConfig config, std::shared_ptr<transport::DeviceSession> device,
+                   RebindSession rebind, std::optional<DeviceIdentity> expected_identity = {});
         ~HandDevice();
 
         HandDevice(const HandDevice &) = delete;
@@ -81,6 +88,13 @@ namespace linkerbot::hand {
         // Reads MI 0x35 SI 0x00 and SI 0x06. Classic hands reject this before any frame is sent.
         [[nodiscard]] HopCanConfiguration
         get_can_configuration(std::chrono::milliseconds timeout = std::chrono::milliseconds{200});
+        // Return sensor metadata from HOP, or the fixed layout declared by the
+        // active protocol. An empty type or zero dimensions mean unknown.
+        [[nodiscard]] std::vector<o30::SensorInfo> get_sensor_info(std::chrono::milliseconds timeout);
+        // One explicit write, with no retry or old-route ACK expectation. Closes
+        // this facade so the caller can reopen with its new address or settings.
+        void write_can_configuration(uint8_t si, const std::vector<uint8_t> &payload,
+                                     std::chrono::milliseconds timeout);
         // Writes MI 0x35 SI 0x06 at most once, then optionally saves MI 0x35 SI 0x1E once.
         [[nodiscard]] HopCanModeSwitchResult
         set_can_interface_mode(HopCanInterfaceMode mode, bool save_to_flash = false,
@@ -93,6 +107,9 @@ namespace linkerbot::hand {
                                                              1000});
         [[nodiscard]] std::optional<DeviceIdentity> get_identity() const;
         [[nodiscard]] std::optional<DeviceCapabilities> get_verified_capabilities() const;
+        // A cheap metadata cache key for consumers using automatic recovery.
+        // Zero means no currently verified connection.
+        [[nodiscard]] uint64_t verified_generation() const;
 
         // Device operations throw DeviceNotReadyError until open() completes
         // identity and baseline initialization. Known unsupported operations
@@ -117,6 +134,7 @@ namespace linkerbot::hand {
         [[nodiscard]] CommandHandle set_stall_detection_times(const std::vector<double> &values);
         [[nodiscard]] CommandHandle set_stall_thresholds(const std::vector<double> &values);
         [[nodiscard]] CommandHandle set_stall_hold_currents(const std::vector<double> &values);
+        [[nodiscard]] CommandHandle set_stall_hold_torques(const std::vector<double> &values);
 
         [[nodiscard]] CommandHandle set_position_kp(const std::vector<double> &values);
         [[nodiscard]] PositionKpSample get_position_kp(std::chrono::milliseconds timeout = std::chrono::milliseconds{
@@ -138,19 +156,33 @@ namespace linkerbot::hand {
                                                             100});
 
         [[nodiscard]] CommandHandle set_limit_compensations(const std::vector<double> &values);
+        [[nodiscard]] CommandHandle set_voltage_limits(const std::vector<double> &values);
+        [[nodiscard]] CommandHandle set_temperature_limits(const std::vector<double> &values);
         [[nodiscard]] LimitCompensationSample
         get_limit_compensations(std::chrono::milliseconds timeout = std::chrono::milliseconds{100});
+        [[nodiscard]] ConfiguredAngleSample
+        get_configured_angles(std::chrono::milliseconds timeout = std::chrono::milliseconds{100});
+        [[nodiscard]] VoltageLimitSample
+        get_voltage_limits(std::chrono::milliseconds timeout = std::chrono::milliseconds{100});
+        [[nodiscard]] TemperatureLimitSample
+        get_temperature_limits(std::chrono::milliseconds timeout = std::chrono::milliseconds{100});
+        [[nodiscard]] ConfiguredTorqueSample
+        get_configured_torques(std::chrono::milliseconds timeout = std::chrono::milliseconds{100});
 
         // Nonblocking operation admission through the same FIFO as setters.
         // Read-device-info is not an operation handle; use get_device_info().
-        // Legacy operation methods below retain their existing synchronous behavior.
+        // Other legacy operation methods retain their synchronous behavior.
         [[nodiscard]] CommandHandle
         submit_operation(DeviceOperation operation, std::chrono::milliseconds timeout = std::chrono::milliseconds{100});
         [[nodiscard]] CommandHandle clear_faults();
+        // O30: clear faults on verified HOP 0.0.4, then send one angle target.
+        [[nodiscard]] CommandHandle force_set_angles(const std::vector<int32_t> &values);
         [[nodiscard]] CommandHandle enable();
         [[nodiscard]] CommandHandle disable();
+        // The default policy waits for an ACK when supported. kNative keeps
+        // the original Classic CAN send-only behavior.
         [[nodiscard]] CommandHandle save_parameters();
-        // Explicit ACK-gated persistence; legacy save_parameters() remains send-only.
+        // Explicit ACK-gated persistence under either policy.
         [[nodiscard]] CommandHandle
         save_parameters_confirmed(std::chrono::milliseconds timeout = std::chrono::milliseconds{200});
         // L30: disable, unlock and calibrate, each gated by its device ACK.
@@ -175,6 +207,7 @@ namespace linkerbot::hand {
         [[nodiscard]] TorqueSample get_torques(std::chrono::milliseconds timeout = std::chrono::milliseconds{100});
         [[nodiscard]] TemperatureSample get_temperatures(std::chrono::milliseconds timeout = std::chrono::milliseconds{
                                                              100});
+        // L20Lite's default read retains the matrix if optional FnS is unavailable.
         [[nodiscard]] ForceSample get_force(std::chrono::milliseconds timeout = std::chrono::milliseconds{1000});
         [[nodiscard]] ForceSample get_force(const std::vector<std::string> &fields,
                                             std::chrono::milliseconds timeout = std::chrono::milliseconds{1000});
@@ -188,6 +221,8 @@ namespace linkerbot::hand {
         get_stall_thresholds(std::chrono::milliseconds timeout = std::chrono::milliseconds{100});
         [[nodiscard]] StallHoldCurrentSample
         get_stall_hold_currents(std::chrono::milliseconds timeout = std::chrono::milliseconds{100});
+        [[nodiscard]] StallHoldTorqueSample
+        get_stall_hold_torques(std::chrono::milliseconds timeout = std::chrono::milliseconds{100});
         [[nodiscard]] HandSnapshot get_snapshot() const;
         // Zero-I/O cache available in every lifecycle state. Initial supported
         // vector samples are shaped but invalid. On generation loss raw evidence
@@ -206,6 +241,7 @@ namespace linkerbot::hand {
                                                             std::chrono::milliseconds timeout,
                                                             bool wake_on_command_feedback = true) const;
 
+        // Empty plans disable polling with the default SDK policy.
         void start_polling();
         void start_polling(const PollingPlan &plan);
         // Python policy: remove future poll demand and boundedly drain claimed polls.

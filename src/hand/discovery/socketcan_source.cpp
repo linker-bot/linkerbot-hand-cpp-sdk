@@ -1,11 +1,14 @@
+#include "l30_peer.hpp"
 #include <linkerbot/hand/discovery.hpp>
 
 #include "../identity/probe.hpp"
+#include "../unified/detail/runtime_access.hpp"
 
 #include <algorithm>
 #include <any>
 #include <cerrno>
 #include <chrono>
+#include <cctype>
 #include <exception>
 #include <map>
 #include <memory>
@@ -21,22 +24,28 @@
 #include <linkerbot/can/transport.hpp>
 #include <linkerbot/hand/l30/protocol_backend.hpp>
 #include <linkerbot/hand/l30/version.hpp>
-#include <linkerbot/hand/o30/protocol.hpp>
-#include <linkerbot/hand/o30/transaction.hpp>
+#include <linkerbot/hand/l30_z/protocol.hpp>
+#include <linkerbot/hand/protocol/classic_identity.hpp>
+#include <linkerbot/hand/protocol/hop_discovery.hpp>
 #include <linkerbot/transport/session.hpp>
 
 #if defined(__linux__)
-#include <fstream>
-#include <ifaddrs.h>
 #include <net/if.h>
-
 #include <linux/can.h>
+#include <net/if_arp.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <cstring>
 
 #include <linkerbot/can/socketcan_transport.hpp>
 #endif
 
 namespace linkerbot::hand {
     namespace {
+        namespace hop = protocol::hop;
+        namespace torque_l30 = l30_z::protocol;
         using Clock = std::chrono::steady_clock;
         using RouteMessages = std::map<transport::RouteKey, std::vector<can::Message>>;
 
@@ -117,20 +126,26 @@ namespace linkerbot::hand {
                 channel.configuration_id()};
         }
 
-        [[nodiscard]] RouteMessages collect(const std::shared_ptr<transport::Session> &session,
-                                            const std::vector<transport::RouteKey> &routes,
-                                            std::vector<can::Message> frames, const DiscoveryConfig &config,
-                                            Clock::time_point total_deadline) {
-            InboxGuard guard{session->subscribe_routes(routes, config.route_queue_capacity)};
+        void exchange_frames(const std::shared_ptr<transport::Session> &session,
+                             std::shared_ptr<transport::RouteInbox> inbox, std::vector<can::Message> frames,
+                             const DiscoveryConfig &config, Clock::time_point total_deadline,
+                             const hop::DiscoveryConsumer &consume,
+                             const std::shared_ptr<transport::DeviceSession> &device = {}) {
+            InboxGuard guard{std::move(inbox)};
 
             transport::MessageBatch batch;
+            const auto gaps = frames.empty() ? 0 : static_cast<int64_t>(frames.size() - 1);
             batch.frames = std::move(frames);
             batch.gap = std::chrono::duration_cast<std::chrono::microseconds>(config.inter_request_delay);
             transport::SendOptions options;
-            options.deadline = Clock::now() + remaining(total_deadline, config.send_timeout);
+            const auto available = remaining(total_deadline, std::chrono::milliseconds::max());
+            const auto gap_budget = gaps ? std::min(config.inter_request_delay, available / gaps) * gaps :
+                                          std::chrono::milliseconds{0};
+            options.deadline = Clock::now() + gap_budget + std::min(config.send_timeout, available - gap_budget);
             options.endpoint = "discovery";
             options.family = "identity";
-            const auto receipt = session->submit(std::move(batch), options);
+            const auto receipt = device ? device->submit(std::move(batch), options)
+                                        : session->submit(std::move(batch), options);
             const auto send_result = receipt.wait_until(options.deadline);
             if (send_result.outcome != transport::SendOutcome::dispatched) {
                 if (send_result.error) {
@@ -140,17 +155,35 @@ namespace linkerbot::hand {
             }
 
             const auto response_deadline = Clock::now() + remaining(total_deadline, config.response_timeout);
-            RouteMessages grouped;
             while (Clock::now() < response_deadline) {
                 const auto routed = guard.get()->receive_until(response_deadline);
                 if (!routed) {
                     break;
                 }
-                grouped[{routed->message.id, routed->message.is_extended}].push_back(routed->message);
+                const bool after_claim = send_result.claimed_order && routed->received_order != 0
+                    ? routed->received_order > *send_result.claimed_order
+                    : !send_result.claimed_at || routed->received_at >= *send_result.claimed_at;
+                if (routed->message.is_rx.value_or(true) && after_claim && consume(routed->message))
+                    break;
             }
             if (guard.get()->health().overflow != 0) {
                 throw DiscoveryError("discovery receive queue overflowed");
             }
+        }
+
+        [[nodiscard]] RouteMessages collect(const std::shared_ptr<transport::Session> &session,
+                                            const std::vector<transport::RouteKey> &routes,
+                                            std::vector<can::Message> frames, const DiscoveryConfig &config,
+                                            Clock::time_point total_deadline,
+                                            const std::shared_ptr<transport::DeviceSession> &device = {}) {
+            RouteMessages grouped;
+            auto inbox = device ? device->subscribe_routes(routes, config.route_queue_capacity)
+                                : session->subscribe_routes(routes, config.route_queue_capacity);
+            exchange_frames(session, std::move(inbox),
+                            std::move(frames), config, total_deadline, [&](const auto &reply) {
+                grouped[{reply.id, reply.is_extended}].push_back(reply);
+                return false;
+            }, device);
             return grouped;
         }
 
@@ -176,9 +209,16 @@ namespace linkerbot::hand {
         void add_verified(std::vector<DiscoveryCandidate> &candidates, const DiscoveryChannel &channel,
                           TransportKind wire_protocol, DiscoveryAddress address, DeviceIdentity identity,
                           const SocketCANDiscoverySource::TransportFactory &factory) {
+            HandDeviceConfig device;
+            device.model = identity.model;
+            device.side = identity.side;
+            if (address.scheme() == "l30_z_node_id") {
+                device.l30_protocol = L30Protocol::kTorque;
+                device.address = address.node_id();
+            }
             candidates.emplace_back(channel, wire_protocol, std::move(address), DiscoveryStatus::kVerified, identity,
                                     transport_spec(channel, wire_protocol, factory),
-                                    declared_capabilities(identity.model, identity.side));
+                                    declared_capabilities(device));
         }
 
         [[nodiscard]] HandSide classic_side(uint32_t address) {
@@ -188,7 +228,7 @@ namespace linkerbot::hand {
             if (address == 0x27U) {
                 return HandSide::kRight;
             }
-            throw ValidationError("unknown classic discovery address");
+            return HandSide::kUnknown;
         }
 
         [[nodiscard]] bool has_duplicate_classic_fragment(const std::vector<can::Message> &messages, uint32_t address) {
@@ -205,29 +245,68 @@ namespace linkerbot::hand {
             return false;
         }
 
+        std::optional<std::string> assemble_classic_product(const std::vector<can::Message> &replies) {
+            const auto first = std::find_if(replies.begin(), replies.end(), [](const auto &reply) {
+                return reply.dlc >= 3 && reply.data[1] == 0;
+            });
+            std::string prefix;
+            if (first != replies.end()) {
+                prefix.assign(first->data.begin() + 2, first->data.begin() + first->dlc);
+                std::transform(prefix.begin(), prefix.end(), prefix.begin(), [](unsigned char c) {
+                    return static_cast<char>(std::toupper(c));
+                });
+            }
+            protocol::classic::IdentityCollector reader(false, prefix.rfind("LHT10", 0) == 0);
+            for (const auto &reply : replies)
+                reader.offer(reply.data.data(), reply.dlc);
+            return reader.product_complete() ? std::optional<std::string>(reader.product()) : std::nullopt;
+        }
+
         void probe_classic(const std::shared_ptr<transport::Session> &session, const DiscoveryChannel &channel,
                            const DiscoveryConfig &config, Clock::time_point total_deadline,
                            const SocketCANDiscoverySource::TransportFactory &factory,
-                           std::vector<DiscoveryCandidate> &candidates) {
-            constexpr uint32_t addresses[]{0x28U, 0x27U};
-            std::vector<transport::RouteKey> routes;
-            std::vector<can::Message> requests;
-            for (const auto address : addresses) {
-                routes.push_back({address, false});
+                           std::vector<DiscoveryCandidate> &candidates,
+                           const std::shared_ptr<transport::DeviceSession> &device = {}) {
+            RouteMessages grouped;
+            for (const auto address : {0xffU, 0x27U, 0x28U}) {
+                if (Clock::now() >= total_deadline)
+                    break;
                 const auto plan = identity_probe::classic_product_plan(address);
-                requests.push_back(plan.frames.front());
-            }
-            const auto grouped = collect(session, routes, std::move(requests), config, total_deadline);
-
-            for (const auto address : addresses) {
-                const auto found = grouped.find({address, false});
-                if (found == grouped.end() || found->second.empty()) {
-                    continue;
+                const auto routes = address == 0xffU ? std::vector<transport::RouteKey>{{0xffU, false},
+                    {0x27U, false}, {0x28U, false}} : std::vector<transport::RouteKey>{{address, false}};
+                RouteMessages attempt;
+                // The shared bus retains its normal route extractor. A bounded
+                // observer also catches C0 replies from non-default addresses.
+                auto inbox = !device ? session->subscribe_routes(routes, config.route_queue_capacity)
+                    : address == 0xffU ? device->observe_rules({{0, 0, false}}, config.route_queue_capacity)
+                                       : device->subscribe_routes(routes, config.route_queue_capacity);
+                exchange_frames(session, std::move(inbox),
+                                plan.frames, config, total_deadline, [&](const auto &reply) {
+                    if (!reply.is_fd && !reply.is_extended && reply.dlc >= 2 && reply.dlc <= 8 && reply.data[0] == 0xc0)
+                        attempt[{reply.id, false}].push_back(reply);
+                    return false;
+                }, device);
+                bool decisive = false;
+                for (auto &[key, replies] : attempt) {
+                    try {
+                        decisive |= has_duplicate_classic_fragment(replies, key.id) ||
+                                    assemble_classic_product(replies).has_value();
+                    } catch (const std::invalid_argument &) {
+                        decisive = true;
+                    }
+                    grouped.insert_or_assign(key, std::move(replies));
                 }
+                if (decisive)
+                    break;
+            }
 
+            const HandDevice::RebindSession unused_rebind;
+            unified_detail::RuntimeAccess::AttachedSessionScope scope(device, unused_rebind);
+            for (const auto &[route, replies] : grouped) {
+                const auto address = route.id;
                 const auto side = classic_side(address);
                 const DiscoveryAddress discovery_address{"classic_can_id", address, address, false};
-                if (has_duplicate_classic_fragment(found->second, address)) {
+                if (has_duplicate_classic_fragment(replies, address)) {
                     add_partial(candidates, channel, TransportKind::kCan, discovery_address,
                                 partial_identity(Model::kUnknown, side, address), factory,
                                 {"address_collision", "multiple classic identity responses used the same CAN ID"});
@@ -237,25 +316,10 @@ namespace linkerbot::hand {
                 std::optional<std::string> discovered_product_code;
                 auto discovered_model = Model::kUnknown;
                 try {
-                    auto plan = identity_probe::classic_product_plan(address);
-                    bool matched = false;
-                    for (const auto &message : found->second) {
-                        auto progress = plan.consume(message);
-                        if (progress.kind != protocol::ProgressKind::unmatched) {
-                            matched = true;
-                        }
-                        if (progress.kind == protocol::ProgressKind::failed) {
-                            if (progress.error) {
-                                std::rethrow_exception(progress.error);
-                            }
-                            throw ProtocolError("classic identity parser failed");
-                        }
-                        if (progress.kind == protocol::ProgressKind::complete) {
-                            discovered_product_code = std::any_cast<std::string>(progress.value);
-                        }
-                    }
-                    if (!matched) {
-                        continue;
+                    try {
+                        discovered_product_code = assemble_classic_product(replies);
+                    } catch (const std::invalid_argument &error) {
+                        throw ProtocolError(error.what());
                     }
                     if (!discovered_product_code) {
                         add_partial(candidates, channel, TransportKind::kCan, discovery_address,
@@ -264,11 +328,13 @@ namespace linkerbot::hand {
                         continue;
                     }
 
-                    discovered_model = identity_probe::classic_model_from_product_code(*discovered_product_code);
-                    if (discovered_model == Model::kUnknown) {
+                    const auto product = identity_probe::classify_classic_product(*discovered_product_code, address);
+                    discovered_model = product.model;
+                    discovered_product_code = product.product;
+                    if (product.code != "identity_pending") {
                         add_partial(candidates, channel, TransportKind::kCan, discovery_address,
-                                    partial_identity(discovered_model, side, address, discovered_product_code), factory,
-                                    {"unknown_model", "classic product code has an unknown model prefix"});
+                                    partial_identity(discovered_model, product.side, address, discovered_product_code),
+                                    factory, {std::string(product.code), product.message});
                         continue;
                     }
 
@@ -296,40 +362,126 @@ namespace linkerbot::hand {
                                                 l30::protocol::kEmptyRequestBytes);
         }
 
+        struct L30Probe {
+            uint8_t node;
+            bool torque;
+            can::Message request;
+            transport::RouteKey route;
+        };
+
+        L30Probe l30_probe(uint8_t node, bool torque) {
+            auto request = torque ? torque_l30::transaction(node, torque_l30::kAddress, 0).frames.front() :
+                                    l30_request(node, l30::protocol::kSubDeviceInfo);
+            return {node, torque, request, {torque ? request.id | torque_l30::kResponseBit :
+                                                    l30::protocol::expected_response_id(request.id), true}};
+        }
+
+        DeviceIdentity identify_torque_l30(const std::shared_ptr<transport::Session> &session, const L30Probe &probe,
+                                           const can::Message &first, const DiscoveryConfig &config,
+                                           Clock::time_point deadline) {
+            torque_l30::IdentityReader reader(probe.node);
+            auto start = torque_l30::transaction(probe.node, torque_l30::kAddress, 0);
+            auto initial = start.consume(first);
+            if (initial.kind != protocol::ProgressKind::complete)
+                throw ProtocolError("invalid L30 torque address response");
+            try {
+                reader.offer(torque_l30::kAddress, std::any_cast<torque_l30::Bytes>(initial.value));
+                std::vector<transport::RouteKey> routes;
+                for (const auto command : {torque_l30::kVersion, torque_l30::kProduct})
+                    routes.push_back({torque_l30::request_id(probe.node, command, false) | torque_l30::kResponseBit, true});
+                auto runtime = runtime::DeviceRuntime::acquire(session, "discovery/l30/torque/" + std::to_string(probe.node),
+                                                               routes, config.route_queue_capacity);
+                uint8_t counter = 1;
+                for (const auto command : {torque_l30::kVersion, torque_l30::kProduct})
+                    reader.offer(command, runtime->query<torque_l30::Bytes>(torque_l30::transaction(probe.node, command, counter++),
+                                                                          Clock::now() + remaining(deadline, config.response_timeout)));
+            } catch (const std::invalid_argument &error) {
+                throw ProtocolError(error.what());
+            }
+            return reader.device_identity();
+        }
+
         void probe_l30(const std::shared_ptr<transport::Session> &session, const DiscoveryChannel &channel,
                        const DiscoveryConfig &config, Clock::time_point total_deadline,
                        const SocketCANDiscoverySource::TransportFactory &factory,
-                       std::vector<DiscoveryCandidate> &candidates) {
+                       std::vector<DiscoveryCandidate> &candidates,
+                       const std::shared_ptr<transport::DeviceSession> &device = {}) {
             std::vector<transport::RouteKey> routes;
             std::vector<can::Message> requests;
-            std::map<transport::RouteKey, uint8_t> nodes;
-            for (const auto node_id : config.l30_node_ids) {
-                auto request = l30_request(node_id, l30::protocol::kSubDeviceInfo);
-                const transport::RouteKey route{l30::protocol::expected_response_id(request.id), true};
-                routes.push_back(route);
-                requests.push_back(request);
-                nodes.emplace(route, node_id);
-            }
-            const auto grouped = collect(session, routes, std::move(requests), config, total_deadline);
-
-            for (const auto &[route, node_id] : nodes) {
-                const auto found = grouped.find(route);
-                if (found == grouped.end() || found->second.empty()) {
-                    continue;
+            std::vector<L30Probe> probes;
+            for (const auto node : config.l30_node_ids) {
+                for (const bool torque : {false, true}) {
+                    auto probe = l30_probe(node, torque);
+                    routes.push_back(probe.route);
+                    requests.push_back(probe.request);
+                    probes.push_back(std::move(probe));
                 }
-                const auto device_request = l30_request(node_id, l30::protocol::kSubDeviceInfo);
-                const auto product_request = l30_request(node_id, l30::protocol::kSubProductCode);
-                const DiscoveryAddress address{"l30_node_id", device_request.id, route.id, true, node_id, uint8_t{0}};
-                if (found->second.size() != 1) {
+            }
+            RouteMessages grouped;
+            if (device && requests.size() > session->options().max_batch_frames) {
+                const auto capacity = session->options().max_batch_frames;
+                for (size_t from = 0; from < requests.size(); from += capacity) {
+                    const auto end = std::min(requests.size(), from + capacity);
+                    auto replies = collect(session, {routes.begin() + from, routes.begin() + end},
+                                           {requests.begin() + from, requests.begin() + end}, config,
+                                           total_deadline, device);
+                    for (auto &[route, frames] : replies) {
+                        auto &target = grouped[route];
+                        target.insert(target.end(), frames.begin(), frames.end());
+                    }
+                }
+            } else {
+                grouped = collect(session, routes, std::move(requests), config, total_deadline, device);
+            }
+            using Reply = std::pair<L30Probe, can::Message>;
+            std::map<uint8_t, std::vector<Reply>> replies;
+            const auto append = [&](const L30Probe &probe, const RouteMessages &messages) {
+                if (const auto found = messages.find(probe.route); found != messages.end()) {
+                    for (const auto &frame : found->second)
+                        replies[probe.node].emplace_back(probe, frame);
+                }
+            };
+            for (const auto &probe : probes)
+                append(probe, grouped);
+
+            // These two controllers share a write ID. Check the peer by a
+            // read-only identity request even when the caller filtered it out.
+            const auto overlap = [&](uint8_t node, bool torque) {
+                const auto found = replies.find(node);
+                return found != replies.end() && std::any_of(found->second.begin(), found->second.end(),
+                    [&](const Reply &reply) { return reply.first.torque == torque; });
+            };
+            for (const auto &peer : {l30_probe(16, false), l30_probe(2, true)}) {
+                if (std::find(config.l30_node_ids.begin(), config.l30_node_ids.end(), peer.node) == config.l30_node_ids.end() &&
+                    overlap(peer.torque ? 16 : 2, !peer.torque) && Clock::now() < total_deadline)
+                    append(peer, collect(session, {peer.route}, {peer.request}, config, total_deadline, device));
+            }
+            const HandDevice::RebindSession unused_rebind;
+            unified_detail::RuntimeAccess::AttachedSessionScope scope(device, unused_rebind);
+            const bool shared_write = overlap(16, false) && overlap(2, true);
+            for (const auto &[node_id, matches] : replies) {
+                if (std::find(config.l30_node_ids.begin(), config.l30_node_ids.end(), node_id) == config.l30_node_ids.end())
+                    continue;
+                const auto &[probe, first_reply] = matches.front();
+                const auto &route = probe.route;
+                const DiscoveryAddress address{probe.torque ? "l30_z_node_id" : "l30_node_id", probe.request.id,
+                                               route.id, true, node_id, uint8_t{0}};
+                if (matches.size() != 1 || (shared_write && (probe.torque ? node_id == 2 : node_id == 16))) {
                     add_partial(candidates, channel, TransportKind::kCanFd, address,
                                 partial_identity(Model::kL30, HandSide::kUnknown, node_id), factory,
-                                {"address_collision", "multiple L30 DeviceInfo responses used the same node ID"});
+                                {"address_collision", matches.size() != 1 ? "multiple L30 identity replies used the same node ID" :
+                                                      "L30 nodes 16 and 2 share write ID 0x02205000"});
                     continue;
                 }
 
                 auto discovered_side = HandSide::kUnknown;
                 try {
-                    const auto &message = found->second.front();
+                    const auto &message = first_reply;
+                    if (probe.torque) {
+                        auto identity = identify_torque_l30(session, probe, message, config, total_deadline);
+                        add_verified(candidates, channel, TransportKind::kCanFd, address, std::move(identity), factory);
+                        continue;
+                    }
                     if (!l30::protocol::valid_frame(message, route.id)) {
                         throw ProtocolError("invalid L30 DeviceInfo discovery response");
                     }
@@ -337,8 +489,8 @@ namespace linkerbot::hand {
                     const auto initial = l30::decode_device_info_response(response);
                     discovered_side = initial.hand_side == l30::HandSide::kLeft ? HandSide::kLeft : HandSide::kRight;
 
-                    const auto product_route =
-                        transport::RouteKey{l30::protocol::expected_response_id(product_request.id), true};
+                    const auto product_request = l30_request(node_id, l30::protocol::kSubProductCode);
+                    const auto product_route = transport::RouteKey{l30::protocol::expected_response_id(product_request.id), true};
                     const auto runtime =
                         runtime::DeviceRuntime::acquire(session, "discovery/l30/" + std::to_string(node_id),
                                                         {route, product_route}, config.route_queue_capacity);
@@ -353,100 +505,76 @@ namespace linkerbot::hand {
             }
         }
 
-        void probe_o30(const std::shared_ptr<transport::Session> &session, const DiscoveryChannel &channel,
-                       const DiscoveryConfig &config, Clock::time_point total_deadline,
+        void probe_hop(const std::shared_ptr<transport::Session> &session, const DiscoveryChannel &channel,
+                       TransportKind wire, const DiscoveryConfig &config, Clock::time_point total_deadline,
                        const SocketCANDiscoverySource::TransportFactory &factory,
-                       std::vector<DiscoveryCandidate> &candidates) {
-            std::vector<transport::RouteKey> routes;
-            std::vector<can::Message> requests;
-            std::map<transport::RouteKey, uint32_t> endpoints;
-            for (const auto request_id : config.o30_request_ids) {
-                const transport::RouteKey route{o30::protocol::expected_response_id(request_id), false};
-                routes.push_back(route);
-                requests.push_back(
-                    o30::protocol::build_message(request_id, o30::protocol::kMiProductInfo, 0, 0x10, {}, false));
-                endpoints.emplace(route, request_id);
-            }
-            const auto grouped = collect(session, routes, std::move(requests), config, total_deadline);
-
-            for (const auto &[route, request_id] : endpoints) {
-                const auto found = grouped.find(route);
-                if (found == grouped.end() || found->second.empty()) {
-                    continue;
-                }
-                const DiscoveryAddress address{"o30_hop_endpoint", request_id, route.id, false};
-                if (found->second.size() != 1) {
-                    add_partial(candidates, channel, TransportKind::kCanFd, address,
-                                partial_identity(Model::kO30, HandSide::kUnknown), factory,
-                                {"address_collision", "multiple O30 product responses used the same HOP endpoint"});
-                    continue;
-                }
-
-                try {
-                    const auto &message = found->second.front();
-                    if (message.id != route.id || message.is_extended || !message.is_fd) {
-                        throw ProtocolError("invalid O30 product discovery response");
+                       std::vector<DiscoveryCandidate> &candidates,
+                       const std::shared_ptr<transport::DeviceSession> &device = {},
+                       const std::optional<std::vector<uint32_t>> &hop_ids = {}, bool brs = false) {
+            hop::discover(wire == TransportKind::kCanFd, brs,
+                hop_ids ? *hop_ids : hop::discovery_id_override(config.o30_request_ids),
+                [&](const can::Message &request, const transport::RouteRule &route,
+                    const hop::DiscoveryConsumer &consume) {
+                    auto inbox = device ? device->observe_rules({route}, config.route_queue_capacity)
+                                        : session->subscribe_routes(hop::discovery_routes(request, route),
+                                                                    config.route_queue_capacity);
+                    exchange_frames(session, std::move(inbox), {request}, config, total_deadline, consume, device);
+                },
+                [&](hop::DiscoveryResult result) {
+                    const DiscoveryAddress address{result.model == Model::kO30 ? "o30_hop_endpoint" : "hop_endpoint",
+                                                   result.request_id, hop::expected_response_id(result.request_id), false};
+                    auto identity = result.identity ? result.identity->device_identity()
+                                                    : partial_identity(result.model, HandSide::kUnknown);
+                    identity.address = result.request_id;
+                    identity.timestamp = Clock::now();
+                    if (!result.problem_code.empty()) {
+                        add_partial(candidates, channel, wire, address, std::move(identity), factory,
+                                    {std::move(result.problem_code), std::move(result.problem_message)});
+                        return;
                     }
-                    const auto frame = o30::protocol::parse_frame(message.data.data(), message.dlc);
-                    if (frame.mi != o30::protocol::kMiProductInfo || frame.rts || frame.si != 0 || frame.edl != 0x10) {
-                        throw ProtocolError("unexpected O30 product discovery response");
-                    }
-                    const auto model_text = o30::protocol::decode_ascii(frame.payload);
-                    const auto model_parts = identity_detail::split_product(model_text);
-                    if (model_parts.empty()) {
-                        throw IdentityProtocolError("O30 product model is empty");
-                    }
-                    const auto model = identity_detail::upper(model_parts.front());
-                    if (model != "O30" && model != "O30I") {
-                        throw IdentityMismatchError("unexpected O30 product model: " + model_text);
-                    }
-
-                    const auto runtime = runtime::DeviceRuntime::acquire(
-                        session, "discovery/o30/" + std::to_string(request_id), {route}, config.route_queue_capacity);
-                    auto identity = identity_probe::probe(runtime, {Model::kO30, HandSide::kUnknown, request_id, 0},
-                                                          remaining(total_deadline, config.response_timeout * 4));
-                    if (identity.side == HandSide::kUnknown) {
-                        add_partial(candidates, channel, TransportKind::kCanFd, address, std::move(identity), factory,
-                                    {"missing_side", "O30 identity did not report a hand side"});
-                        continue;
-                    }
-                    add_verified(candidates, channel, TransportKind::kCanFd, address, std::move(identity), factory);
-                } catch (const std::exception &error) {
-                    add_partial(candidates, channel, TransportKind::kCanFd, address,
-                                partial_identity(Model::kO30, HandSide::kUnknown), factory, problem_from_error(error));
-                }
-            }
+                    DiscoveryCandidate candidate(channel, wire, address, DiscoveryStatus::kVerified, identity,
+                        transport_spec(channel, wire, factory), declared_capabilities(identity.model, identity.side));
+                    auto capabilities = declared_capabilities(candidate.make_config());
+                    candidates.emplace_back(channel, wire, address, DiscoveryStatus::kVerified, std::move(identity),
+                                            candidate.transport(), std::move(capabilities));
+                });
         }
 
         [[nodiscard]] std::vector<DiscoveryChannel> default_channels() {
 #if defined(__linux__)
-            ifaddrs *raw = nullptr;
-            if (::getifaddrs(&raw) != 0) {
+            const std::unique_ptr<struct if_nameindex, decltype(&::if_freenameindex)>
+                links(::if_nameindex(), &::if_freenameindex);
+            if (!links) {
                 throw can::TransportIOError("failed to enumerate network interfaces",
                                             std::error_code(errno, std::generic_category()));
             }
-            std::unique_ptr<ifaddrs, decltype(&::freeifaddrs)> addresses{raw, &::freeifaddrs};
-            std::set<std::string> names;
-            for (auto *item = addresses.get(); item != nullptr; item = item->ifa_next) {
-                if (!item->ifa_addr || item->ifa_addr->sa_family != AF_CAN || (item->ifa_flags & IFF_UP) == 0 ||
-                    !item->ifa_name) {
-                    continue;
-                }
-                names.emplace(item->ifa_name);
+            struct Socket {
+                int fd;
+                ~Socket() { if (fd >= 0) ::close(fd); }
+            } socket{::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0)};
+            if (socket.fd < 0) {
+                throw can::TransportIOError("failed to open interface query socket",
+                                            std::error_code(errno, std::generic_category()));
             }
 
             std::vector<DiscoveryChannel> channels;
-            for (const auto &name : names) {
-                std::ifstream mtu_file{"/sys/class/net/" + name + "/mtu"};
-                unsigned mtu = CAN_MTU;
-                if (!(mtu_file >> mtu)) {
-                    mtu = CAN_MTU;
-                }
-                const bool supports_fd = mtu >= CANFD_MTU;
+            // Some CAN links have no address in getifaddrs(), even at the
+            // packet layer. Identify the link itself in the socket namespace.
+            for (const auto *link = links.get(); link->if_name; ++link) {
+                ifreq request{};
+                std::strncpy(request.ifr_name, link->if_name, sizeof(request.ifr_name) - 1);
+                if (::ioctl(socket.fd, SIOCGIFHWADDR, &request) < 0 ||
+                    request.ifr_hwaddr.sa_family != ARPHRD_CAN ||
+                    ::ioctl(socket.fd, SIOCGIFFLAGS, &request) < 0 ||
+                    (request.ifr_flags & (IFF_UP | IFF_RUNNING)) != (IFF_UP | IFF_RUNNING)) continue;
+                const bool supports_fd = ::ioctl(socket.fd, SIOCGIFMTU, &request) == 0 && request.ifr_mtu >= CANFD_MTU;
+                const std::string name(link->if_name);
                 channels.emplace_back("socketcan", name, name,
                                       supports_fd ? TransportKind::kCanFd : TransportKind::kCan, std::nullopt,
                                       std::nullopt, true, supports_fd);
             }
+            std::sort(channels.begin(), channels.end(),
+                      [](const auto &left, const auto &right) { return left.name() < right.name(); });
             return channels;
 #else
             throw UnsupportedOperationError("SocketCAN discovery is only available on Linux");
@@ -500,6 +628,12 @@ namespace linkerbot::hand {
                 const auto native_name = channel.native_name();
                 session = transport::Session::create(
                     [factory, native_name, wire_protocol] { return factory(native_name, wire_protocol); });
+                session->set_route_key_extractor([](const can::Message &message) {
+                    if (!message.is_fd && !message.is_extended && message.dlc >= 2 && message.data[0] == 0xc0 &&
+                        message.id != 0x27U && message.id != 0x28U)
+                        return transport::RouteKey{0xffU, false};
+                    return hop::discovery_route(message);
+                });
                 if (Clock::now() >= total_deadline) {
                     throw TimeoutError("discovery total budget exhausted while opening transport");
                 }
@@ -518,6 +652,108 @@ namespace linkerbot::hand {
             }
         }
     } // namespace
+
+    void unified_detail::verify_l30_peer(runtime::DeviceRuntime &device, const HandDeviceConfig &config,
+                                           runtime::Deadline execution_deadline) {
+        if (config.model != Model::kL30) return;
+        const auto node = config.address.value_or(1);
+        const bool torque = config.l30_protocol == L30Protocol::kTorque;
+        if ((torque && node != 2) || (!torque && node != 16)) return;
+        const auto peer = l30_probe(torque ? 16 : 2, !torque);
+        const auto session = device.session();
+        const auto generation = session->health().generation;
+        DiscoveryConfig probe;
+        probe.send_timeout = config.identity_timeout;
+        probe.response_timeout = config.identity_timeout;
+        probe.route_queue_capacity = config.route_queue_capacity.value_or(256);
+        const auto deadline = std::min(execution_deadline,
+            Clock::now() + probe.send_timeout + probe.response_timeout);
+        const auto replies = collect(session, {peer.route}, {peer.request}, probe, deadline,
+                                     RuntimeAccess::attached_session(device));
+        if (!replies.empty())
+            throw IdentityMismatchError("L30 nodes 16 and 2 share write ID 0x02205000");
+        const auto health = session->health();
+        if (!health.open || health.generation != generation || Clock::now() >= execution_deadline)
+            throw TransportError("L30 shared write address check was interrupted");
+    }
+
+    DeviceIdentity select_l30_endpoint(const std::shared_ptr<transport::Session> &session,
+                                       const std::shared_ptr<transport::DeviceSession> &device,
+                                       HandDeviceConfig &settings) {
+        if (!session || settings.model != Model::kL30)
+            throw ValidationError("L30 protocol selection requires a CAN session");
+        DiscoveryConfig probe;
+        probe.response_timeout = settings.identity_timeout;
+        probe.route_queue_capacity = settings.route_queue_capacity.value_or(256);
+        if (settings.address) {
+            if (*settings.address < 1 || *settings.address > 31)
+                throw ValidationError("L30 node ID must be within 1..31");
+            probe.l30_node_ids = {static_cast<uint8_t>(*settings.address)};
+        }
+        const DiscoveryChannel channel("existing", settings.interface_name, TransportKind::kCanFd);
+        std::vector<DiscoveryCandidate> candidates;
+        probe_l30(session, channel, probe, Clock::now() + probe.total_timeout,
+                  [](const std::string &, TransportKind) -> std::unique_ptr<can::CANTransport> {
+                      throw LifecycleError("this L30 identity probe uses the caller's session");
+                  }, candidates, device);
+        if (candidates.empty())
+            throw TimeoutError("No L30 replied to an identity probe");
+        if (candidates.size() != 1)
+            throw IdentityMismatchError("Multiple L30 identity replies; select a unique endpoint via discovery");
+        const auto &candidate = candidates.front();
+        if (candidate.status() != DiscoveryStatus::kVerified)
+            throw IdentityMismatchError("The responding L30 did not provide a unique verified identity");
+        if (settings.side != HandSide::kUnknown && settings.side != candidate.identity().side)
+            throw IdentityMismatchError("Detected L30 side differs from the configured side");
+        settings.address = candidate.address().node_id();
+        settings.side = candidate.identity().side;
+        settings.l30_protocol = candidate.address().scheme() == "l30_z_node_id" ? L30Protocol::kTorque :
+                                                                                L30Protocol::kLegacy;
+        return candidate.identity();
+    }
+
+    std::vector<DiscoveryCandidate> discover_on_device(
+        const DiscoveryConfig &config, const DiscoveryChannel &channel,
+        const std::shared_ptr<transport::DeviceSession> &device,
+        const std::optional<std::vector<uint32_t>> &hop_ids, bool hop_brs) {
+        if (!device || channel.kind() == TransportKind::kRs485)
+            throw ValidationError("CAN discovery requires an open CAN device");
+        if (hop_ids) {
+            auto directed = config;
+            directed.o30_request_ids = *hop_ids;
+            directed.validate();
+        } else {
+            config.validate();
+        }
+        const auto session = device->channel_session();
+        const auto deadline = Clock::now() + config.total_timeout;
+        const auto wire = channel.kind();
+        const auto fd = wire == TransportKind::kCanFd;
+        const auto factory = [](const std::string &, TransportKind) -> std::unique_ptr<can::CANTransport> {
+            throw LifecycleError("attached discovery requires the original channel owner");
+        };
+        std::vector<DiscoveryCandidate> found;
+        const auto verified = [&] {
+            return std::any_of(found.begin(), found.end(), [](const auto &candidate) {
+                return candidate.status() == DiscoveryStatus::kVerified;
+            });
+        };
+        const auto matches = [&](Model model) {
+            const auto &line = declared_capabilities(model).transport;
+            return (!channel.nominal_bitrate() || line.nominal_bitrate == channel.nominal_bitrate()) &&
+                   (!channel.data_bitrate() || !line.data_bitrate || line.data_bitrate == channel.data_bitrate());
+        };
+        if (!fd && matches(Model::kL6))
+            probe_classic(session, channel, config, deadline, factory, found, device);
+        // A verified legacy endpoint does not rule out a HOP peer on the
+        // same classic wire. Both identity probes are read-only.
+        if (Clock::now() < deadline)
+            probe_hop(session, channel, wire, config, deadline, factory, found, device, hop_ids, fd && hop_brs);
+        if (fd && !verified() && (channel.provider() != "socketcan" || found.empty()) &&
+            Clock::now() < deadline && matches(Model::kL30))
+            probe_l30(session, channel, config, deadline, factory, found, device);
+        return found;
+    }
 
     SocketCANDiscoverySource::SocketCANDiscoverySource()
         : SocketCANDiscoverySource("socketcan", default_channels, default_transport) {}
@@ -576,26 +812,45 @@ namespace linkerbot::hand {
                                       backend_, "select_protocol", channel.native_name(), "DiscoveryError");
                 continue;
             }
-            if (supports_classic) {
+            const bool prefer_fd = supports_fd && channel.provider() == "socketcan";
+            const auto scan_classic = [&] {
                 scan_wire(channel, TransportKind::kCan, config, total_deadline, backend_, transport_factory_,
-                          candidates, failures, probe_classic);
-            }
+                          candidates, failures,
+                          [](const auto &session, const auto &selected_channel, const auto &selected_config,
+                             auto deadline, const auto &factory, auto &found) {
+                              probe_classic(session, selected_channel, selected_config, deadline, factory, found);
+                              if (Clock::now() < deadline)
+                                  probe_hop(session, selected_channel, TransportKind::kCan, selected_config,
+                                            deadline, factory, found);
+                          });
+            };
+            if (supports_classic && !prefer_fd)
+                scan_classic();
             if (supports_fd && Clock::now() >= total_deadline) {
                 failures.emplace_back("scan", "timeout", "discovery total time budget exhausted", channel.name(),
                                       backend_, "scan", channel.native_name(), "TimeoutError");
                 break;
             }
+            const auto fd_peer_seen = [&] {
+                return std::any_of(candidates.begin() + candidates_before, candidates.end(), [](const auto &c) {
+                    return c.wire_protocol() == TransportKind::kCanFd &&
+                           (c.status() == DiscoveryStatus::kVerified || c.address().scheme() == "hop_endpoint" ||
+                            c.address().scheme() == "o30_hop_endpoint");
+                });
+            };
             if (supports_fd) {
                 scan_wire(channel, TransportKind::kCanFd, config, total_deadline, backend_, transport_factory_,
                           candidates, failures,
-                          [](const auto &session, const auto &selected_channel, const auto &selected_config,
-                             auto deadline, const auto &factory, auto &found) {
-                              probe_l30(session, selected_channel, selected_config, deadline, factory, found);
-                              if (Clock::now() < deadline) {
-                                  probe_o30(session, selected_channel, selected_config, deadline, factory, found);
-                              }
+                          [&](const auto &session, const auto &selected_channel, const auto &selected_config,
+                              auto deadline, const auto &factory, auto &found) {
+                              probe_hop(session, selected_channel, TransportKind::kCanFd, selected_config,
+                                        deadline, factory, found);
+                              if (Clock::now() < deadline && (!prefer_fd || !fd_peer_seen()))
+                                  probe_l30(session, selected_channel, selected_config, deadline, factory, found);
                           });
             }
+            if (prefer_fd && supports_classic && Clock::now() < total_deadline && !fd_peer_seen())
+                scan_classic();
             if (candidates.size() == candidates_before && failures.size() == failures_before) {
                 failures.emplace_back("probe_identity", "no_response", "no hand identity response was received",
                                       channel.name(), backend_, "probe_identity", channel.native_name(),

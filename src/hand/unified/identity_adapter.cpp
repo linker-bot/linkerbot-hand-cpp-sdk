@@ -31,7 +31,4 @@ namespace linkerbot::hand::unified_detail {
                                      timeout);
     }
 
-    DeviceIdentity read_identity(o30::O30 &device, HandSide side, std::chrono::milliseconds timeout) {
-        return identity_probe::probe(device.runtime(), {Model::kO30, side, device.request_id(), 0}, timeout);
-    }
 } // namespace linkerbot::hand::unified_detail

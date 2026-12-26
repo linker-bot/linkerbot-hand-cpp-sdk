@@ -10,9 +10,9 @@ namespace linkerbot::hand::unified_detail {
         const auto timing = std::make_shared<RuntimeAccess::LogicalTiming>();
         const auto complete = [&] {
             if (timing->started && !timing->failed.load(std::memory_order_acquire)) {
+                RuntimeAccess::logical_transaction_succeeded(device);
                 metrics.completed(timing->started.value_or(runtime::Deadline{}),
                                   timing->completed.value_or(runtime::Clock::now()));
-                RuntimeAccess::logical_transaction_succeeded(device);
             }
         };
         try {

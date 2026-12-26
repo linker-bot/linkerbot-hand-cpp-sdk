@@ -25,7 +25,8 @@ namespace linkerbot::hand::unified_detail {
         void configure(const DeviceCapabilities &capabilities);
         PythonHealthMetrics &health_metrics() const { return *health_; }
         void observe_force(const ForceSample &sample);
-        void publish(const std::string &domain, const runtime::Sample &sample);
+        // The channel-local sequence assigned to this publication, or zero if ignored.
+        uint64_t publish(const std::string &domain, const runtime::Sample &sample);
         View view(bool include_feedback = true) const;
         void wait(uint64_t sequence, runtime::Deadline deadline, bool include_feedback,
                   const std::function<bool()> &generation_valid = {}) const;
@@ -36,7 +37,7 @@ namespace linkerbot::hand::unified_detail {
         DeviceCapabilities capabilities(DeviceCapabilities value) const;
         bool disabled(TelemetrySemantic semantic) const;
         uint64_t poll_revision() const;
-        void read_succeeded(TelemetrySemantic semantic, bool polling, std::optional<uint64_t> revision = {});
+        bool read_succeeded(TelemetrySemantic semantic, bool polling, std::optional<uint64_t> revision = {});
         void read_failed(TelemetrySemantic semantic, bool sent, const HandError &error, bool polling,
                          std::optional<uint64_t> revision = {});
         bool replace(const PollingPlan &plan);
@@ -65,6 +66,8 @@ namespace linkerbot::hand::unified_detail {
             uint64_t missed = 0;
             uint64_t timeouts = 0;
             bool enabled = true;
+            unsigned consecutive_failures = 0;
+            bool paused = false;
         };
         bool optional(TelemetrySemantic semantic) const;
         void disable_locked(TelemetrySemantic semantic);
@@ -84,7 +87,7 @@ namespace linkerbot::hand::unified_detail {
         std::map<TelemetrySemantic, unsigned> failures_;
         std::map<TelemetrySemantic, Poll> polls_;
         std::optional<PollingPlan> plan_;
-        std::map<std::string, std::chrono::milliseconds> field_intervals_;
+        std::map<std::string, std::chrono::microseconds> field_intervals_;
         std::map<std::string, bool> observed_force_;
         std::shared_ptr<PythonHealthMetrics> health_ = std::make_shared<PythonHealthMetrics>();
         uint64_t identity_sequence_ = 0;

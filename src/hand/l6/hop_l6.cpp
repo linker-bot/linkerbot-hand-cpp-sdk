@@ -11,22 +11,23 @@
 
 namespace linkerbot::hand::l6 {
     namespace {
-        std::unique_ptr<can::CANTransport> make_transport(std::string_view name) {
+        std::unique_ptr<can::CANTransport> make_transport(std::string_view name, bool can_fd) {
 #ifdef __linux__
-            return std::make_unique<can::SocketCANTransport>(name, true);
+            return std::make_unique<can::SocketCANTransport>(name, can_fd);
 #else
             (void)name;
-            throw TransportError("HopL6 requires an explicit CAN FD Transport on this platform");
+            (void)can_fd;
+            throw TransportError("HopL6 requires an explicit CAN transport on this platform");
 #endif
         }
-        DeviceCapabilities profile(Side side, uint32_t id) {
+        DeviceCapabilities profile(Side side, uint32_t id, bool can_fd) {
             if (side != Side::kLeft && side != Side::kRight) {
                 throw ValidationError("invalid L6 side");
             }
             HandDeviceConfig config;
             config.model = Model::kL6;
             config.side = side == Side::kLeft ? HandSide::kLeft : HandSide::kRight;
-            config.l6_protocol = L6Protocol::kHopV004;
+            config.l6_protocol = can_fd ? L6Protocol::kHopV004 : L6Protocol::kHopV004Can;
             config.address = id;
             return declared_capabilities(config);
         }
@@ -86,15 +87,16 @@ namespace linkerbot::hand::l6 {
             return result;
         }
     }
-    HopL6::HopL6(Side side, std::string_view name, uint32_t id) : HopL6(side, make_transport(name), id) {}
-    HopL6::HopL6(Side side, std::unique_ptr<can::CANTransport> transport, uint32_t id)
-        : HopL6(side, transport::Session::own(std::move(transport)), id) {
+    HopL6::HopL6(Side side, std::string_view name, uint32_t id, bool can_fd)
+        : HopL6(side, make_transport(name, can_fd), id, can_fd) {}
+    HopL6::HopL6(Side side, std::unique_ptr<can::CANTransport> transport, uint32_t id, bool can_fd)
+        : HopL6(side, transport::Session::own(std::move(transport)), id, can_fd) {
         owns_session_ = true;
     }
-    HopL6::HopL6(Side side, std::shared_ptr<transport::Session> session, uint32_t id)
+    HopL6::HopL6(Side side, std::shared_ptr<transport::Session> session, uint32_t id, bool can_fd)
         : session_(std::move(session)), runtime_(runtime::DeviceRuntime::acquire(
                                             session_, "l6/hop/" + std::to_string(id), {{hop::response_id(id), false}})),
-          request_id_(id), capabilities_(profile(side, id)), angle(*this),
+          request_id_(id), can_fd_(can_fd), capabilities_(profile(side, id, can_fd)), angle(*this),
           speed(*this, 0x02, true, "speeds", "speed_targets"),
           current_limit(*this, 0x04, true, "current_limits", "current_limits"), current(*this, 0x04, false, "currents"),
           temperature(*this, 0x07, false, "temperatures"), fault(*this), force_sensor(*this), version(*this),
@@ -134,11 +136,21 @@ namespace linkerbot::hand::l6 {
         if (!length || size_t(si) + length > 256) {
             throw ValidationError("invalid L6 HOP register range");
         }
+        // Do not split a joint across frames or read unmounted slots.
+        if (!can_fd_ && ((si == 10 && length == 20) || (si == 5 && length == 10))) {
+            const size_t width = length / 10;
+            std::vector<uint8_t> values(length);
+            for (const auto &[first, count] : hand::protocol::hop::six_spans(width, false)) {
+                const auto chunk = read_range(mi, first * width, count * width, rts, deadline);
+                std::copy(chunk.begin(), chunk.end(), values.begin() + (first - 5) * width);
+            }
+            return values;
+        }
         std::vector<uint8_t> result;
         while (result.size() < length) {
-            const auto count = static_cast<uint8_t>(std::min<size_t>(61, length - result.size()));
+            const auto count = static_cast<uint8_t>(std::min(o6::hop::max_payload_bytes(can_fd_), length - result.size()));
             auto sample = execute(
-                hop::transaction(request_id_, mi, static_cast<uint8_t>(si + result.size()), count, {}, rts), deadline);
+                hop::transaction(request_id_, mi, static_cast<uint8_t>(si + result.size()), count, {}, rts, {}, can_fd_), deadline);
             const auto &part = std::any_cast<const std::vector<uint8_t> &>(sample.value);
             result.insert(result.end(), part.begin(), part.end());
         }
@@ -182,7 +194,7 @@ namespace linkerbot::hand::l6 {
         for (auto value : values) {
             hand::protocol::hop::append_u16_le(bytes, value);
         }
-        auto sample = owner_->execute(hop::write_joints(owner_->request_id_, 0x20, bytes, true, false, "angle_targets"),
+        auto sample = owner_->execute(hop::write_joints(owner_->request_id_, 0x20, bytes, true, false, "angle_targets", owner_->can_fd_),
                                       op.deadline());
         if (sample.valid) {
             auto result = angles(std::any_cast<std::vector<uint8_t>>(sample.value), owner_->metadata(sample, "angles"));
@@ -240,7 +252,7 @@ namespace linkerbot::hand::l6 {
         }
         auto op = owner_->operation(timeout);
         auto sample = owner_->execute(
-            hop::write_joints(owner_->request_id_, mi_, {values.begin(), values.end()}, false, true, family_),
+            hop::write_joints(owner_->request_id_, mi_, {values.begin(), values.end()}, false, true, family_, owner_->can_fd_),
             op.deadline());
         if (sample.valid) {
             const auto raw = hop::project_bytes(std::any_cast<std::vector<uint8_t>>(sample.value));
@@ -333,27 +345,28 @@ namespace linkerbot::hand::l6 {
     }
     void HopL6::ConfigManager::save(std::chrono::milliseconds timeout) {
         auto op = owner_->operation(timeout);
-        (void)owner_->execute(hop::transaction(owner_->request_id_, 0x35, 0x1e, 1, {1}, false, "configuration"),
+        (void)owner_->execute(hop::transaction(owner_->request_id_, 0x35, 0x1e, 1, {1}, false, "configuration", owner_->can_fd_),
                               op.deadline());
     }
     HopCanConfiguration HopL6::ConfigManager::get_can_configuration(std::chrono::milliseconds timeout) {
         const auto op = owner_->operation(detail::hop_can_operation_budget(timeout));
         (void)op;
-        return detail::read_hop_can_configuration_blocking(*owner_->runtime_, owner_->request_id_, true, timeout);
+        return detail::read_hop_can_configuration_blocking(*owner_->runtime_, owner_->request_id_, owner_->can_fd_, timeout);
     }
     HopCanModeSwitchResult HopL6::ConfigManager::set_can_interface_mode(HopCanInterfaceMode mode, bool save_to_flash,
                                                                         std::chrono::milliseconds timeout) {
         const auto op = owner_->operation(detail::hop_can_operation_budget(timeout));
         (void)op;
-        return detail::set_hop_can_interface_mode_blocking(*owner_->runtime_, owner_->request_id_, true, mode,
+        return detail::set_hop_can_interface_mode_blocking(*owner_->runtime_, owner_->request_id_, owner_->can_fd_, mode,
                                                            save_to_flash, timeout);
     }
     ForceSample HopL6::ForceSensorManager::get_blocking(std::chrono::milliseconds timeout) {
         auto op = owner_->operation(timeout); // selection + metadata + all banks are one exclusive operation
         o30::SensorData round;
+        bool has_data = false;
         for (uint8_t index = 1; index <= 5; ++index) {
             const auto ack = owner_->execute(
-                hop::transaction(owner_->request_id_, 0x31, 0x6e, 1, {index}, false, "sensor_selection"),
+                hop::transaction(owner_->request_id_, 0x31, 0x6e, 1, {index}, false, "sensor_selection", owner_->can_fd_),
                 op.deadline());
             if (std::any_cast<std::vector<uint8_t>>(ack.value) != std::vector<uint8_t>{index}) {
                 throw ProtocolError("L6 HOP sensor selection was not acknowledged");
@@ -405,15 +418,12 @@ namespace linkerbot::hand::l6 {
             info.timestamp = reading.timestamp;
             if (!reading.payload.empty()) {
                 (void)hand::protocol::hop::decode_tactile_fields(reading, true);
-            }
-            if (index == 1) {
-                round.info = info;
+                has_data = true;
             }
             round.timestamp = reading.timestamp;
-            round.payload.insert(round.payload.end(), reading.payload.begin(), reading.payload.end());
             round.sensors.push_back(std::move(reading));
         }
-        if (round.payload.empty()) {
+        if (!has_data) {
             throw UnsupportedOperationError("L6 HOP reports no available fingertip sensors");
         }
         const auto provenance = owner_->runtime_->response_provenance();

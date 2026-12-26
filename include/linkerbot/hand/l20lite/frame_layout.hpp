@@ -28,6 +28,8 @@ namespace linkerbot::hand::l20lite {
     // omits replies at 0.5 ms or when the banks are sent back-to-back.
     inline constexpr auto kVectorInterFrameDelay = std::chrono::microseconds{1000};
     inline constexpr auto kAngleInterFrameDelay = kVectorInterFrameDelay;
-    inline constexpr auto kForceInterRequestDelay = std::chrono::microseconds{2500};
+    // A complete fingertip reply has 12 frames. On V4.6.4 a 2.5 ms gap
+    // can overlap the reply and lose rows. This gap is for batched reads.
+    inline constexpr auto kForceInterRequestDelay = std::chrono::microseconds{6000};
 
 }

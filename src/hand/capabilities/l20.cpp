@@ -57,8 +57,12 @@ namespace linkerbot::hand::capabilities_detail {
                     break;
                 case TelemetrySemantic::kMeasuredSpeeds:
                 case TelemetrySemantic::kCurrents:
+                    channel.freshness_ms = 100;
+                    break;
                 case TelemetrySemantic::kForce:
                     channel.freshness_ms = 100;
+                    channel.projection = "tactile_descriptor";
+                    channel.force_fields = {"fn", "fns"};
                     break;
                 case TelemetrySemantic::kTemperatures:
                 case TelemetrySemantic::kCurrentLimits:

@@ -143,6 +143,9 @@ namespace linkerbot::hand {
         }
 
         for (const auto &entry : sources_) {
+            if (entry.backend == "rs485" && config.backends.empty()) {
+                continue; // Serial discovery is opt-in just as in the Python SDK.
+            }
             if (!config.backends.empty() && !contains(config.backends, entry.backend)) {
                 continue;
             }
@@ -236,12 +239,14 @@ namespace linkerbot::hand {
         std::vector<DiscoveryBackendSource> sources;
         sources.push_back({"socketcan", std::make_shared<SocketCANDiscoverySource>()});
         sources.push_back({"minicanfd", std::make_shared<MiniCANFDDiscoverySource>()});
+        sources.push_back({"rs485", std::make_shared<RS485DiscoverySource>()});
         composite_ = std::make_unique<CompositeDiscoverySource>(std::move(sources));
 #elif defined(_WIN32)
         std::vector<DiscoveryBackendSource> sources;
         sources.push_back({"pcan", std::make_shared<PCANDiscoverySource>()});
         sources.push_back({"slcan", std::make_shared<SLCANDiscoverySource>()});
         sources.push_back({"minicanfd", std::make_shared<MiniCANFDDiscoverySource>()});
+        sources.push_back({"rs485", std::make_shared<RS485DiscoverySource>()});
         composite_ = std::make_unique<CompositeDiscoverySource>(std::move(sources));
 #else
         unavailable_reason_ = "no default discovery backend is implemented for this platform";

@@ -3,6 +3,7 @@
 #include <linkerbot/hand/o6/hop_o6.hpp>
 
 #include "../detail/hop_can_mode.hpp"
+#include "../detail/hop_tactile.hpp"
 #include <linkerbot/hand/o6/joints.hpp>
 #include <linkerbot/hand/protocol/tactile.hpp>
 #ifdef __linux__
@@ -33,41 +34,7 @@ namespace linkerbot::hand::o6 {
             return declared_capabilities(config);
         }
 
-        // UTF-8 fixed-width strings, terminated by NUL. Reject malformed encodings,
-        // including overlong sequences, surrogate codepoints and values above U+10FFFF.
-        std::string text(const std::vector<uint8_t> &data, size_t offset, size_t size) {
-            if (offset + size > data.size()) {
-                throw ProtocolError("short O6 HOP text field");
-            }
-            std::string result;
-            for (size_t i = offset; i < offset + size && data[i];) {
-                uint32_t cp = data[i];
-                const size_t width = cp < 0x80                  ? 1
-                                     : cp >= 0xc2 && cp <= 0xdf ? 2
-                                     : cp >= 0xe0 && cp <= 0xef ? 3
-                                     : cp >= 0xf0 && cp <= 0xf4 ? 4
-                                                                : 0;
-                if (!width || i + width > offset + size) {
-                    throw ProtocolError("invalid HOP UTF-8 text");
-                }
-                cp &= width == 1 ? 0x7f : (1U << (7 - width)) - 1;
-                for (size_t j = 1; j < width; ++j) {
-                    if ((data[i + j] & 0xc0) != 0x80) {
-                        throw ProtocolError("invalid HOP UTF-8 continuation");
-                    }
-                    cp = (cp << 6) | (data[i + j] & 0x3f);
-                }
-                if ((width == 2 && cp < 0x80) || (width == 3 && cp < 0x800) || (width == 4 && cp < 0x10000) ||
-                    cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
-                    throw ProtocolError("invalid HOP UTF-8 codepoint");
-                }
-                result.append(reinterpret_cast<const char *>(data.data() + i), width);
-                i += width;
-            }
-            const auto first = result.find_first_not_of(" \t\r\n");
-            return first == std::string::npos ? std::string{}
-                                              : result.substr(first, result.find_last_not_of(" \t\r\n") - first + 1);
-        }
+        using detail::text;
 
         template <class T>
         std::optional<T> vector_snapshot(const std::shared_ptr<runtime::DeviceRuntime> &core, const char *domain) {
@@ -412,73 +379,14 @@ namespace linkerbot::hand::o6 {
 
     ForceSample HopO6::ForceSensorManager::get_blocking(std::chrono::milliseconds timeout) {
         auto op = owner_->operation(timeout); // selection + metadata + all banks are one exclusive operation
-        o30::SensorData round;
-        for (uint8_t index = 1; index <= 5; ++index) {
-            const auto ack = owner_->execute(hop::transaction(owner_->request_id_, hop::kMiSensorCommand, 0x6e, 1,
-                                                              {index}, false, "sensor_selection", owner_->can_fd_),
-                                             op.deadline());
-            if (std::any_cast<std::vector<uint8_t>>(ack.value) != std::vector<uint8_t>{index}) {
-                throw ProtocolError("O6 HOP sensor selection was not acknowledged");
-            }
-            const auto blob = owner_->read_range(hop::kMiSensorCommand, 0, 115, false, op.deadline());
-            o30::SensorReading reading;
-            auto &info = reading.info;
-            info.type = text(blob, 0, 32);
-            info.unit = text(blob, 32, 8);
-            info.data_range = blob[40];
-            info.maximum_rows = blob[41];
-            info.maximum_columns = blob[42];
-            const auto descriptor_length = blob[43];
-            if (descriptor_length > 64) {
-                throw ProtocolError("O6 sensor descriptor exceeds its register range");
-            }
-            info.descriptor = text(blob, 44, descriptor_length);
-            if (info.descriptor.size() != descriptor_length) {
-                throw ProtocolError("O6 sensor descriptor length does not match its metadata");
-            }
-            info.total_length = hand::protocol::hop::read_u16_le(blob.data() + 108);
-            info.selected = blob[110];
-            info.rows = blob[111];
-            info.columns = blob[112];
-            info.flags = static_cast<uint16_t>(blob[113] | uint16_t(blob[114]) << 8);
-            if (info.selected != index || info.total_length > 765 || blob[113] > 1 || blob[114] > 1 ||
-                info.rows > info.maximum_rows || info.columns > info.maximum_columns) {
-                throw ProtocolError("invalid O6 HOP sensor metadata");
-            }
-            if (blob[113]) {
-                throw ProtocolError("O6 HOP sensor is in validity-mask mode, not measurement mode");
-            }
-            if ((info.type == "NO_SENSOR" || info.type.empty()) && info.total_length) {
-                throw ProtocolError("missing O6 HOP sensor reports nonempty data");
-            }
-            if (!info.total_length && !info.descriptor.empty()) {
-                throw ProtocolError("empty O6 sensor has a descriptor");
-            }
-            for (size_t bank = 0; reading.payload.size() < info.total_length; ++bank) {
-                const auto count = std::min<size_t>(255, info.total_length - reading.payload.size());
-                const auto data = owner_->read_range(static_cast<uint8_t>(hop::kMiSensorData1 + bank), 0, count, false,
-                                                     op.deadline());
-                reading.payload.insert(reading.payload.end(), data.begin(), data.end());
-            }
-            // Check that selection did not change while bank reads were in flight.
-            if (owner_->read_range(hop::kMiSensorCommand, 0x6e, 1, false, op.deadline())[0] != index) {
-                throw ProtocolError("O6 sensor identity changed during read");
-            }
-            reading.timestamp = owner_->runtime_->response_provenance().received_at;
-            info.timestamp = reading.timestamp;
-            if (!reading.payload.empty()) {
-                (void)hand::protocol::hop::decode_tactile_fields(reading, true);
-            }
-            if (index == 1) {
-                round.info = info;
-            }
-            round.timestamp = reading.timestamp;
-            round.payload.insert(round.payload.end(), reading.payload.begin(), reading.payload.end());
-            round.sensors.push_back(std::move(reading));
-        }
-        if (round.payload.empty()) {
-            throw UnsupportedOperationError("O6 HOP reports no available fingertip sensors");
-        }
+        const auto round = detail::read_hop_sensors(*owner_->runtime_, owner_->sensor_cache_, owner_->can_fd_,
+                                                    [&](uint8_t index) {
+            auto ack = owner_->execute(hop::transaction(owner_->request_id_, hop::kMiSensorCommand, 0x6e, 1,
+                                                       {index}, false, "sensor_selection", owner_->can_fd_), op.deadline());
+            return std::any_cast<std::vector<uint8_t>>(std::move(ack.value));
+        }, [&](uint8_t mi, uint8_t si, size_t size) {
+            return owner_->read_range(mi, si, size, false, op.deadline());
+        });
         const auto provenance = owner_->runtime_->response_provenance();
         auto result = hand::protocol::hop::descriptor_force_sample(round, owner_->metadata(provenance, "force"), true);
         owner_->publish("force", {TelemetrySemantic::kForce, result}, provenance);

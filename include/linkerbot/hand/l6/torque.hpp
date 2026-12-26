@@ -1,6 +1,9 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <utility>
+#include <vector>
 #include <chrono>
 #include <cstdint>
 
@@ -27,6 +30,14 @@ namespace linkerbot::hand::l6 {
         [[nodiscard]] uint8_t operator[](size_t idx) const { return to_array().at(idx); }
 
         void validate() const {}
+
+        // A zero can switch any one joint back to position mode. The ACK
+        // may report the previous setting and cannot replace the quiet time.
+        static std::pair<std::chrono::milliseconds, std::chrono::milliseconds>
+        settling_delays(const std::vector<double> &values) {
+            using namespace std::chrono_literals;
+            return {20ms, std::find(values.begin(), values.end(), 0.0) == values.end() ? 20ms : 150ms};
+        }
 
         [[nodiscard]] static Torque from_array(const std::array<uint8_t, kJointCount> &values) {
             return from_fields(values);

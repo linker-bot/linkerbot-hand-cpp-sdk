@@ -55,13 +55,6 @@ namespace linkerbot::hand::o30::protocol {
     // Retained 0.0.4 aliases. Managers select addresses using Revision.
     inline constexpr uint8_t kMiFault = kMiFaultV004;
     inline constexpr uint8_t kMiValidJoint = kMiValidJointV004;
-    inline constexpr uint8_t kMiPosition16 = 0x20;
-    inline constexpr uint8_t kMiPositionPidP = 0x21;
-    inline constexpr uint8_t kMiPositionPidI = 0x22;
-    inline constexpr uint8_t kMiPositionPidD = 0x23;
-    inline constexpr uint8_t kMiSpeedPidP = 0x24;
-    inline constexpr uint8_t kMiSpeedPidI = 0x25;
-    inline constexpr uint8_t kMiSpeedPidD = 0x26;
     inline constexpr uint8_t kMiSparsePosition = 0x30;
     inline constexpr uint8_t kMiSensorInfo = 0x31;
     inline constexpr uint8_t kMiSensorCh1 = 0x32;
@@ -78,8 +71,7 @@ namespace linkerbot::hand::o30::protocol {
     inline constexpr uint8_t kMiUnit = 0x43;
     inline constexpr uint8_t kMiCommError = 0x4F;
 
-    inline constexpr uint8_t kU8ObjectBytes = 36;
-    inline constexpr uint8_t kU16ObjectBytes = 72;
+    inline constexpr uint8_t kU8ObjectBytes = static_cast<uint8_t>(kSlotCount);
     inline constexpr uint8_t kProductInfoBytes = 225;
     inline constexpr uint8_t kConfigBytes = 31;
     inline constexpr uint8_t kPresetBytes = 7;
@@ -147,7 +139,6 @@ namespace linkerbot::hand::o30::protocol {
 
     [[nodiscard]] std::array<uint8_t, kSlotCount> as_u8_slots(const std::vector<uint8_t> &payload);
 
-    [[nodiscard]] std::array<uint16_t, kSlotCount> as_u16_le_slots(const std::vector<uint8_t> &payload);
 
     [[nodiscard]] std::string decode_ascii(const std::vector<uint8_t> &payload);
 

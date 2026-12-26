@@ -55,8 +55,6 @@ namespace linkerbot::hand::o30 {
         [[nodiscard]] std::vector<uint8_t> write(uint8_t mi, uint8_t si, const std::vector<uint8_t> &payload,
                                                  std::chrono::milliseconds timeout);
 
-        // Writes only the mounted slot ranges of a 36-byte object.
-        void write_mounted(uint8_t mi, const std::array<uint8_t, kSlotCount> &slots, std::chrono::milliseconds timeout);
 
         void close();
 

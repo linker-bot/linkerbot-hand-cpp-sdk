@@ -1,5 +1,5 @@
 #pragma once
-#include <linkerbot/hand/protocol/hop.hpp>
+#include <linkerbot/hand/protocol/hop_objects.hpp>
 #include <linkerbot/hand/protocol/transaction.hpp>
 
 namespace linkerbot::hand::l6::hop {
@@ -25,40 +25,8 @@ namespace linkerbot::hand::l6::hop {
     // One bounded register range. 0x4F is history, never an implicit negative ACK.
     inline hand::protocol::TransactionPlan transaction(uint32_t id, uint8_t mi, uint8_t si, uint8_t length,
                                                        const std::vector<uint8_t> &payload = {}, bool rts = false,
-                                                       std::string family = {}) {
-        const auto reply = response_id(id);
-        if (!length || length > hand::protocol::hop::kMaxHopPayload) {
-            throw ValidationError("L6 HOP range must contain 1..61 bytes");
-        }
-        hand::protocol::TransactionPlan plan;
-        plan.keys = {"hop"};
-        plan.domain = "hop/range";
-        plan.command_family = std::move(family);
-        plan.publish_after_send = !payload.empty();
-        plan.frames = {hand::protocol::hop::build_message(id, mi, si, length, payload, rts)};
-        plan.consume = [reply, mi, si, length, rts](const can::Message &msg) {
-            using hand::protocol::Progress;
-            if (msg.id != reply || msg.is_extended || !msg.is_fd) {
-                return Progress::unmatched();
-            }
-            if (msg.dlc && msg.data[0] != hand::protocol::hop::ctrl_byte(mi, rts)) {
-                return Progress::unmatched();
-            }
-            // A different range is unrelated (e.g. a duplicate from the previous
-            // chunk); a malformed response for this range fails the transaction.
-            if (msg.dlc >= 2 && msg.data[1] != si) {
-                return Progress::unmatched();
-            }
-            if (msg.dlc > 64 || hand::protocol::hop::canfd_wire_bytes(msg.dlc) != msg.dlc) {
-                throw ProtocolError("invalid L6 HOP CAN FD wire length");
-            }
-            const auto frame = hand::protocol::hop::parse_frame(msg.data.data(), msg.dlc);
-            if (frame.edl != length) {
-                throw ProtocolError("L6 HOP response EDL does not match requested range");
-            }
-            return Progress::complete(frame.payload);
-        };
-        return plan;
+                                                       std::string family = {}, bool can_fd = true) {
+        return o6::hop::transaction(id, mi, si, length, payload, rts, std::move(family), can_fd);
     }
     inline std::array<uint16_t, 6> project_positions(const std::vector<uint8_t> &data) {
         if (data.size() != 20) {
@@ -80,46 +48,51 @@ namespace linkerbot::hand::l6::hop {
         }
         return result;
     }
-    // Both mounted ranges are one logical transaction: one send receipt, and no
-    // successful value until both complete replies arrive (in either order).
+    // A single receipt and all replies (in any order) for the mounted ranges.
     inline hand::protocol::TransactionPlan write_joints(uint32_t id, uint8_t mi, const std::vector<uint8_t> &canonical,
-                                                        bool halfword, bool rts, std::string family) {
-        const size_t width = halfword ? 2 : 1;
-        if (canonical.size() != 6 * width) {
+                                                        bool halfword, bool rts, std::string family, bool can_fd = true) {
+        if (!halfword)
+            return o6::hop::write_joints(id, mi, canonical, rts, std::move(family), can_fd);
+        if (canonical.size() != 12)
             throw ValidationError("L6 HOP requires six joint values");
-        }
-        std::vector<uint8_t> thumb(canonical.begin() + static_cast<std::ptrdiff_t>(width),
-                                   canonical.begin() + static_cast<std::ptrdiff_t>(2 * width));
-        std::vector<uint8_t> roots(canonical.begin(), canonical.begin() + static_cast<std::ptrdiff_t>(width));
-        roots.insert(roots.end(), canonical.begin() + static_cast<std::ptrdiff_t>(2 * width), canonical.end());
-        auto first = transaction(id, mi, 5 * width, width, thumb, rts, family);
-        auto second = transaction(id, mi, 10 * width, 5 * width, roots, rts, std::move(family));
-        first.frames.push_back(second.frames.front());
-        first.domain = "hop/write";
-        first.consume = [a = first.consume, b = second.consume, width,
-                         parts =
-                             std::array<std::optional<std::vector<uint8_t>>, 2>{}](const can::Message &msg) mutable {
-            for (size_t i = 0; i < 2; ++i) {
-                auto result = (i == 0 ? a : b)(msg);
-                if (result.kind != hand::protocol::ProgressKind::complete) {
-                    continue;
-                }
-                auto bytes = std::any_cast<std::vector<uint8_t>>(result.value);
-                if (parts[i] && *parts[i] != bytes) {
-                    throw ProtocolError("conflicting L6 HOP write replies");
-                }
-                parts[i] = std::move(bytes);
-                if (!parts[0] || !parts[1]) {
-                    return hand::protocol::Progress::pending();
-                }
-                std::vector<uint8_t> range(10 * width);
-                std::copy(parts[0]->begin(), parts[0]->end(), range.begin());
-                std::copy(parts[1]->begin(), parts[1]->end(), range.begin() + static_cast<std::ptrdiff_t>(5 * width));
-                return hand::protocol::Progress::complete(std::move(range), hand::protocol::Origin::command_feedback);
-            }
-            return hand::protocol::Progress::unmatched();
-        };
-        return first;
-    }
+        std::vector<uint8_t> slots(20);
+        for (size_t i = 0; i < kJointSlots.size(); ++i)
+            std::copy_n(canonical.begin() + 2 * i, 2, slots.begin() + 2 * (kJointSlots[i] - 5));
 
+        // FD can carry all five roots, classic CAN only two at a time.
+        auto spans = can_fd ? std::vector<hand::protocol::hop::Span>{{5, 1}, {10, 5}}
+                            : hand::protocol::hop::six_spans(2, false);
+        hand::protocol::TransactionPlan plan;
+        plan.keys = {"hop"};
+        plan.domain = "hop/write";
+        plan.command_family = std::move(family);
+        plan.publish_after_send = true;
+        std::vector<decltype(plan.consume)> checks;
+        for (const auto &[start, count] : spans) {
+            const auto first = slots.begin() + 2 * (start - 5);
+            auto part = transaction(id, mi, start * 2, count * 2, {first, first + count * 2}, rts, {}, can_fd);
+            plan.frames.push_back(part.frames.front());
+            checks.push_back(std::move(part.consume));
+        }
+        plan.consume = [checks = std::move(checks), spans = std::move(spans), received = 0U,
+                        result = std::vector<uint8_t>(20)](const can::Message &msg) mutable {
+            using hand::protocol::Progress;
+            for (size_t i = 0; i < checks.size(); ++i) {
+                auto part = checks[i](msg);
+                if (part.kind != hand::protocol::ProgressKind::complete)
+                    continue;
+                const auto &bytes = std::any_cast<const std::vector<uint8_t> &>(part.value);
+                const auto out = result.begin() + (spans[i].first - 5) * 2;
+                if ((received & (1U << i)) && !std::equal(bytes.begin(), bytes.end(), out))
+                    throw ProtocolError("conflicting L6 HOP write replies");
+                std::copy(bytes.begin(), bytes.end(), out);
+                received |= 1U << i;
+                if (received != (1U << checks.size()) - 1)
+                    return Progress::pending();
+                return Progress::complete(result, hand::protocol::Origin::command_feedback);
+            }
+            return Progress::unmatched();
+        };
+        return plan;
+    }
 }

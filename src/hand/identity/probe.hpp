@@ -12,24 +12,12 @@
 #include <linkerbot/hand/runtime/device_runtime.hpp>
 
 namespace linkerbot::hand::identity_probe {
-    struct ModelRule {
-        Model model = Model::kUnknown;
-        TransportKind wire_protocol = TransportKind::kCan;
-        std::vector<std::string_view> factory_prefixes;
-    };
-
     struct Target {
         Model model = Model::kUnknown;
         HandSide expected_side = HandSide::kUnknown;
         uint32_t request_id = 0;
         uint8_t host_id = 0;
     };
-
-    // Single registry used by HandDevice identity verification and discovery.
-    // Adding a model must add one rule and one probe dispatch branch.
-    [[nodiscard]] const std::vector<ModelRule> &model_rules();
-    [[nodiscard]] const ModelRule &rule_for(Model model);
-    [[nodiscard]] Model classic_model_from_product_code(std::string_view code);
 
     // The first-stage classic discovery request. It accepts both indexed and
     // byte-offset C0 fragment markers and never constructs a model Manager.

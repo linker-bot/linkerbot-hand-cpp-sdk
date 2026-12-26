@@ -10,7 +10,6 @@ namespace linkerbot::hand::o30::protocol {
     inline const char *write_command_family(uint8_t mi) {
         switch (mi) {
         case kMiPosition:
-        case kMiPosition16:
         case kMiSparsePosition:
             return "angle_targets";
         case kMiSpeed:
@@ -24,12 +23,6 @@ namespace linkerbot::hand::o30::protocol {
         case kMiStallHoldCurrent:
             return "stall";
         case kMiMapping:
-        case kMiPositionPidP:
-        case kMiPositionPidI:
-        case kMiPositionPidD:
-        case kMiSpeedPidP:
-        case kMiSpeedPidI:
-        case kMiSpeedPidD:
         case kMiConfig:
         case kMiPreset1:
         case kMiPreset2:

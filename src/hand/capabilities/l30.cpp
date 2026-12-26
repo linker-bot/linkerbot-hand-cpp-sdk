@@ -1,6 +1,7 @@
 #include "profile_helpers.hpp"
 #include "profiles.hpp"
 
+#include <algorithm>
 #include <array>
 
 #include <linkerbot/hand/l30/joints.hpp>
@@ -110,6 +111,57 @@ namespace linkerbot::hand::capabilities_detail {
 
     const DeviceCapabilities &l30_profile(HandSide side) {
         return select_profile(side, [](HandSide selected) { return make_l30_profile(selected); });
+    }
+
+    DeviceCapabilities torque_profile(HandSide side) {
+        using C = CommandSemantic;
+        using T = TelemetrySemantic;
+        auto result = l30_profile(side);
+        result.transport.bit_rate_switch = false;
+        result.transport.addressing_note = "L30 torque protocol, extended frames, host ID 0";
+        result.operations.calibrate = false;
+        result.operations.acknowledged_operations = {DeviceOperation::kEnable, DeviceOperation::kDisable};
+        constexpr std::array<double, 4> thumb_max{1000, 1500, 1000, 900};
+        for (auto &joint : result.joints) {
+            auto &range = joint.raw_angle_range;
+            if (joint.index < thumb_max.size())
+                range.maximum = thumb_max[joint.index];
+            const bool flexion = joint.motion_type == JointMotionType::kFlexion;
+            joint.percent_mapping = PercentMapping{
+                flexion ? range.maximum : range.minimum, flexion ? range.minimum : range.maximum,
+                flexion ? "flexed" : "raw_min", flexion ? "extended" : "raw_max", Confidence::kDocumented};
+        }
+        const auto names = channels(result.joints);
+        constexpr auto speed_note = "V6: 0.732 rpm/count; the SDK reports raw counts";
+        constexpr auto current_note = "V6: 6.5 mA/count; the SDK reports raw counts";
+        result.commands = {angle_command(result.joints, "i16_be", AckSupport::kRequired),
+                           command(C::kSpeeds, names, {0, 150, true, 1}, "i16_be", "count", speed_note,
+                                   Confidence::kDocumented, AckSupport::kRequired),
+                           command(C::kTorques, names, {-2047, 2047, true, 1}, "i16_be", "count", current_note,
+                                   Confidence::kDocumented, AckSupport::kRequired)};
+        auto &items = result.telemetry;
+        for (auto &item : items) {
+            if (item.semantic == T::kCurrentLimits) {
+                item.semantic = T::kConfiguredTorques;
+                item.raw_scale_note = current_note;
+                item.raw_range = NumericRange{-2047, 2047, true, 1};
+                item.raw_encoding = "i16_be";
+            } else if (item.semantic == T::kConfiguredSpeeds) {
+                item.raw_scale_note = speed_note;
+                item.raw_range = NumericRange{0, 150, true, 1};
+                item.raw_encoding = "i16_be";
+            } else {
+                if (item.semantic == T::kMeasuredSpeeds) {
+                    item.raw_range = NumericRange{-32767, 32767, true, 1};
+                    item.raw_scale_note = speed_note;
+                } else if (item.semantic == T::kCurrents) {
+                    item.raw_scale_note = current_note;
+                }
+                item.read_mode = ReadMode::kQuery;
+                item.can_report = item.can_stream = false;
+            }
+        }
+        return result;
     }
 
 } // namespace linkerbot::hand::capabilities_detail

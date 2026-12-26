@@ -58,11 +58,6 @@ namespace linkerbot::hand::unified_detail {
             return converted_values<Size>(request, [](double raw) { return raw * 100.0 / 255.0; });
         }
 
-        template <size_t Size>
-        [[nodiscard]] std::array<float, Size> milliseconds_from_u8(const CommandRequest &request) {
-            return converted_values<Size>(request, [](double raw) { return raw * 10.0; });
-        }
-
         // Correlate the write response without issuing an extra read. A
         // complete configuration response need not equal the requested values.
         protocol::TransactionPlan with_response(protocol::TransactionPlan write, protocol::TransactionPlan read) {
@@ -149,54 +144,6 @@ namespace linkerbot::hand::unified_detail {
             }
         }
 
-        // Mounted O30 writes ACK three independent ranges. Publish a typed
-        // cache only after all ranges succeeded, using their returned bytes.
-        // A legal short write ACK carries insufficient telemetry: retain the
-        // preceding cache instead of filling absent values from the request.
-        template <typename MakeData>
-        void publish_mounted_ack(o30::O30 &device, const CommandRequest &request, uint8_t mi, const char *domain,
-                                 MakeData make_data) {
-            if (!request.completion) {
-                return;
-            }
-            const auto accepted = request.completion->history().front().timestamp;
-            auto core = device.runtime();
-            std::array<uint8_t, o30::kSlotCount> slots{};
-            std::optional<runtime::Sample> provenance;
-            for (const auto &segment : o30::kSafeWriteSegments) {
-                const auto key = "hop/" + std::to_string(mi) + "/" + std::to_string(segment.si);
-                auto sample = core->snapshot(key + "/measured");
-                const auto setpoint = core->snapshot(key + "/set");
-                if (setpoint && (!sample || setpoint->received_at > sample->received_at)) {
-                    sample = setpoint;
-                }
-                if (!sample || !sample->valid || sample->started_at < accepted) {
-                    return;
-                }
-                const auto &bytes = std::any_cast<const std::vector<uint8_t> &>(sample->value);
-                if (bytes.size() != segment.edl) {
-                    return;
-                }
-                std::copy(bytes.begin(), bytes.end(), slots.begin() + segment.si);
-                if (!provenance || sample->received_at > provenance->received_at) {
-                    provenance = sample;
-                }
-            }
-            if (request.generation_valid && !request.generation_valid()) {
-                throw ClosedError("command generation ended before cache publication");
-            }
-            if (request.deadline && runtime::Clock::now() >= *request.deadline) {
-                throw TimeoutError("command feedback publication deadline expired");
-            }
-            ::linkerbot::hand::detail::checked_value(provenance, "missing runtime state: provenance").origin =
-                protocol::Origin::command_feedback;
-            (void)core->publish(
-                domain,
-                make_data(o30::project_u8(slots),
-                          ::linkerbot::hand::detail::checked_value(provenance, "missing runtime state: provenance")
-                              .received_at),
-                ::linkerbot::hand::detail::checked_value(provenance, "missing runtime state: provenance"));
-        }
     } // namespace
 
     CommandOutcome submit_command(l6::L6 &device, const CommandRequest &request) {
@@ -317,14 +264,18 @@ namespace linkerbot::hand::unified_detail {
             return acknowledged_write(device, l20lite::protocol::write_current_limit(id, raw), request);
         }
         case CommandSemantic::kStallDetectionTimes:
-            device.stall.set_times(milliseconds_from_u8<l20lite::kJointCount>(request), request.timeout);
-            return {2, true};
         case CommandSemantic::kStallThresholds:
-            device.stall.set_thresholds(percent_from_u8<l20lite::kJointCount>(request), request.timeout);
-            return {2, true};
-        case CommandSemantic::kStallHoldCurrents:
-            device.stall.set_torques(percent_from_u8<l20lite::kJointCount>(request), request.timeout);
-            return {2, true};
+        case CommandSemantic::kStallHoldCurrents: {
+            const auto [opcode, domain] = request.semantic == CommandSemantic::kStallDetectionTimes
+                ? std::pair{l20lite::protocol::kStallTimeCmd, "stall_time"}
+                : request.semantic == CommandSemantic::kStallThresholds
+                    ? std::pair{l20lite::protocol::kStallThresholdCmd, "stall_threshold"}
+                    : std::pair{l20lite::protocol::kStallTorqueCmd, "stall_torque"};
+            return acknowledged_write(
+                device, l20lite::protocol::write_stall_bank(required_request_id(device.capabilities()), opcode, domain,
+                                                           fixed_values<uint8_t, l20lite::kJointCount>(request)),
+                request);
+        }
         default:
             throw UnsupportedOperationError("command semantic is not implemented for L20Lite");
         }
@@ -365,61 +316,6 @@ namespace linkerbot::hand::unified_detail {
             throw UnsupportedOperationError("command semantic is not implemented for L30");
         }
         return {1, false};
-    }
-
-    CommandOutcome submit_command(o30::O30 &device, const CommandRequest &request) {
-        require_timeout(request);
-        const auto raw = fixed_values<uint8_t, o30::kJointCount>(request);
-        switch (request.semantic) {
-        case CommandSemantic::kAngles:
-            device.angle.set_angles(raw, request.timeout);
-            publish_mounted_ack(
-                device, request, o30::protocol::kMiPosition, "angle/relay_", [](const auto &values, auto at) {
-                    return o30::AngleData{o30::Angle::from_sensor_raw(values), o30::ValueKind::kSetpoint, at};
-                });
-            break;
-        case CommandSemantic::kSpeeds:
-            device.speed.set_speeds(raw, request.timeout);
-            publish_mounted_ack(
-                device, request, o30::protocol::kMiSpeed, "speed/relay_",
-                [](const auto &values, auto at) { return o30::SpeedData{values, o30::ValueKind::kSetpoint, at}; });
-            break;
-        case CommandSemantic::kAccelerations:
-            device.acceleration.set_accelerations(raw, request.timeout);
-            publish_mounted_ack(device, request, o30::protocol::kMiAcceleration, "acceleration/relay_",
-                                [](const auto &values, auto at) {
-                                    return o30::AccelerationData{values, o30::ValueKind::kSetpoint, at};
-                                });
-            break;
-        case CommandSemantic::kCurrentLimits:
-            device.current.set_current_limits(raw, request.timeout);
-            publish_mounted_ack(device, request, o30::protocol::kMiCurrent, "current_limit",
-                                [](const auto &values, auto at) { return o30::CurrentLimitData{values, at}; });
-            break;
-        case CommandSemantic::kStallDetectionTimes:
-            device.stall.set_times(raw, request.timeout);
-            publish_mounted_ack(
-                device, request, o30::protocol::kMiStallTime, "stall/times_relay_",
-                [](const auto &values, auto at) { return o30::StallTimeData{values, o30::ValueKind::kSetpoint, at}; });
-            break;
-        case CommandSemantic::kStallThresholds:
-            device.stall.set_thresholds(raw, request.timeout);
-            publish_mounted_ack(device, request, o30::protocol::kMiStallThreshold, "stall/thresholds_relay_",
-                                [](const auto &values, auto at) {
-                                    return o30::StallThresholdData{values, o30::ValueKind::kSetpoint, at};
-                                });
-            break;
-        case CommandSemantic::kStallHoldCurrents:
-            device.stall.set_hold_currents(raw, request.timeout);
-            publish_mounted_ack(device, request, o30::protocol::kMiStallHoldCurrent, "stall/hold_relay_",
-                                [](const auto &values, auto at) {
-                                    return o30::StallHoldCurrentData{values, o30::ValueKind::kSetpoint, at};
-                                });
-            break;
-        default:
-            throw UnsupportedOperationError("command semantic is not implemented for O30");
-        }
-        return {3, true};
     }
 
     CommandOutcome operate_device(l6::L6 &device, DeviceOperation operation, std::chrono::milliseconds timeout) {
@@ -476,7 +372,4 @@ namespace linkerbot::hand::unified_detail {
         }
     }
 
-    CommandOutcome operate_device(o30::O30 &, DeviceOperation, std::chrono::milliseconds) {
-        throw UnsupportedOperationError("device operation is not implemented for O30");
-    }
 } // namespace linkerbot::hand::unified_detail

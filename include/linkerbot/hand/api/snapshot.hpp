@@ -36,6 +36,10 @@ namespace linkerbot::hand {
         std::optional<double> torque_limits_raw;
         std::optional<double> motion_times_raw;
         std::optional<double> limit_compensations_raw;
+        std::optional<double> configured_angle_raw;
+        std::optional<double> voltage_limit_raw;
+        std::optional<double> temperature_limit_raw;
+        std::optional<double> configured_torque_raw;
     };
 
     struct HandSnapshot {
@@ -55,17 +59,21 @@ namespace linkerbot::hand {
         std::optional<TorqueSample> torques;
         std::optional<TemperatureSample> temperatures;
         std::optional<ForceSample> force;
-        std::optional<NormalForceResultantSample> normal_force_resultant;
         std::optional<FaultSample> faults;
         std::optional<VoltageSample> voltages;
         std::optional<StallDetectionTimeSample> stall_detection_times;
         std::optional<StallThresholdSample> stall_thresholds;
         std::optional<StallHoldCurrentSample> stall_hold_currents;
+        std::optional<StallHoldTorqueSample> stall_hold_torques;
         std::optional<PositionKpSample> position_kp;
         std::optional<PositionKdSample> position_kd;
         std::optional<TorqueKdSample> torque_kd;
         std::optional<TorqueLimitSample> torque_limits;
         std::optional<MotionTimeSample> motion_times;
         std::optional<LimitCompensationSample> limit_compensations;
+        std::optional<ConfiguredAngleSample> configured_angles;
+        std::optional<VoltageLimitSample> voltage_limits;
+        std::optional<TemperatureLimitSample> temperature_limits;
+        std::optional<ConfiguredTorqueSample> configured_torques;
     };
 } // namespace linkerbot::hand

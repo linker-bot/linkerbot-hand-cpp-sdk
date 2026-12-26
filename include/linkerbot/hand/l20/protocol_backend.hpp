@@ -1,6 +1,7 @@
 #include <linkerbot/hand/errors.hpp>
 #pragma once
 #include <algorithm>
+#include <array>
 #include <linkerbot/hand/l20/angle.hpp>
 #include <linkerbot/hand/l20/current.hpp>
 #include <linkerbot/hand/l20/fault.hpp>
@@ -10,7 +11,10 @@
 #include <linkerbot/hand/l20/temperature.hpp>
 #include <linkerbot/hand/l20/version.hpp>
 #include <linkerbot/hand/protocol/transaction.hpp>
+#include <linkerbot/hand/o30/sensor.hpp>
+#include <optional>
 #include <stdexcept>
+#include <string_view>
 namespace linkerbot::hand::l20::protocol {
     namespace common = ::linkerbot::hand::protocol;
     inline common::TransactionPlan
@@ -111,75 +115,150 @@ namespace linkerbot::hand::l20::protocol {
             return common::Progress::complete(FaultData{Fault::from_raw(raw), {}});
         });
     }
-    inline common::TransactionPlan read_force_sensor(uint32_t id, uint8_t prefix, const std::string &domain) {
+    inline constexpr std::array<uint8_t, 5> kForcePrefixes{0xB1, 0xB2, 0xB3, 0xB4, 0xB5};
+
+    inline can::Message force_request(uint32_t id, uint8_t prefix) {
         can::Message message{};
         message.format = can::FrameFormat::kClassic;
         message.id = id;
         message.dlc = 2;
         message.data[0] = prefix;
         message.data[1] = 0xC6;
+        return message;
+    }
+
+    // V10+ advertises the on-wire layout before the first finger query.
+    // An unanswered B0 is not evidence of a matrix-only, pre-V10 device.
+    struct TactileProfile {
+        static constexpr uint8_t kProbe = 0xB0;
+        static constexpr std::array<const char *, 8> kNames{
+            "NO_SENSOR", "TS_GATHER", "HWK", "FL", "TS", "TSSP_JZG", "TS_UART", "TSSP_HWK"};
+        std::optional<uint8_t> type;
+
+        static bool needs_probe(const std::optional<std::array<unsigned, 3>> &version) {
+            return !version || *version >= std::array<unsigned, 3>{1, 0, 10};
+        }
+        static std::optional<TactileProfile> decode(std::string_view data) {
+            if (data.empty() || static_cast<uint8_t>(data[0]) != kProbe)
+                return std::nullopt;
+            if (data.size() != 2 || static_cast<uint8_t>(data[1]) >= kNames.size())
+                throw std::invalid_argument("L20 B0 must return one defined sensor type byte");
+            return TactileProfile{static_cast<uint8_t>(data[1])};
+        }
+
+        const char *name() const { return type ? kNames.at(*type) : "UNKNOWN"; }
+        bool available() const { return type != 0 && type != 5 && type != 7; }
+        bool resultant() const { return type == 2; }
+
+        std::array<can::Message, kForcePrefixes.size()> requests(uint32_t id) const {
+            if (type == 0)
+                throw std::runtime_error("L20 reports NO_SENSOR");
+            if (!available())
+                throw std::runtime_error(std::string("L20 ") + name() +
+                    " response framing is not yet verified; a legacy matrix layout must not be substituted");
+            std::array<can::Message, kForcePrefixes.size()> result{};
+            for (size_t i = 0; i < result.size(); ++i)
+                result[i] = force_request(id, kForcePrefixes[i]);
+            return result;
+        }
+    };
+
+    inline std::vector<o30::SensorInfo> sensor_info(TactileProfile profile) {
+        std::vector<o30::SensorInfo> result(5);
+        for (size_t i = 0; i < result.size(); ++i) {
+            auto &sensor = result[i];
+            sensor.selected = static_cast<uint8_t>(i + 1);
+            sensor.type = profile.name();
+            if (!profile.available()) continue;
+            sensor.rows = sensor.maximum_rows = 12;
+            sensor.columns = sensor.maximum_columns = 6;
+            sensor.unit = "count";
+            sensor.data_range = 255;
+            sensor.flags = 0x100;
+            sensor.descriptor = profile.resultant() ? "Fn_U8_72;FnS_U16_1" : "Fn_U8_72";
+            sensor.total_length = profile.resultant() ? 74 : 72;
+        }
+        return result;
+    }
+
+    inline common::TransactionPlan read_tactile_profile(uint32_t id) {
+        can::Message request{};
+        request.id = id;
+        request.dlc = 1;
+        request.data[0] = TactileProfile::kProbe;
         common::TransactionPlan plan;
-        plan.domain = domain;
+        plan.domain = "tactile_profile";
+        plan.keys = {plan.domain};
         plan.exclusion_groups = {"l20.tactile"};
-        plan.domain = domain;
-        plan.keys = {domain};
-        plan.frames = {message};
-        plan.consume =
-            [id, prefix,
-             rows = std::array<std::array<uint8_t, ForceSensorData::kBytesPerFrame>, ForceSensorData::kFrameCount>{},
-             seen = std::array<bool, ForceSensorData::kFrameCount>{}](const can::Message &input) mutable {
-                if (input.id != id || input.is_extended || input.is_fd || input.is_brs || input.dlc != 8 ||
-                    input.data[0] != prefix) {
-                    return common::Progress::unmatched();
-                }
-                const uint8_t row = input.data[1] >> 4;
-                if ((input.data[1] & 0x0f) != 0 || row >= ForceSensorData::kFrameCount) {
-                    return common::Progress::unmatched();
-                }
-                std::array<uint8_t, ForceSensorData::kBytesPerFrame> incoming{};
-                for (size_t j = 0; j < ForceSensorData::kBytesPerFrame; ++j) {
-                    incoming[j] = input.data[2 + j];
-                }
-
-                uint64_t duplicates = 0;
-                if (seen[row]) {
-                    if (rows[row] == incoming) {
-                        duplicates = 1;
-                    } else {
-                        common::Progress failure;
-                        failure.kind = common::ProgressKind::failed;
-                        failure.conflicting_duplicates = 1;
-                        failure.terminal_error = false;
-                        failure.error = std::make_exception_ptr(::linkerbot::hand::ProtocolError(
-                            "force sensor prefix=" + std::to_string(prefix) +
-                            " row=" + std::to_string(static_cast<int>(row)) + " conflicting duplicate"));
-                        return failure;
-                    }
-                } else {
-                    rows[row] = incoming;
-                    seen[row] = true;
-                }
-
-                for (bool s : seen) {
-                    if (!s) {
-                        auto progress = common::Progress::pending();
-                        progress.duplicates = duplicates;
-                        return progress;
-                    }
-                }
-                ForceSensorData data;
-                data.values = rows;
-                auto progress = common::Progress::complete(data);
-                progress.duplicates = duplicates;
-                return progress;
-            };
+        plan.frames = {request};
+        plan.consume = [id](const can::Message &m) {
+            if (m.id != id || m.is_extended || m.is_fd || m.is_brs || !m.dlc ||
+                m.data[0] != TactileProfile::kProbe) return common::Progress::unmatched();
+            if (m.dlc != 2 || m.data[1] >= TactileProfile::kNames.size())
+                throw ::linkerbot::hand::ProtocolError("invalid L20 B0 tactile profile response");
+            return common::Progress::complete(TactileProfile{m.data[1]});
+        };
         return plan;
     }
 
-    // --- force sensor: 5-finger aggregate, one transaction, transaction-local assembler ---
+    struct FingerAssembler {
+        ForceSensorData value{};
+        std::array<bool, ForceSensorData::kFrameCount> seen{};
 
-    inline common::TransactionPlan read_force_sensor_all(uint32_t id) {
-        static constexpr std::array<uint8_t, 5> kPrefixes{0xB1, 0xB2, 0xB3, 0xB4, 0xB5};
+        common::Progress offer(const can::Message &input, bool resultant) {
+            using ::linkerbot::hand::ProtocolError;
+            uint64_t duplicates = 0;
+            bool conflict = false;
+            if (input.data[1] == 0xff) {
+                if (!resultant) return common::Progress::unmatched();
+                if (input.dlc != 4) throw ProtocolError("invalid L20 resultant tail length");
+                const auto force = static_cast<uint16_t>(input.data[2] | (uint16_t(input.data[3]) << 8));
+                duplicates = value.normal_resultant == force;
+                conflict = value.normal_resultant && !duplicates;
+                value.normal_resultant = force;
+            } else {
+                auto row = input.data[1];
+                if (row >= seen.size() && (row & 15) == 0) row >>= 4;
+                if (input.dlc != 8 || row >= seen.size()) return common::Progress::unmatched();
+                std::array<uint8_t, ForceSensorData::kBytesPerFrame> incoming{};
+                std::copy_n(input.data.begin() + 2, incoming.size(), incoming.begin());
+                duplicates = seen[row] && value.values[row] == incoming;
+                conflict = seen[row] && !duplicates;
+                seen[row] = true;
+                value.values[row] = incoming;
+            }
+            if (conflict) {
+                common::Progress failure;
+                failure.kind = common::ProgressKind::failed;
+                failure.conflicting_duplicates = 1;
+                failure.terminal_error = false;
+                failure.error = std::make_exception_ptr(ProtocolError("L20 tactile response has a conflicting duplicate"));
+                return failure;
+            }
+            auto progress = std::all_of(seen.begin(), seen.end(), [](bool b) { return b; }) &&
+                            (!resultant || value.normal_resultant.has_value())
+                                ? common::Progress::complete(value) : common::Progress::pending();
+            progress.duplicates = duplicates;
+            return progress;
+        }
+    };
+
+    inline common::TransactionPlan read_force_sensor(uint32_t id, uint8_t prefix, const std::string &domain,
+                                                       bool resultant = false) {
+        common::TransactionPlan plan;
+        plan.domain = domain;
+        plan.exclusion_groups = {"l20.tactile"};
+        plan.keys = {domain};
+        plan.frames = {force_request(id, prefix)};
+        plan.consume = [id, prefix, reader = FingerAssembler{}, resultant](const can::Message &input) mutable {
+            if (input.id != id || input.is_extended || input.is_fd || input.is_brs || input.dlc < 2 ||
+                input.data[0] != prefix) return common::Progress::unmatched();
+            return reader.offer(input, resultant);
+        };
+        return plan;
+    }
+
+    inline common::TransactionPlan read_force_sensor_all(uint32_t id, TactileProfile profile = {}) {
         common::TransactionPlan plan;
         plan.domain = "force_sensor_all";
         plan.gap = kForceInterRequestDelay;
@@ -188,93 +267,32 @@ namespace linkerbot::hand::l20::protocol {
         plan.publish_after_send = true;
         plan.keys = {"force_sensor_thumb", "force_sensor_index", "force_sensor_middle", "force_sensor_ring",
                      "force_sensor_pinky"};
-        plan.frames.reserve(kPrefixes.size());
-        for (uint8_t prefix : kPrefixes) {
-            can::Message message{};
-            message.format = can::FrameFormat::kClassic;
-            message.id = id;
-            message.dlc = 2;
-            message.data[0] = prefix;
-            message.data[1] = 0xC6;
-            plan.frames.push_back(message);
-        }
-        plan.consume =
-            [id,
-             rows = std::array<
-                 std::array<std::array<uint8_t, ForceSensorData::kBytesPerFrame>, ForceSensorData::kFrameCount>, 5>{},
-             seen = std::array<std::array<bool, ForceSensorData::kFrameCount>, 5>{},
-             published = std::array<bool, 5>{}](const can::Message &input) mutable {
-                if (input.id != id || input.is_extended || input.is_fd || input.is_brs || input.dlc != 8) {
-                    return common::Progress::unmatched();
-                }
-                size_t finger = kPrefixes.size();
-                for (size_t i = 0; i < kPrefixes.size(); ++i) {
-                    if (input.data[0] == kPrefixes[i]) {
-                        finger = i;
-                        break;
-                    }
-                }
-                if (finger == kPrefixes.size()) {
-                    return common::Progress::unmatched();
-                }
-                const uint8_t row = input.data[1] >> 4;
-                if ((input.data[1] & 0x0f) != 0 || row >= ForceSensorData::kFrameCount) {
-                    return common::Progress::unmatched();
-                }
-                std::array<uint8_t, ForceSensorData::kBytesPerFrame> incoming{};
-                for (size_t j = 0; j < ForceSensorData::kBytesPerFrame; ++j) {
-                    incoming[j] = input.data[2 + j];
-                }
-
-                uint64_t duplicates = 0;
-                if (seen[finger][row]) {
-                    if (rows[finger][row] == incoming) {
-                        duplicates = 1;
-                    } else {
-                        common::Progress failure;
-                        failure.kind = common::ProgressKind::failed;
-                        failure.conflicting_duplicates = 1;
-                        failure.terminal_error = false;
-                        failure.error = std::make_exception_ptr(::linkerbot::hand::ProtocolError(
-                            "force sensor batch finger=" + std::to_string(finger) +
-                            " row=" + std::to_string(static_cast<int>(row)) + " conflicting duplicate"));
-                        return failure;
-                    }
-                } else {
-                    rows[finger][row] = incoming;
-                    seen[finger][row] = true;
-                }
-
-                auto progress = common::Progress::pending();
-                progress.duplicates = duplicates;
-                const bool complete_finger =
-                    std::all_of(seen[finger].begin(), seen[finger].end(), [](bool b) { return b; });
-                if (complete_finger && !published[finger]) {
-                    static constexpr const char *domains[]{"force_sensor_thumb", "force_sensor_index",
-                                                           "force_sensor_middle", "force_sensor_ring",
-                                                           "force_sensor_pinky"};
-                    ForceSensorData value;
-                    value.values = rows[finger];
-                    progress.updates.emplace_back(domains[finger], value);
-                    published[finger] = true;
-                }
-                for (const auto &finger_seen : seen) {
-                    for (bool b : finger_seen) {
-                        if (!b) {
-                            return progress;
-                        }
-                    }
-                }
-                AllFingersData data;
-                data.thumb.values = rows[0];
-                data.index.values = rows[1];
-                data.middle.values = rows[2];
-                data.ring.values = rows[3];
-                data.pinky.values = rows[4];
+        for (auto request : profile.requests(id)) plan.frames.push_back(request);
+        plan.consume = [id, profile, readers = std::array<FingerAssembler, 5>{},
+                        published = std::array<bool, 5>{}](const can::Message &input) mutable {
+            if (input.id != id || input.is_extended || input.is_fd || input.is_brs || input.dlc < 2)
+                return common::Progress::unmatched();
+            const auto prefix = std::find(kForcePrefixes.begin(), kForcePrefixes.end(), input.data[0]);
+            if (prefix == kForcePrefixes.end()) return common::Progress::unmatched();
+            const auto finger = static_cast<size_t>(prefix - kForcePrefixes.begin());
+            auto progress = readers[finger].offer(input, profile.resultant());
+            if (progress.kind != common::ProgressKind::complete) return progress;
+            progress.kind = common::ProgressKind::pending;
+            progress.value.reset();
+            if (!published[finger]) {
+                static constexpr const char *domains[]{
+                    "force_sensor_thumb", "force_sensor_index", "force_sensor_middle",
+                    "force_sensor_ring", "force_sensor_pinky"};
+                progress.updates.emplace_back(domains[finger], readers[finger].value);
+                published[finger] = true;
+            }
+            if (std::all_of(published.begin(), published.end(), [](bool b) { return b; })) {
                 progress.kind = common::ProgressKind::complete;
-                progress.value = data;
-                return progress;
-            };
+                progress.value = AllFingersData{readers[0].value, readers[1].value, readers[2].value, readers[3].value,
+                                               readers[4].value, profile.type};
+            }
+            return progress;
+        };
         return plan;
     }
 

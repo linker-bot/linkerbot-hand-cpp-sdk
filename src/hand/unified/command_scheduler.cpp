@@ -17,6 +17,10 @@ namespace linkerbot::hand::unified_detail {
             return CommandFamily::kSpeedSetting;
         case CommandSemantic::kAccelerations:
             return CommandFamily::kAccelerationSetting;
+        case CommandSemantic::kVoltageLimits:
+            return CommandFamily::kVoltageLimit;
+        case CommandSemantic::kTemperatureLimits:
+            return CommandFamily::kTemperatureLimit;
         case CommandSemantic::kCurrentLimits:
             return CommandFamily::kCurrentLimit;
         case CommandSemantic::kPositionKp:
@@ -34,6 +38,7 @@ namespace linkerbot::hand::unified_detail {
         case CommandSemantic::kStallDetectionTimes:
         case CommandSemantic::kStallThresholds:
         case CommandSemantic::kStallHoldCurrents:
+        case CommandSemantic::kStallHoldTorques:
             return CommandFamily::kStallConfiguration;
         }
         throw UnsupportedOperationError("unknown command semantic");
@@ -47,6 +52,10 @@ namespace linkerbot::hand::unified_detail {
             return "speed_targets";
         case CommandFamily::kAccelerationSetting:
             return "acceleration_targets";
+        case CommandFamily::kVoltageLimit:
+            return "voltage_limits";
+        case CommandFamily::kTemperatureLimit:
+            return "temperature_limits";
         case CommandFamily::kCurrentLimit:
             return "current_limits";
         case CommandFamily::kControlGain:
@@ -138,7 +147,7 @@ namespace linkerbot::hand::unified_detail {
                family == CommandFamily::kCurrentLimit || family == CommandFamily::kTorqueLimit;
     }
 
-    size_t CommandScheduler::pending_size() const { return fifo_.size() + latest_.size(); }
+    size_t CommandScheduler::pending_size() const { return pending_.size(); }
 
     CommandHandle CommandScheduler::accept(CommandRequest request, AckSupport support, ErrorContext context,
                                            Execute execute) {
@@ -153,7 +162,7 @@ namespace linkerbot::hand::unified_detail {
         if (stop_) {
             throw DeviceNotReadyError("command scheduler is stopping", context);
         }
-        if (!latest(family) && fifo_.size() >= capacity_) {
+        if (!latest(family) && pending_.fifo.size() >= capacity_) {
             throw QueueFullError("HandDevice FIFO pending queue is full", context);
         }
         if (next_id_ == std::numeric_limits<uint64_t>::max()) {
@@ -193,20 +202,11 @@ namespace linkerbot::hand::unified_detail {
         };
         auto &metrics = metrics_[family];
         metrics.value.family = command_family_name(family);
-        if (latest(family)) {
-            auto old = latest_.find(family);
-            if (old != latest_.end()) {
-                // Construct the replacement completely before touching the old slot.
-                command_detail::CommandHandleAccess::mark_superseded(old->second.handle, now);
-                removed(old->second, true);
-                ++metrics.value.superseded;
-                retired.push_back(std::move(old->second));
-                old->second = std::move(job);
-            } else {
-                latest_.emplace(family, std::move(job));
-            }
-        } else {
-            fifo_.push_back(std::move(job));
+        if (auto old = pending_.push(family, latest(family), std::move(job))) {
+            command_detail::CommandHandleAccess::mark_superseded(old->handle, now);
+            removed(*old, true);
+            ++metrics.value.superseded;
+            retired.push_back(std::move(*old));
         }
         ++next_id_;
         ++metrics.value.accepted;
@@ -253,18 +253,18 @@ namespace linkerbot::hand::unified_detail {
             removed(job, true);
             return true;
         };
-        for (auto it = fifo_.begin(); it != fifo_.end();) {
+        for (auto it = pending_.fifo.begin(); it != pending_.fifo.end();) {
             if (expired(*it)) {
                 retired.push_back(std::move(*it));
-                it = fifo_.erase(it);
+                it = pending_.fifo.erase(it);
             } else {
                 ++it;
             }
         }
-        for (auto it = latest_.begin(); it != latest_.end();) {
+        for (auto it = pending_.latest.begin(); it != pending_.latest.end();) {
             if (expired(it->second)) {
                 retired.push_back(std::move(it->second));
-                it = latest_.erase(it);
+                it = pending_.latest.erase(it);
             } else {
                 ++it;
             }
@@ -273,10 +273,10 @@ namespace linkerbot::hand::unified_detail {
 
     CommandScheduler::Clock::time_point CommandScheduler::next_deadline() const {
         auto deadline = Clock::time_point::max();
-        for (const auto &job : fifo_) {
+        for (const auto &job : pending_.fifo) {
             deadline = std::min(deadline, job.deadline);
         }
-        for (const auto &entry : latest_) {
+        for (const auto &entry : pending_.latest) {
             deadline = std::min(deadline, entry.second.deadline);
         }
         return deadline;
@@ -289,18 +289,18 @@ namespace linkerbot::hand::unified_detail {
         if (preparing_) {
             preparing_->cancel();
         }
-        for (auto &job : fifo_) {
+        for (auto &job : pending_.fifo) {
             fail(job, error);
             removed(job, true);
             retired.push_back(std::move(job));
         }
-        for (auto &entry : latest_) {
+        for (auto &entry : pending_.latest) {
             fail(entry.second, error);
             removed(entry.second, true);
             retired.push_back(std::move(entry.second));
         }
-        fifo_.clear();
-        latest_.clear();
+        pending_.fifo.clear();
+        pending_.latest.clear();
         if (active_ && !active_->handle.done()) {
             const bool preserved =
                 python_behavior_ && active_->request.delivery &&
@@ -363,7 +363,7 @@ namespace linkerbot::hand::unified_detail {
             // Claim a target only after the device transaction lane is available.
             // Until then latest replacement and FIFO capacity still apply to it.
             if (python_behavior_) {
-                const auto &candidate = fifo_.empty() ? latest_.begin()->second : fifo_.front();
+                const auto &candidate = pending_.fifo.empty() ? pending_.latest.begin()->second : pending_.fifo.front();
                 prepare = candidate.request.prepare_execution;
                 if (prepare) {
                     const auto epoch = invalidation_;
@@ -382,39 +382,26 @@ namespace linkerbot::hand::unified_detail {
                         continue;
                     }
                     if (error) {
-                        for (auto &queued : fifo_) {
+                        for (auto &queued : pending_.fifo) {
                             fail(queued, error);
                             removed(queued, true);
                             retired.push_back(std::move(queued));
                         }
-                        for (auto &[family, queued] : latest_) {
+                        for (auto &[family, queued] : pending_.latest) {
                             (void)family;
                             fail(queued, error);
                             removed(queued, true);
                             retired.push_back(std::move(queued));
                         }
-                        fifo_.clear();
-                        latest_.clear();
+                        pending_.fifo.clear();
+                        pending_.latest.clear();
                         continue;
                     }
                     now = now_();
                 }
             }
-            auto selected = latest_.end();
-            auto sequence = fifo_.empty() ? std::numeric_limits<uint64_t>::max() : fifo_.front().handle.command_id();
-            for (auto it = latest_.begin(); it != latest_.end(); ++it) {
-                if (it->second.handle.command_id() < sequence) {
-                    selected = it;
-                    sequence = it->second.handle.command_id();
-                }
-            }
-            active_.emplace(selected != latest_.end() ? std::move(selected->second) : std::move(fifo_.front()));
-            auto &job = ::linkerbot::hand::detail::checked_value(active_, "missing runtime state: active_");
-            if (selected != latest_.end()) {
-                latest_.erase(selected);
-            } else {
-                fifo_.pop_front();
-            }
+            active_.emplace(pending_.pop());
+            auto &job = *active_;
             job.request.execution_lease = std::move(execution_lease);
             removed(job, false);
             auto &m = metrics_.at(job.handle.family());
@@ -481,7 +468,7 @@ namespace linkerbot::hand::unified_detail {
         std::vector<Job> retired;
         const std::lock_guard<std::mutex> lock(mutex_);
         expire(now_(), retired);
-        if (!python_behavior_ || active_ || latest_.count(CommandFamily::kAngleTarget) == 0) {
+        if (!python_behavior_ || active_ || pending_.latest.count(CommandFamily::kAngleTarget) == 0) {
             return {};
         }
         return next_start_;
@@ -493,12 +480,12 @@ namespace linkerbot::hand::unified_detail {
         std::unique_lock<std::mutex> lock(mutex_);
         const auto now = now_();
         expire(now, retired);
-        auto found = latest_.find(CommandFamily::kAngleTarget);
-        if (!python_behavior_ || stop_ || active_ || now < next_start_ || found == latest_.end()) {
+        auto found = pending_.latest.find(CommandFamily::kAngleTarget);
+        if (!python_behavior_ || stop_ || active_ || now < next_start_ || found == pending_.latest.end()) {
             return false;
         }
         active_.emplace(std::move(found->second));
-        latest_.erase(found);
+        pending_.latest.erase(found);
         auto &job = *active_;
         job.request.execution_lease = lane;
         removed(job, false);

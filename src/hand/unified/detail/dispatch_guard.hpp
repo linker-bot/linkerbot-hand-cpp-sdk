@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <functional>
 #include <linkerbot/hand/runtime/device_runtime.hpp>
+#include <linkerbot/hand/runtime/transaction_window.hpp>
 #include <mutex>
 #include <optional>
 
@@ -22,13 +23,13 @@ namespace linkerbot::hand::unified_detail {
                 --pending_sends_;
             }
             if (until) {
-                not_before_ = std::max(not_before_, *until);
+                fence_.reserve(*until);
             }
             changed_.notify_all();
         }
         void reserve(runtime::Deadline until) {
             const std::lock_guard<std::mutex> lock(mutex_);
-            not_before_ = std::max(not_before_, until);
+            fence_.reserve(until);
             changed_.notify_all();
         }
         void wait(runtime::Deadline deadline, runtime::CancellationToken token,
@@ -40,13 +41,14 @@ namespace linkerbot::hand::unified_detail {
                     throw ClosedError("dispatch guard generation ended");
                 }
                 const auto now = runtime::Clock::now();
-                if (now >= deadline) {
+                const auto remaining = fence_.wait(now, now, deadline);
+                if (!remaining) {
                     throw TimeoutError("dispatch guard deadline expired");
                 }
-                if (pending_sends_ == 0 && now >= not_before_) {
+                if (pending_sends_ == 0 && *remaining == runtime::Deadline::duration::zero()) {
                     return;
                 }
-                const auto wake = pending_sends_ > 0 ? now + std::chrono::milliseconds{1} : not_before_;
+                const auto wake = pending_sends_ > 0 ? deadline : fence_.not_before;
                 changed_.wait_until(lock, std::min({deadline, wake, now + std::chrono::milliseconds{1}}));
             }
         }
@@ -54,7 +56,7 @@ namespace linkerbot::hand::unified_detail {
     private:
         std::mutex mutex_;
         std::condition_variable changed_;
-        runtime::Deadline not_before_ = runtime::Deadline::min();
+        runtime::DispatchFence<runtime::Deadline> fence_{runtime::Deadline::min()};
         size_t pending_sends_ = 0;
     };
 }
