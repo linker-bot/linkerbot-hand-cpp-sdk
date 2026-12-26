@@ -2,6 +2,14 @@
 
 [中文](../../zh/reference/compatibility.md) · [Documentation index](../README.md)
 
+## Current O30 compatibility
+
+O30 now supports V25 only. Remove `HandDeviceConfig::o30_layout` from C++ callers;
+set the hand side and use `o30_classic_can` only for Classic CAN. Rebuild with the new headers.
+O30 V36-only Managers and unsupported unified capabilities are removed.
+The Python public imports, methods, and installation commands are unchanged.
+The hardware evidence below applies to the versions listed.
+
 ## 0.3.12 compatibility and scheduling validation
 
 Existing public C++ APIs and Native defaults remain available. The tactile-stage

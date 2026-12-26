@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 2.0.0 — 2026-12-26
+
+- Require Transport C++ 2.0.x (minimum 2.0.0) for source and installed builds. Rebuild consumers with matching headers and libraries.
+- Share device discovery, runtime, recovery and sample publication across CAN, CAN FD and RS485. Keep cached data tied to the connection that received it.
+- Use `ForceSample::fields` for tactile values and `get_sensor_info()` for sensor layout. FnS is available only when reported by the device. See the [migration notes](RELEASE_NOTES.md#200).
+- Query and write Classic CAN O6 configured speed using opcode `0x05`.
+
 ## 0.3.13
 
 - Add explicit O6 HOP 0.0.4 profiles for CAN FD and CAN 2.0, with unified joint control, telemetry and tactile reads.

@@ -23,6 +23,24 @@ and collecting telemetry in the background. CAN/CAN FD communication is provided
 | L20 | 16 | Classic CAN | Left `0x28`, right `0x27` |
 | L30 | 17 | CAN FD extended frames | NodeID defaults to `1`; HostID defaults to `0` |
 | O30 | 20 | HOP / CAN FD standard frames, no BRS | Request ID defaults to `0x001` |
+| A30 | 21 | HOP over CAN FD or Classic CAN | Explicit side and request ID (0..0x3FE) required |
+
+For A30, set `model = Model::kA30`, `side`, and `address` in `HandDeviceConfig`.
+Set `a30_classic_can = true` for Classic CAN. Opening checks that joint mapping is disabled; it does not change it.
+L30 keeps its default protocol. Select `l30_protocol = L30Protocol::kTorque` only on compatible devices.
+This protocol has no periodic reports. Speed and torque settings enter the cache after acknowledgment;
+position feedback requires a query.
+
+O30 uses the same compact V25 object as the Python SDK (20 joints in 25 bytes).
+CAN FD is the default. Set `o30_classic_can = true` for Classic CAN.
+For L6 HOP 0.0.4 over Classic CAN use `l6_protocol = L6Protocol::kHopV004Can`.
+These options select a host wire format; they do not switch the device interface.
+
+For L6, O6 and L20 on Modbus RTU, include `<linkerbot/hand/modbus_device.hpp>` and link
+`linkerbot::modbus` alongside `linkerbot::cpp-sdk`. Use one `hand::modbus::RegisterDevice`
+per shared session and unit ID. Construction does no I/O. Invoke `identify`, `read`,
+`write`, `read_tactile` (writes sensor selectors) or supported `clear_faults` explicitly.
+The caller closes the shared session after all endpoints have finished.
 
 L6 defaults to Classic CAN. Devices with compatible CAN FD firmware can explicitly select the
 [optional HOP protocol](docs/en/guides/usage.md#optional-l6-can-fd-protocol).
@@ -39,14 +57,14 @@ The validated Linux baseline is Ubuntu 24.04 / GCC 13.
 
 ### 1. Get and build the SDK
 
-Keep both repositories in the same parent directory. The transport revision below matches CI.
-The SDK versions are independent: hand 0.3.12 requires transport `0.3.x` at version 0.3.4 or newer.
+Place the Hand and Transport 2.0.0 sources side by side. The clone commands require
+the corresponding tags in both public repositories. If you already have the paired
+sources, start at `cd linkerbot-hand-cpp`.
 
 ```bash
 mkdir sdk-build && cd sdk-build
-git clone https://github.com/linker-bot/linkerbot-transport-cpp.git
-git -C linkerbot-transport-cpp checkout --detach 0e190032d65ed0b315337b45b3779cf4f650ed68
-git clone https://github.com/linker-bot/linkerbot-hand-cpp-sdk.git linkerbot-hand-cpp
+git clone --branch 2.0.0 https://github.com/linker-bot/linkerbot-transport-cpp.git
+git clone --branch 2.0.0 https://github.com/linker-bot/linkerbot-hand-cpp-sdk.git linkerbot-hand-cpp
 cd linkerbot-hand-cpp
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
@@ -62,10 +80,10 @@ This installs the SDK and communication library into the local `install/` direct
 Catch2 and vendor development packages are not required. Run the remaining commands from
 this repository's root directory.
 
-Hand SDK 0.3.12 requires transport 0.3.4 or newer in the 0.3 minor line,
+Hand SDK 2.0.0 requires Transport 2.0.x (minimum 2.0.0)
 for source builds, prebuilt packages and installed consumers.
 
-To reuse a prebuilt transport v0.3.4 SDK, configure with
+To reuse a compatible prebuilt Transport SDK, configure with
 `cmake --preset prebuilt -DLINKERBOT_COMM_PREBUILT_PREFIX=/absolute/path/to/comm-sdk`.
 See the [build guide](docs/en/guides/validation.md) for source/prebuilt modes, archive verification and downstream paths.
 
@@ -133,7 +151,7 @@ Save the following as `demo/CMakeLists.txt`:
 ```cmake
 cmake_minimum_required(VERSION 3.16)
 project(hand_demo LANGUAGES CXX)
-find_package(linkerbot-hand-cpp 0.3 CONFIG REQUIRED)
+find_package(linkerbot-hand-cpp 2.0 CONFIG REQUIRED)
 add_executable(hand_demo main.cpp)
 target_compile_features(hand_demo PRIVATE cxx_std_17)
 target_link_libraries(hand_demo PRIVATE linkerbot::cpp-sdk)

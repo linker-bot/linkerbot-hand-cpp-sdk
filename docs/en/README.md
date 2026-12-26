@@ -20,7 +20,6 @@
 | L20 | [Sixteen-joint control and sensors](tutorials/l20.md) |
 | L30 | [CAN FD, enablement, and seventeen-joint control](tutorials/l30.md) |
 | O30 | [CAN FD, twenty-joint control, and dynamic sensors](tutorials/o30.md) |
-| O20 | [Currently unsupported](tutorials/o20.md) |
 
 ## Guides and references
 

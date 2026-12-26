@@ -1,5 +1,20 @@
 # Release notes
 
+## 2.0.0
+
+Use Transport C++ 2.0.x (minimum 2.0.0) and rebuild downstream binaries.
+For installed projects, request `find_package(linkerbot-hand-cpp 2.0 CONFIG REQUIRED)`.
+
+- Read tactile data through `ForceSample::field("fn")` or iterate `fields`.
+  The duplicate aggregate payloads are gone. Use `get_sensor_info()` for layout.
+  `get_normal_force_resultant()` requires a device-reported FnS scalar per fingertip;
+  the SDK never sums Fn matrix points.
+- O30 uses V25. Remove `HandDeviceConfig::o30_layout` and specify the hand side.
+- Classic CAN O6 reads configured speed with a one-byte `0x05` request and writes
+  it with the same opcode followed by six values.
+
+Hardware results under earlier releases refer to those builds only.
+
 ## 0.3.13
 
 This release adds O6 HOP 0.0.4 support with explicit `O6Protocol::kHopV004`

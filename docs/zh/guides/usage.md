@@ -69,13 +69,14 @@ Windows 使用[适配器 factory](../connections/windows-adapters.md#3-在-c-程
 向量长度必须等于设备关节数。`0..100` 表示 SDK 的归一化位置，运动方向取决于型号和角度映射。
 传感器样本先检查 `meta.valid` 和 `meta.stale`；原始计数不应直接当作物理单位。
 触觉字段由能力表声明，缺失值使用 `std::nullopt`，不能用零补齐。
+所有型号的 `fns` 都来自设备回传，SDK 不会从 `fn` 点阵计算。
+`get_normal_force_resultant()` 要求设备回传每个指尖的一个 `fns` 值。
 
 ### 型号差异
 
 - L30 运动前需要使能`enable()`，结束后失能，并检查操作结果。
-- Classic L6 和 O6 的统一 `get_configured_speeds()` 读取速度写回复缓存；首次写入前可能不可用。
-  两者的实时速度接口 `get_speeds()` 均不支持。
-  O6 V1.3.2 固件不要用原生 `speed.get_blocking()` 读取配置速度，该查询可能改变设备速度。
+- Classic L6 读取速度写回复缓存；Classic O6 用单字节 `0x05` 主动查询配置速度。
+  两者均不支持实时速度接口 `get_speeds()`。曾有一台 O6 V1.3.2 实机在查询时速度归零，见 [O6 教程](../tutorials/o6.md#notes)。
 - L20 没有速度与电流限制的配置读回接口；L30 的配置速度缓存表示已发送目标，不证明设备已应用。
 - L20 Lite 的配置速度、限流和堵转参数以写回复缓存为准，恢复连接后需要重新建立缓存。
   已验证的 V4.6.10 固件不支持部分触觉标量查询，以连接后的能力表为准。
@@ -241,7 +242,8 @@ Manager 成员存在不代表当前固件支持其所有操作。统一接口检
 这些入口的 getter 可能主动读取，也可能读取写回复或已发送目标缓存；查看样本的
 `meta.origin`、`meta.valid`、`meta.stale` 和[型号差异](#型号差异)。
 L6 增益、扭矩输出和限位补偿现已通过统一接口提供。
-O30 扭矩限制和运动时间方法须显式选择 `O30Layout::kPythonV25`；原生 Manager 保持挂载 V36 布局。
+O30 默认使用 V25，CAN FD 一帧传输整手对象；Classic CAN 设 `o30_classic_can = true`，
+分五段并逐段等待回执。两种总线都需要指定左右手。
 Classic L6/O6 使用 `save_parameters_confirmed()` 等待持久化 ACK；`save_parameters()` 保留原语义。
 L30 `calibrate()` 按 ACK 执行失能、解锁、校准，不自动重新使能。
 时序、兼容性和实机范围见 [Python 行为基准](python-behavior-baseline.md)。升级后重新编译全部消费者。
@@ -260,9 +262,8 @@ L30 `calibrate()` 按 ACK 执行失能、解锁、校准，不自动重新使能
 | 回复开关 | L6、L20 Lite：`config.set_reply_enabled()` | 关闭后，依赖回复的阻塞调用可能超时 |
 | 恢复出厂与配置保存 | L6、O6、L20 Lite：`config.restore_factory()`、`save()` | 可能改变地址及设备配置 |
 | O30 配置恢复与保存 | `config.restore_config(true)`、`restore_all(true)`、`save_to_flash(true)` | API 要求显式确认参数 |
-| O30 PID | `pid.get()`、`pid.set()` | 通过 `PidTerm` 选择具体增益项 |
 | O30 预设动作 | `preset.get()`、`set_non_trigger()`、`set_raw()` | 索引为 `1..5`；区分非触发字段和完整原始数据 |
-| O30 关节映射 | `mapping.set_map()`、`set_length_and_enable()` | 修改协议槽位映射，不能与统一百分比映射混淆 |
+| O30 关节映射 | `mapping.get_length_and_enable()`、`set_length_and_enable()` | 修改协议槽位映射，不能与统一百分比映射混淆 |
 | O30 传感器描述与原始数据 | `sensor.select()`、`get_info()`、`read_data()` | 按传感器描述符解码，保留元数据和原始数据 |
 | O30 工程服务 | `service.get_status()`、`read_field()`、`write_field()` 及身份、传感器类型等专用 setter | 使用已确认的字段与固件语义 |
 | O30 单位、量程与通信诊断 | `unit.query()`、`get_range()`、`comm_error` | 查询物理量解释和设备错误历史 |
@@ -312,7 +313,6 @@ int main() try {
 
 - O30 的 `enable.set_masks()`、`enable.get_blocking()` 和 `fault.set_faults()` 会抛出不支持异常；
   Manager 入口不能绕过这些限制。
-- O30 当前固件不回复 `mapping.get_map()`；不要把这个读取加入连接时的必需步骤。
 - O30 的温度、电压写接口虽然存在，其配置用途尚未确认，不作为常规调参入口推荐。
 - 写入参数前确认单位差异：例如 L6 堵转时间的统一接口是 10 ms 原始计数，专有 Manager 使用毫秒。
 
@@ -398,7 +398,9 @@ L6 默认使用 Classic CAN。仅当设备固件支持 HOP v0.0.4 且需要使�
 仍使用 Classic CAN。此选项不参与自动发现，也不发送设备协议切换命令。
 
 HOP 接入基于 `docs/protocol/L6_协议帧格式0.0.4_CANFD.xlsx`，使用 CAN FD 标准帧、
-无 BRS、16 位位置。当前仅通过离线协议向量和 FakeTransport 验证，尚未完成实机验收。
+无 BRS、16 位位置。若设备已经使用 HOP 经典 CAN，选择 `L6Protocol::kHopV004Can`；
+每帧有效载荷不超过 5 字节，16 位位置写入分为 4 帧，不跨帧拆关节，也不写空槽。
+以下示例及对照表以 CAN FD 为例。当前仅通过离线协议向量和 FakeTransport 验证，尚未完成实机验收。
 
 #### 显式连接
 

@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## 2.0.0 — 2026-12-26
+
+- 源码和安装包均要求 Transport C++ 2.0.x，最低版本为 2.0.0。请使用匹配的头文件和库重新编译应用。
+- CAN、CAN FD 和 RS485 共用设备发现、运行、恢复和数据发布逻辑；缓存数据与接收时的连接代次保持一致。
+- 通过 `ForceSample::fields` 读取触觉数据，使用 `get_sensor_info()` 查询传感器布局。FnS 只取设备回传值。详见[迁移说明](RELEASE_NOTES.md#200)。
+- Classic CAN O6 的配置速度查询和写入统一使用指令码 `0x05`。
+
 ## 0.3.13
 
 - 新增 O6 HOP 0.0.4 的 CAN FD 和 CAN 2.0 显式配置，支持统一接口的关节控制、遥测和触觉读取。
