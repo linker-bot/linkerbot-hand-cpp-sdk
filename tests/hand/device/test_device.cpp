@@ -1833,32 +1833,33 @@ TEST_CASE("HandDevice common event stream publishes cached telemetry", "[comm][d
         return next;
     });
     device.open();
-    device.start_polling({
-        {TelemetrySemantic::kAngles, std::chrono::milliseconds{10}},
-        {TelemetrySemantic::kCurrents, std::chrono::milliseconds{10}},
-    });
-    REQUIRE(wait_until([&device] {
-        const auto snapshot = device.get_snapshot();
-        return snapshot.angles && snapshot.currents;
-    }));
-    device.stop_polling();
+    // Capture each update independently: a snapshot revision is not a channel sequence.
+    REQUIRE(device.get_snapshot().angles.has_value());
+    const auto angles = device.get_angles(std::chrono::milliseconds{500});
+    REQUIRE(test_support::require_value(device.get_snapshot().angles).meta.sequence == angles.meta.sequence);
+    REQUIRE(device.get_currents(std::chrono::milliseconds{500}).meta.valid);
+    const auto snapshot = device.get_snapshot();
+    REQUIRE((snapshot.angles && snapshot.currents));
 
     const auto sent_before_stream = transport->sent().size();
     const auto stream = device.stream_handle(8);
     const auto event = stream->pop();
     REQUIRE(event.has_value());
-    REQUIRE((test_support::require_value(event).semantic == TelemetrySemantic::kAngles ||
-             event->semantic == TelemetrySemantic::kCurrents));
-    const auto snapshot = device.get_snapshot();
+    const auto published = test_support::require_value(event);
+    REQUIRE((published.semantic == TelemetrySemantic::kAngles || published.semantic == TelemetrySemantic::kCurrents));
+    const auto cached = published.semantic == TelemetrySemantic::kAngles
+                            ? test_support::require_value(snapshot.angles).meta
+                            : test_support::require_value(snapshot.currents).meta;
     std::visit(
         [&](const auto &sample) {
             REQUIRE(sample.meta.connection_generation == snapshot.connection_generation);
-            REQUIRE(sample.meta.sequence == snapshot.snapshot_sequence);
+            REQUIRE(sample.meta.sequence == cached.sequence);
+            REQUIRE(sample.meta.collected_at == cached.collected_at);
             REQUIRE(sample.meta.age.has_value());
             REQUIRE(sample.meta.valid);
             REQUIRE_FALSE(sample.meta.stale);
         },
-        test_support::require_value(event).sample);
+        published.sample);
     REQUIRE(transport->sent().size() == sent_before_stream);
     device.stop_stream();
     REQUIRE(stream->closed());
