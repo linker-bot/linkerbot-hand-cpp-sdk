@@ -559,14 +559,15 @@ namespace linkerbot::hand::unified_detail {
             }
             bool cache_unchanged(uint64_t revision, uint64_t physical_generation) const override {
                 const auto &runtime = *device_->runtime();
-                if (python_ ? !python_->unchanged(revision) : RuntimeAccess::sample_revision(runtime) != revision) {
-                    return false;
-                }
-                const auto session = runtime.session();
-                const auto health = session->health();
-                return health.open && health.generation == physical_generation &&
-                       runtime.runtime_health().state == runtime::DeviceState::ready &&
-                       session->transport_health().connected();
+                const auto session_ready = [&](uint64_t expected_generation) {
+                    const auto session = runtime.session();
+                    const auto health = session->health();
+                    return health.open && health.generation == expected_generation &&
+                           runtime.runtime_health().state == runtime::DeviceState::ready &&
+                           session->transport_health().connected();
+                };
+                return (python_ ? python_->unchanged(revision) : RuntimeAccess::sample_revision(runtime) == revision) &&
+                       session_ready(physical_generation);
             }
             void wait_publication(uint64_t sequence, runtime::Deadline deadline, bool include_feedback,
                                   const std::function<bool()> &generation_valid) const override {
