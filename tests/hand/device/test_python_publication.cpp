@@ -53,9 +53,8 @@ TEST_CASE("Python channel sequences count publications independently of cache re
     for (int i = 0; i < 3; ++i) {
         (void)device.hand.get_angles(1s);
     }
-    const auto change = device.hand.cached_snapshot_if_changed(first.connection_generation, first.snapshot_sequence);
-    REQUIRE(change.has_value());
-    const auto &current = *change;
+    const auto current = test_support::require_value(
+        device.hand.cached_snapshot_if_changed(first.connection_generation, first.snapshot_sequence));
     REQUIRE((test_support::require_value(current.angles).meta.sequence == angle + 3));
     REQUIRE((test_support::require_value(current.faults).meta.sequence == fault));
     REQUIRE((current.snapshot_sequence >= first.snapshot_sequence + 3));
@@ -74,9 +73,8 @@ TEST_CASE("Unchanged cache revisions return no snapshot in both policies, includ
     const auto before = device.hand.get_cached_snapshot();
     REQUIRE_FALSE(device.hand.cached_snapshot_if_changed(before.connection_generation, before.snapshot_sequence));
     device.hand.close();
-    const auto closed = device.hand.cached_snapshot_if_changed(before.connection_generation, before.snapshot_sequence);
-    REQUIRE(closed.has_value());
-    const auto &invalidated = *closed;
+    const auto invalidated = test_support::require_value(
+        device.hand.cached_snapshot_if_changed(before.connection_generation, before.snapshot_sequence));
     REQUIRE_FALSE(
         device.hand.cached_snapshot_if_changed(invalidated.connection_generation, invalidated.snapshot_sequence));
 }
@@ -97,10 +95,8 @@ TEST_CASE("Python identity has its own sample sequence and retained invalid evid
              test_support::require_value(before.angles).meta.sequence));
     REQUIRE((after.snapshot_sequence > before.snapshot_sequence));
     device.hand.close();
-    const auto disconnected =
-        device.hand.cached_snapshot_if_changed(after.connection_generation, after.snapshot_sequence);
-    REQUIRE(disconnected.has_value());
-    const auto &closed = *disconnected;
+    const auto closed = test_support::require_value(
+        device.hand.cached_snapshot_if_changed(after.connection_generation, after.snapshot_sequence));
     REQUIRE((closed.device_info.has_value()));
     REQUIRE_FALSE(test_support::require_value(closed.device_info).meta.valid);
     REQUIRE((test_support::require_value(closed.device_info).serial_number == refreshed.serial_number));

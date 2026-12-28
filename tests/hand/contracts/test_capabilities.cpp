@@ -353,9 +353,8 @@ TEST_CASE("capabilities: O6B HWK pads require a complete grid when fill is unset
     const auto layout = [](unsigned rows, unsigned points) {
         return tactile_layout("O6B", "TSSP_HWK", rows, 4, 10, 4, false, {{"fn", points}, {"fns", 1}});
     };
-    const auto pad = layout(10, 40);
-    REQUIRE(pad);
-    CHECK(*pad == std::vector<std::vector<int>>(10, std::vector<int>(4, 1)));
+    const auto pad = test_support::require_value(layout(10, 40));
+    CHECK(pad == std::vector<std::vector<int>>(10, std::vector<int>(4, 1)));
     CHECK_FALSE(layout(10, 39));
     CHECK_FALSE(layout(9, 36));
 }
