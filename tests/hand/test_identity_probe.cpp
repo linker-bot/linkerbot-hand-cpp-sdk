@@ -48,3 +48,28 @@ TEST_CASE("Factory prefixes select the correct protocol family", "[comm][identit
     REQUIRE(identity_probe::hop_model_from_product_code("OTHER LHO6B 01.4-00P6-R-B-3-A") == Model::kUnknown);
     REQUIRE(identity_probe::hop_model_from_product_code("A9 LHO6BX 01.4-00P6-R-B-3-A") == Model::kUnknown);
 }
+
+TEST_CASE("HOP accepts family boundaries without matching unrelated model names", "[comm][identity][probe]") {
+    using identity_probe::hop_model_from_product_code;
+    CHECK(hop_model_from_product_code("A30_Ind.") == Model::kA30);
+    CHECK(hop_model_from_product_code("a30_V2") == Model::kA30);
+    CHECK(hop_model_from_product_code("A30-01.2") == Model::kA30);
+    CHECK(hop_model_from_product_code("LHL6_V2") == Model::kL6);
+    CHECK(hop_model_from_product_code("O6 01.4") == Model::kO6);
+    CHECK(hop_model_from_product_code("LHO6B_V2") == Model::kO6B);
+    CHECK(hop_model_from_product_code("O30i_V2") == Model::kO30);
+    for (const auto name : {"A300", "A30B", "A30Pro", "A30.1", "LHO6BX", "O30II", "L6B-1-002-R"}) {
+        CAPTURE(name);
+        CHECK(hop_model_from_product_code(name) == Model::kUnknown);
+    }
+    CHECK(identity_probe::classic_model_from_product_code("LHL6_V2") == Model::kUnknown);
+
+    const auto model = identity_probe::parse_hop_product("A30 01.4-001-R", false);
+    const auto uid = identity_probe::parse_hop_product("LHA30-01.4-001-R-B-3-A", true);
+    const auto variant = identity_probe::parse_hop_product("A30_Ind.-01.4-001-R", true);
+    for (const auto &product : {model, uid, variant}) {
+        CHECK(product.model == Model::kA30);
+        CHECK(product.side == IdentitySide::kRight);
+        CHECK(product.serial == "001");
+    }
+}

@@ -661,6 +661,17 @@ TEST_CASE("HOP broadcast discovers and opens O6 and O6B addresses", "[comm][disc
         device->open();
         CHECK(device->get_angles(1s).raw == std::vector<double>{10, 51, 255, 0, 128, 200});
         device->close();
+        if (!o6b && !brs) {
+            HandRuntimeConfig runtime;
+            runtime.runtime_behavior = RuntimeBehavior::kNative;
+            auto native = found.create_hand_device(runtime);
+            native->open();
+            CHECK(test_support::require_value(native->get_identity()).serial_number == "632");
+            native->close();
+            Firmware::put(firmware->info, 0x39, "LHO6-03.3-633-R-B-1-D", 32);
+            CHECK_THROWS_AS(native->open(), IdentityMismatchError);
+            native->close();
+        }
         CHECK(wrong_brs == 0);
     }
 }

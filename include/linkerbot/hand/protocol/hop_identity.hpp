@@ -6,6 +6,29 @@
 #include <regex>
 
 namespace linkerbot::hand::protocol::hop {
+    inline bool missing_uid(const std::string &uid) { return uid.empty() || identity_detail::upper(uid) == "NONE"; }
+
+    inline void merge_side(std::optional<IdentitySide> &side, std::optional<IdentitySide> evidence) {
+        if (evidence) {
+            if (side && side != evidence) {
+                throw IdentityMismatchError("HOP product model, device UID or reported side disagree");
+            }
+            side = evidence;
+        }
+    }
+
+    // Only O6B may refine a different (shared O6) short identifier.
+    inline void merge_uid(Model &model, std::optional<IdentitySide> &side, const identity_probe::HopProduct &uid) {
+        if (uid.model == Model::kUnknown) {
+            return;
+        }
+        if (uid.model != model && !(model == Model::kO6 && uid.model == Model::kO6B)) {
+            throw IdentityMismatchError("HOP product model and device UID models disagree");
+        }
+        merge_side(side, uid.side);
+        model = uid.model;
+    }
+
     inline bool compact_board_layout(const std::string &second_board, const std::string &version) {
         static const std::regex board("[VMvm]?[0-9]+(\\.[0-9]+){1,2}");
         static const std::regex date("^[0-9]{4}-[0-9]{2}");
@@ -90,11 +113,9 @@ namespace linkerbot::hand::protocol::hop {
                     save({"interface_board_version", 0x69, 16});
                     save({"bootloader_version", 0x99, 8});
                 }
-            } else if (key == "board_layout_probe") {
-                (void)text(field);
             } else if (key == "build_time" && compact_) {
                 save({"build_time", 0x99, 32});
-            } else {
+            } else if (key != "board_layout_probe") {
                 save(field);
             }
             ++index_;
@@ -133,31 +154,26 @@ namespace linkerbot::hand::protocol::hop {
                     throw IdentityMismatchError("HOP product response has no supported model");
                 }
                 model_ = product.model;
-            } else if (product.model != Model::kUnknown) {
-                // Only O6B may use a different (shared O6) short identifier.
-                if (product.model != model_ && !(model_ == Model::kO6 && product.model == Model::kO6B)) {
-                    throw IdentityMismatchError("HOP product model and device UID models disagree");
-                }
-                model_ = product.model;
-                product_code_in_uid_ = model_ == Model::kO6B;
+                side_ = product.side;
+            } else {
+                merge_uid(model_, side_, product);
+                product_code_in_uid_ = product.model == Model::kO6B;
             }
             if (expected_ && *expected_ != model_spelling(model_) &&
                 !(!uid && *expected_ == "O6B" && model_ == Model::kO6)) {
                 throw IdentityMismatchError("expected " + *expected_ + " but HOP identity is " +
                                             model_spelling(model_));
             }
-            if (product.side) {
-                if (side_ && product.side != side_) {
-                    throw IdentityMismatchError("HOP product model and device UID sides disagree");
-                }
-                side_ = product.side;
-            }
         }
 
         void save(const Field &field) {
             const std::string key = field.name;
-            const auto value = text(field);
+            auto value = text(field);
             if (key == "product_model" || key == "device_uid") {
+                // Keep the original placeholder in wire_ and the raw field only.
+                if (key == "device_uid" && missing_uid(value)) {
+                    value.clear();
+                }
                 accept_product(value, key == "device_uid");
             } else if (key == "protocol_name" && identity_detail::upper(value) != "HOP") {
                 throw UnsupportedOperationError("HOP protocol '" + value + "' is unsupported");
@@ -168,10 +184,7 @@ namespace linkerbot::hand::protocol::hop {
                 } catch (const IdentityProtocolError &) {
                     throw std::invalid_argument("HOP reported side '" + value + "' is invalid");
                 }
-                if (side_ && reported != side_) {
-                    throw IdentityMismatchError("HOP product model and reported side disagree");
-                }
-                side_ = reported;
+                merge_side(side_, reported);
             }
             if (key == "reported_side" && model_ == Model::kO6B && !side_) {
                 throw std::invalid_argument("O6B HOP identity does not report a valid side");
@@ -186,7 +199,7 @@ namespace linkerbot::hand::protocol::hop {
                                                        {"device_uid", 0x39, 32, true},
                                                        {"protocol_name", 0x59, 8, true},
                                                        {"protocol_version", 0x61, 8, true},
-                                                       {"board_layout_probe", 0x69, 16, true},
+                                                       {"board_layout_probe", 0x69, 16, false},
                                                        {"version_layout_probe", 0x99, 8, false}}};
         static constexpr std::array<Field, 7> compact_tail_{{{"control_board_version", 0x79, 8, false},
                                                              {"bootloader_version", 0x81, 8, false},

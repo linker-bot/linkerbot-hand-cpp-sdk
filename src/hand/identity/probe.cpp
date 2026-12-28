@@ -19,6 +19,7 @@
 #include <linkerbot/hand/o30/transaction.hpp>
 #include <linkerbot/hand/o30/version.hpp>
 #include <linkerbot/hand/o6/protocol_backend.hpp>
+#include <linkerbot/hand/protocol/hop_identity.hpp>
 
 namespace linkerbot::hand::identity_probe {
     namespace {
@@ -231,15 +232,7 @@ namespace linkerbot::hand::identity_probe {
             // Discovery may intentionally leave O30 side unresolved. Validate
             // every device-reported identity field first, then allow an
             // explicit HandDevice side to resolve only an absent side.
-            o30::verify_product_info(info, std::nullopt);
-
-            auto reported_side = identity_detail::parse_side(info.hand_side);
-            if (!reported_side) {
-                const auto parts = identity_detail::split_product(info.model);
-                if (parts.size() >= 4) {
-                    reported_side = identity_detail::parse_side(parts[3]);
-                }
-            }
+            const auto reported_side = verified_o30_side(info);
             const auto expected_side = identity_side(target.expected_side);
             if (expected_side && reported_side && *expected_side != *reported_side) {
                 throw IdentityMismatchError("O30 side does not match expected side");
@@ -253,7 +246,9 @@ namespace linkerbot::hand::identity_probe {
                 identity.side = public_side(*expected_side);
             }
             assign_if_present(identity.product_code, info.model);
-            assign_if_present(identity.device_uid, info.device_uid);
+            if (!protocol::hop::missing_uid(info.device_uid)) {
+                identity.device_uid = info.device_uid;
+            }
             assign_if_present(identity.firmware_version, info.app_version);
             assign_if_present(identity.protocol_name, info.protocol_name);
             assign_if_present(identity.protocol_version, info.protocol_version);
@@ -273,7 +268,7 @@ namespace linkerbot::hand::identity_probe {
             {Model::kL20, TransportKind::kCan, {"L20", "LHT20", "L25", "LHL25", "LHG20"}, {}, true},
             {Model::kL30, TransportKind::kCanFd, {}},
             {Model::kO30, TransportKind::kCanFd, {}, {"O30", "O30I"}, false, HopFamily::kO30},
-            {Model::kA30, TransportKind::kCanFd, {}, {"A30"}, false, HopFamily::kA30},
+            {Model::kA30, TransportKind::kCanFd, {}, {"A30", "LHA30"}, false, HopFamily::kA30},
         };
         return rules;
     }
@@ -333,6 +328,58 @@ namespace linkerbot::hand::identity_probe {
     }
 
     Model hop_model_from_product_code(std::string_view code) { return parse_hop_product(code, false).model; }
+
+    std::optional<IdentitySide> verified_o30_side(const o30::ProductInfo &info) {
+        auto product = parse_hop_product(info.model, false);
+        if (product.model != Model::kO30) {
+            throw IdentityMismatchError("expected O30/O30i product model, got " + info.model);
+        }
+        if (identity_detail::upper(info.protocol_name) != "HOP" || info.protocol_version.empty() ||
+            info.device_uid.empty() || info.app_version.empty()) {
+            throw IdentityProtocolError("O30 requires HOP protocol, version, device UID and app version");
+        }
+        protocol::hop::merge_uid(product.model, product.side, parse_hop_product(info.device_uid, true));
+        protocol::hop::merge_side(product.side, identity_detail::parse_side(info.hand_side));
+        return product.side;
+    }
+
+    DeviceIdentity six_axis_hop_identity(const std::vector<uint8_t> &blob, Model model, HandSide side,
+                                         uint32_t address) {
+        // Native L6/O6 read MI 0x41 in one transfer. Apply the same field checks
+        // as discovery without additional bus requests.
+        protocol::hop::IdentityReader reader(model_spelling(model));
+        try {
+            while (!reader.done()) {
+                const auto field = reader.request();
+                if (blob.size() < static_cast<size_t>(field.si) + field.length) {
+                    throw IdentityProtocolError("short HOP product record");
+                }
+                const auto start = blob.begin() + field.si;
+                reader.offer({start, start + field.length});
+            }
+        } catch (const std::invalid_argument &error) {
+            throw IdentityProtocolError(error.what());
+        } catch (const UnsupportedOperationError &error) {
+            throw IdentityProtocolError(error.what());
+        }
+        if (reader.reported_side() && reader.reported_side() != identity_side(side)) {
+            throw IdentityMismatchError("HOP reported side does not match configuration");
+        }
+        auto result = reader.device_identity();
+        result.side = side;
+        result.address = address;
+        // These two native managers expose the factory serial segment, not
+        // the complete UID used by the shared HandDevice profile.
+        result.serial_number.reset();
+        if (result.device_uid) {
+            const auto product = parse_hop_product(*result.device_uid, true);
+            if (!product.serial.empty()) {
+                result.product_code = result.device_uid;
+                result.serial_number = product.serial;
+            }
+        }
+        return result;
+    }
 
     ClassicProduct classify_classic_product(std::string_view product, uint32_t address) {
         ClassicProduct result;

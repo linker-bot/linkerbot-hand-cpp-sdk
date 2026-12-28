@@ -4,6 +4,7 @@
 #include <regex>
 #include <vector>
 
+#include "../identity/probe.hpp"
 #include <linkerbot/hand/o30/protocol.hpp>
 #include <linkerbot/hand/protocol/hop_identity.hpp>
 
@@ -62,28 +63,7 @@ namespace linkerbot::hand::o30 {
     }
 
     void verify_product_info(const ProductInfo &info, std::optional<IdentitySide> expected_side) {
-        const auto parts = identity_detail::split_product(info.model);
-        const auto model = identity_detail::upper(parts.at(0));
-        if (model != "O30" && model != "O30I") {
-            throw IdentityMismatchError("expected O30/O30i product model, got " + info.model);
-        }
-        if (identity_detail::upper(info.protocol_name) != "HOP" || info.protocol_version.empty() ||
-            info.device_uid.empty() || info.app_version.empty()) {
-            throw IdentityProtocolError("O30 requires HOP protocol, version, device UID and app version");
-        }
-
-        auto reported = identity_detail::parse_side(info.hand_side);
-        std::optional<IdentitySide> product_side;
-        if (parts.size() >= 4) {
-            const auto label = identity_detail::upper(parts[3]);
-            if (label == "L" || label == "R") {
-                product_side = identity_detail::parse_side(label);
-            }
-        }
-        if (reported && product_side && reported != product_side) {
-            throw IdentityMismatchError("O30 product model and reported side disagree");
-        }
-        const auto actual = reported ? reported : product_side;
+        const auto actual = identity_probe::verified_o30_side(info);
         if (expected_side && !actual) {
             throw IdentityProtocolError("O30 side cannot be verified: no reported side");
         }

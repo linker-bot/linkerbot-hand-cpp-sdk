@@ -48,19 +48,19 @@ namespace linkerbot::hand {
 
         std::vector<std::string> split_hop_product(std::string_view value) {
             auto parts = split_product(value);
-            // "LHO6B 01.4-00P6-R-B-3-A" separates the model and version with a space.
+            // HOP may separate the version with a space ("LHO6B 01.4-00P6-R")
+            // or append a variant to the model ("A30_Ind.-01.4-001-R").
             const std::string_view head = parts.front();
-            const auto end = head.find_first_of(kWhitespace);
-            if (end == std::string_view::npos) {
-                return parts;
+            const auto space = head.find_first_of(kWhitespace);
+            if (space != std::string_view::npos) {
+                const std::string version(head.substr(head.find_first_not_of(kWhitespace, space)));
+                parts.front().resize(space);
+                parts.insert(parts.begin() + 1, version);
             }
-            const auto model = upper(std::string(head.substr(0, end)));
-            if (model != "LHO6B" && model != "O6B") {
-                return parts;
+            const auto suffix = parts.front().find('_');
+            if (suffix != std::string::npos) {
+                parts.front().resize(suffix);
             }
-            const std::string version(head.substr(head.find_first_not_of(kWhitespace, end)));
-            parts.front().resize(end);
-            parts.insert(parts.begin() + 1, version);
             return parts;
         }
 

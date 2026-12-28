@@ -4,6 +4,7 @@
 
 #include "../detail/hop_can_mode.hpp"
 #include "../detail/hop_tactile.hpp"
+#include "../identity/probe.hpp"
 #include <linkerbot/hand/o6/joints.hpp>
 #include <linkerbot/hand/protocol/tactile.hpp>
 #ifdef __linux__
@@ -33,8 +34,6 @@ namespace linkerbot::hand::o6 {
             config.address = id;
             return declared_capabilities(config);
         }
-
-        using detail::text;
 
         template <class T>
         std::optional<T> vector_snapshot(const std::shared_ptr<runtime::DeviceRuntime> &core, const char *domain) {
@@ -305,43 +304,8 @@ namespace linkerbot::hand::o6 {
     DeviceIdentity HopO6::VersionManager::get_blocking(std::chrono::milliseconds timeout) {
         auto op = owner_->operation(timeout);
         const auto blob = owner_->read_range(hop::kMiProductInfo, 0, 249, false, op.deadline());
-        const auto model = text(blob, 0, 16), uid = text(blob, 0x39, 32), name = text(blob, 0x59, 8);
-        const auto short_product = identity_probe::parse_hop_product(model, false);
-        if (short_product.model != Model::kO6) {
-            throw IdentityMismatchError("HOP product model is not O6: " + model);
-        }
-        const auto protocol_version = text(blob, 0x61, 8), app = text(blob, 0xa1, 8);
-        if (identity_detail::upper(name) != "HOP" || protocol_version.empty() || uid.empty() || app.empty()) {
-            throw IdentityProtocolError("O6 HOP identity requires protocol name/version, device UID and app version");
-        }
-        const auto reported = identity_detail::parse_side(text(blob, 0xf1, 8));
-        const auto expected =
-            owner_->capabilities_.side == HandSide::kLeft ? IdentitySide::kLeft : IdentitySide::kRight;
-        if (!reported) {
-            throw IdentityProtocolError("O6 HOP identity does not report a valid side");
-        }
-        if (*reported != expected || (short_product.side && short_product.side != reported)) {
-            throw IdentityMismatchError("O6 HOP reported side does not match configuration");
-        }
-        DeviceIdentity result;
-        result.model = Model::kO6;
-        result.side = owner_->capabilities_.side;
-        result.address = owner_->request_id_;
-        result.product_code = model;
-        const auto product = identity_probe::parse_hop_product(uid, true);
-        if (product.model != Model::kUnknown) {
-            if (product.model != result.model || product.side != reported) {
-                throw IdentityMismatchError("O6 HOP device UID disagrees with model or reported side");
-            }
-            result.product_code = uid;
-            result.serial_number = product.serial;
-        }
-        result.device_uid = uid;
-        result.firmware_version = app;
-        result.protocol_name = name;
-        result.protocol_version = protocol_version;
-        result.hardware_version = text(blob, 0x89, 16);
-        result.mechanical_version = text(blob, 0xa9, 8);
+        auto result = identity_probe::six_axis_hop_identity(blob, owner_->capabilities_.model,
+                                                            owner_->capabilities_.side, owner_->request_id_);
         const auto provenance = owner_->runtime_->response_provenance();
         result.timestamp = provenance.received_at;
         owner_->runtime_->publish("version", result, provenance);
