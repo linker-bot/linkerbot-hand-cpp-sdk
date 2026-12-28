@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+## 2.1.0 — 2026-12-28
+
+- Support O6B over HOP CAN FD and Classic CAN, including joint control, telemetry and tactile polling. Use the full product code to distinguish O6B from O6.
+- Recognize A30 variants such as `A30_Ind.` without inferring the side from the CAN address. Supply the verified side if the device omits it.
+- Use Transport C++ 2.1.x (minimum 2.1.0) and rebuild downstream binaries. See the [migration notes](RELEASE_NOTES.md#210).
+
 - Fence targets by connection generation, distinguish recovery admission timeouts and skip unchanged cache projections.
 - Bind a configuration write to an optional verified generation. Include admission in read and configuration deadlines. Retire obsolete HOP frame formats after a switch.
 - Pin discrete operations to the verified connection. Prevent a delayed configuration close from retiring a reopened connection.

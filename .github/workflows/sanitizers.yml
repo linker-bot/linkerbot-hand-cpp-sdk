@@ -16,7 +16,7 @@ concurrency:
 env:
   COMM_REPOSITORY: ${{ vars.LINKERBOT_COMM_REPOSITORY || format('{0}/linkerbot-transport-cpp', github.repository_owner) }}
   # Pin the same Transport revision for sanitizers, packages and the report card.
-  COMM_REF: c2f54af6d1d522fdc91087126968d54afd175d63
+  COMM_REF: e2338be181aa4fe9500842c5c1994f5f3621b447
 
 jobs:
   validation:

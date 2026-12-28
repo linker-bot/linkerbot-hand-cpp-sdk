@@ -6,9 +6,9 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-MINIMUM = '2.0.0'
-VERSION_CASES = [('0.3.4', False), ('1.9.9', False), (MINIMUM, True),
-                 ('2.0.1', True), ('2.1.0', False), ('3.0.0', False)]
+MINIMUM = '2.1.0'
+VERSION_CASES = [('0.3.4', False), ('1.9.9', False), ('2.0.1', False), (MINIMUM, True),
+                 ('2.1.1', True), ('2.2.0', False), ('3.0.0', False)]
 TARGETS = '''
 add_library(linkerbot::comm INTERFACE IMPORTED GLOBAL)
 set_target_properties(linkerbot::comm PROPERTIES LINKERBOT_COMM_VERSION {version})
