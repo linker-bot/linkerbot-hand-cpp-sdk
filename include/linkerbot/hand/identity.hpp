@@ -14,6 +14,8 @@
 #include <linkerbot/hand/errors.hpp>
 
 namespace linkerbot::hand {
+    enum class IdentitySide { kLeft, kRight };
+
     // Protocol families and factory prefixes share one registry with discovery.
     namespace identity_probe {
         enum class HopFamily { kNone, kSixAxis, kO30, kA30, kSixAxisL6 };
@@ -41,9 +43,13 @@ namespace linkerbot::hand {
         [[nodiscard]] const ModelRule &rule_for(Model model);
         [[nodiscard]] Model classic_model_from_product_code(std::string_view code);
         [[nodiscard]] Model hop_model_from_product_code(std::string_view code);
+        struct HopProduct {
+            Model model = Model::kUnknown;
+            std::optional<IdentitySide> side;
+            std::string serial;
+        };
+        [[nodiscard]] HopProduct parse_hop_product(std::string_view value, bool device_uid);
     } // namespace identity_probe
-
-    enum class IdentitySide { kLeft, kRight };
 
     struct FactoryIdentity {
         std::string product_code;
@@ -106,6 +112,7 @@ namespace linkerbot::hand {
     namespace identity_detail {
         std::string upper(std::string value);
         std::vector<std::string> split_product(std::string_view value);
+        std::vector<std::string> split_hop_product(std::string_view value);
         std::optional<IdentitySide> parse_side(std::string_view value);
     }
 }

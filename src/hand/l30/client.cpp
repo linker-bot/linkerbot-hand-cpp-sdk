@@ -46,15 +46,23 @@ namespace linkerbot::hand::l30 {
     Client::Client(can::CANDispatcher &dispatcher, uint8_t node, uint8_t host)
         : Client(transport::Session::borrow(dispatcher), node, host) {}
     Client::Client(std::shared_ptr<transport::Session> session, uint8_t node, uint8_t host)
-        : Client(acquire(std::move(session), node, host), node, host) {}
+        : core_(acquire(std::move(session), node, host)), node_id_(node), host_id_(host) {
+        // acquire already checked this binding. Only externally supplied cores
+        // need to verify the route set against a pre-existing runtime.
+        observe_reports();
+    }
     Client::Client(std::shared_ptr<runtime::DeviceRuntime> core, uint8_t node, uint8_t host)
         : core_(std::move(core)), node_id_(node), host_id_(host) {
         if (!core_ || acquire(core_->session(), node, host) != core_) {
             throw ValidationError("L30 runtime binding does not match node/host");
         }
+        observe_reports();
+    }
+    void Client::observe_reports() {
         report_domain_ = "l30.reports." + std::to_string(++next_observer);
-        observer_ = core_->observe(report_domain_,
-                                   [node, host](const auto &m) { return protocol::decode_report(m, node, host); });
+        observer_ = core_->observe(report_domain_, [node = node_id_, host = host_id_](const auto &m) {
+            return protocol::decode_report(m, node, host);
+        });
     }
     Client::~Client() {
         try {

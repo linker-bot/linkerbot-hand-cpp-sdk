@@ -268,6 +268,7 @@ namespace linkerbot::hand::identity_probe {
         static const std::vector<ModelRule> rules{
             {Model::kL6, TransportKind::kCan, {"LHL6"}, {"L6", "LHL6"}, true, HopFamily::kSixAxisL6},
             {Model::kO6, TransportKind::kCan, {"LHO6"}, {"O6", "LHO6"}, true, HopFamily::kSixAxis},
+            {Model::kO6B, TransportKind::kCanFd, {}, {"O6B", "LHO6B"}, false, HopFamily::kSixAxis},
             {Model::kL20Lite, TransportKind::kCan, {"LHT10"}},
             {Model::kL20, TransportKind::kCan, {"L20", "LHT20", "L25", "LHL25", "LHG20"}, {}, true},
             {Model::kL30, TransportKind::kCanFd, {}},
@@ -287,12 +288,7 @@ namespace linkerbot::hand::identity_probe {
         return *found;
     }
 
-    static Model model_from_product_code(std::string_view code, bool hop) {
-        const auto parts = identity_detail::split_product(code);
-        if (parts.empty()) {
-            return Model::kUnknown;
-        }
-        const auto prefix = identity_detail::upper(parts.front());
+    static Model model_from_prefix(const std::string &prefix, bool hop) {
         for (const auto &rule : model_rules()) {
             for (const auto expected : hop ? rule.hop_prefixes : rule.factory_prefixes) {
                 if (prefix == expected) {
@@ -303,9 +299,40 @@ namespace linkerbot::hand::identity_probe {
         return Model::kUnknown;
     }
 
-    Model classic_model_from_product_code(std::string_view code) { return model_from_product_code(code, false); }
+    Model classic_model_from_product_code(std::string_view code) {
+        return model_from_prefix(identity_detail::upper(identity_detail::split_product(code).front()), false);
+    }
 
-    Model hop_model_from_product_code(std::string_view code) { return model_from_product_code(code, true); }
+    HopProduct parse_hop_product(std::string_view value, bool device_uid) {
+        // Older firmware may return an opaque UTF-8 UID instead of a product code.
+        if (device_uid && std::any_of(value.begin(), value.end(), [](unsigned char c) { return c > 0x7f; })) {
+            return {};
+        }
+        const auto parts = identity_detail::split_hop_product(value);
+        HopProduct product;
+        product.model = model_from_prefix(identity_detail::upper(parts.front()), true);
+        if (product.model == Model::kUnknown) {
+            return {};
+        }
+        // A short model field is only 16 bytes and may truncate a long code.
+        // The 32-byte UID must provide complete evidence before it can refine it.
+        if (parts.size() >= 4 && !parts[1].empty() && !parts[2].empty()) {
+            const auto side = identity_detail::upper(parts[3]);
+            if (side == "L" || side == "R" || side == "LEFT" || side == "RIGHT") {
+                product.side = identity_detail::parse_side(side);
+                product.serial = parts[2];
+            }
+        }
+        if (device_uid && !product.side) {
+            if (product.model == Model::kO6B || parts.size() >= 4) {
+                throw IdentityProtocolError("incomplete HOP factory UID or invalid side");
+            }
+            return {};
+        }
+        return product;
+    }
+
+    Model hop_model_from_product_code(std::string_view code) { return parse_hop_product(code, false).model; }
 
     ClassicProduct classify_classic_product(std::string_view product, uint32_t address) {
         ClassicProduct result;

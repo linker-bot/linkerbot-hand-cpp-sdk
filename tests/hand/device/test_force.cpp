@@ -51,7 +51,7 @@ TEST_CASE("all models declare canonical tactile quantities", "[comm][force-field
         REQUIRE(caps.force_field("fn").query_channel == TelemetrySemantic::kForce);
         for (const auto name : kForceFields) {
             const auto field = caps.force_field(name);
-            if (model == Model::kO30 || model == Model::kA30) {
+            if (model == Model::kO30 || model == Model::kA30 || model == Model::kO6B) {
                 REQUIRE_FALSE(field.supported.has_value());
             } else if (model == Model::kL20) {
                 if (name == "fn" || name == "fns") {

@@ -306,9 +306,8 @@ namespace linkerbot::hand::o6 {
         auto op = owner_->operation(timeout);
         const auto blob = owner_->read_range(hop::kMiProductInfo, 0, 249, false, op.deadline());
         const auto model = text(blob, 0, 16), uid = text(blob, 0x39, 32), name = text(blob, 0x59, 8);
-        const auto upper_model = identity_detail::upper(model);
-        if (upper_model != "O6" && upper_model != "LHO6" && upper_model.rfind("LHO6-", 0) != 0 &&
-            upper_model.rfind("O6-", 0) != 0) {
+        const auto short_product = identity_probe::parse_hop_product(model, false);
+        if (short_product.model != Model::kO6) {
             throw IdentityMismatchError("HOP product model is not O6: " + model);
         }
         const auto protocol_version = text(blob, 0x61, 8), app = text(blob, 0xa1, 8);
@@ -321,7 +320,7 @@ namespace linkerbot::hand::o6 {
         if (!reported) {
             throw IdentityProtocolError("O6 HOP identity does not report a valid side");
         }
-        if (*reported != expected) {
+        if (*reported != expected || (short_product.side && short_product.side != reported)) {
             throw IdentityMismatchError("O6 HOP reported side does not match configuration");
         }
         DeviceIdentity result;
@@ -329,15 +328,13 @@ namespace linkerbot::hand::o6 {
         result.side = owner_->capabilities_.side;
         result.address = owner_->request_id_;
         result.product_code = model;
-        const auto parts = identity_detail::split_product(uid);
-        if (parts.size() >= 4 &&
-            (identity_detail::upper(parts[0]) == "LHO6" || identity_detail::upper(parts[0]) == "O6")) {
-            const auto side = identity_detail::parse_side(parts[3]);
-            if (side && side != reported) {
-                throw IdentityMismatchError("O6 UID and reported side disagree");
+        const auto product = identity_probe::parse_hop_product(uid, true);
+        if (product.model != Model::kUnknown) {
+            if (product.model != result.model || product.side != reported) {
+                throw IdentityMismatchError("O6 HOP device UID disagrees with model or reported side");
             }
             result.product_code = uid;
-            result.serial_number = parts[2];
+            result.serial_number = product.serial;
         }
         result.device_uid = uid;
         result.firmware_version = app;

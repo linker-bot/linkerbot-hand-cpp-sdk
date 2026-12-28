@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <linkerbot/can/fake_transport.hpp>
+#include <linkerbot/hand/api/descriptions.hpp>
 #include <linkerbot/hand/capabilities.hpp>
 #include <linkerbot/hand/l20/l20.hpp>
 #include <linkerbot/hand/l20lite/l20lite.hpp>
@@ -26,13 +27,14 @@
 using namespace linkerbot::hand;
 
 namespace {
-    constexpr std::array<Model, 7> kModels = {Model::kL6,  Model::kO6,  Model::kL20Lite, Model::kL20,
-                                              Model::kL30, Model::kO30, Model::kA30};
+    constexpr std::array<Model, 8> kModels = {Model::kL6,  Model::kO6,  Model::kL20Lite, Model::kL20,
+                                              Model::kL30, Model::kO30, Model::kA30,     Model::kO6B};
 
     std::vector<std::string_view> expected_joint_names(Model model) {
         switch (model) {
         case Model::kL6:
         case Model::kO6:
+        case Model::kO6B:
             return {"thumb_flex", "thumb_abd", "index", "middle", "ring", "pinky"};
         case Model::kL20Lite:
             return {"thumb_flex", "thumb_roll", "index_flex", "middle_flex", "ring_flex",
@@ -64,11 +66,11 @@ namespace {
         REQUIRE(profile.validate());
         REQUIRE(profile.supports(DeviceOperation::kReadDeviceInfo));
         REQUIRE(profile.supports(DeviceOperation::kClearFaults) ==
-                (profile.model == Model::kL6 || profile.model == Model::kL20));
+                (profile.model == Model::kL6 || profile.model == Model::kL20 || profile.model == Model::kO30));
         REQUIRE(profile.supports(DeviceOperation::kEnable) == (profile.model == Model::kL30));
         REQUIRE(profile.supports(DeviceOperation::kDisable) == (profile.model == Model::kL30));
         REQUIRE(profile.supports(DeviceOperation::kSaveParameters) ==
-                (profile.model == Model::kL6 || profile.model == Model::kO6));
+                (profile.model == Model::kL6 || profile.model == Model::kO6 || profile.model == Model::kO30));
 
         const auto expected = expected_joint_names(profile.model);
         REQUIRE(profile.joints.size() == expected.size());
@@ -316,8 +318,9 @@ TEST_CASE("capabilities: range lookup supports shared and per-channel ranges", "
     REQUIRE(per_channel.range_for(0) == nullptr);
 }
 
-TEST_CASE("capabilities: registry returns complete immutable model profiles", "[capabilities]") {
+TEST_CASE("capabilities: registry returns complete immutable model profiles", "[comm][capabilities]") {
     for (const auto model : kModels) {
+        CAPTURE(model);
         const auto &unknown = declared_capabilities(model);
         const auto &unknown_again = declared_capabilities(model, HandSide::kUnknown);
         REQUIRE(&unknown == &unknown_again);
@@ -344,6 +347,17 @@ TEST_CASE("capabilities: registry rejects unknown enum values", "[capabilities]"
     // Fixed-underlying-type enum values are valid C++17, including unknown values and bit masks.
     // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
     REQUIRE_THROWS_AS(declared_capabilities(Model::kL6, static_cast<HandSide>(255)), std::invalid_argument);
+}
+
+TEST_CASE("capabilities: O6B HWK pads require a complete grid when fill is unset", "[comm][capabilities]") {
+    const auto layout = [](unsigned rows, unsigned points) {
+        return tactile_layout("O6B", "TSSP_HWK", rows, 4, 10, 4, false, {{"fn", points}, {"fns", 1}});
+    };
+    const auto pad = layout(10, 40);
+    REQUIRE(pad);
+    CHECK(*pad == std::vector<std::vector<int>>(10, std::vector<int>(4, 1)));
+    CHECK_FALSE(layout(10, 39));
+    CHECK_FALSE(layout(9, 36));
 }
 
 TEST_CASE("capabilities: L6 and O6 profiles reuse public joint metadata", "[capabilities]") {
@@ -391,8 +405,8 @@ TEST_CASE("capabilities: new operations remain model scoped", "[comm][capabiliti
         REQUIRE(profile.operations.acknowledged(DeviceOperation::kCalibrate) == (model == Model::kL30));
         REQUIRE(profile.supports(DeviceOperation::kSaveParametersConfirmed) ==
                 (model == Model::kL6 || model == Model::kO6));
-        REQUIRE(profile.supports(CommandSemantic::kTorqueLimits) == (model == Model::kA30));
-        REQUIRE(profile.supports(CommandSemantic::kMotionTimes) == (model == Model::kA30));
+        REQUIRE(profile.supports(CommandSemantic::kTorqueLimits) == (model == Model::kA30 || model == Model::kO6B));
+        REQUIRE(profile.supports(CommandSemantic::kMotionTimes) == (model == Model::kA30 || model == Model::kO6B));
     }
 }
 

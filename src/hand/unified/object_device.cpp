@@ -274,10 +274,13 @@ namespace linkerbot::hand::unified_detail {
             const bool fd = caps_.transport.kind == TransportKind::kCanFd;
             auto round = hand::detail::read_hop_sensors(
                 *core_, sensor_cache_, fd,
-                [&](uint8_t index) {
-                    if (v25()) {
+                [&, first = true](uint8_t index) mutable {
+                    // A six-axis finger owns its selector through the final
+                    // verification read. Yield only before the next selector.
+                    if (v25() || (six() && !first)) {
                         RuntimeAccess::stage_boundary(*core_);
                     }
+                    first = false;
                     return transfer(o6::hop::kMiSensorCommand, 0x6e, 1, false, deadline, {index});
                 },
                 [&](uint8_t mi, uint8_t si, size_t count) {

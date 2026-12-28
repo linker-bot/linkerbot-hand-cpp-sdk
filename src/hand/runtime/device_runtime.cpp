@@ -567,6 +567,7 @@ namespace linkerbot::hand::runtime {
         }
         std::weak_ptr<DeviceRuntime> owner;
         std::string identity;
+        bool unified_owner = false; // guarded by runtimes_mutex
         std::vector<transport::RouteKey> routes;
         size_t inbox_capacity = 512;
         std::shared_ptr<transport::RouteInbox> inbox;
@@ -1446,6 +1447,13 @@ namespace linkerbot::hand::runtime {
         }
         const auto key = std::make_pair(session.get(), identity);
         if (auto existing = runtimes[key].lock()) {
+            // A HandDevice construction scope owns its runtime, even when it
+            // borrows a raw Session. Never replace an active owner's publication
+            // callback or let a failed second open close the first device.
+            // Low-level managers outside this scope still share a runtime.
+            if (construction_device && existing->impl_->unified_owner) {
+                throw DeviceNotReadyError("hand endpoint already open in this session: " + identity);
+            }
             std::lock_guard<std::mutex> state(existing->impl_->mutex);
             existing->impl_->require_ready();
             const auto current_device = std::atomic_load(&existing->impl_->attached_device);
@@ -1458,6 +1466,11 @@ namespace linkerbot::hand::runtime {
                 throw ValidationError("device identity already has a different route/capacity binding");
             }
             if (existing->impl_->health.state == DeviceState::ready) {
+                // A low-level reader (e.g. O30 setpoints) can precede the
+                // first HandDevice owner on this Session.
+                if (construction_device) {
+                    existing->impl_->unified_owner = true;
+                }
                 return existing;
             }
             throw ClosedError("existing device runtime must be recovered or released");
@@ -1465,6 +1478,7 @@ namespace linkerbot::hand::runtime {
         auto p = std::make_unique<Impl>();
         p->session = std::move(session);
         p->identity = std::move(identity);
+        p->unified_owner = construction_device != nullptr;
         if (construction_device && *construction_device) {
             if ((*construction_device)->channel_session() != p->session) {
                 throw ValidationError("hand device endpoint belongs to a different session");

@@ -21,7 +21,8 @@ namespace linkerbot::hand::protocol::hop {
             uint8_t si, length;
             bool required = false;
         };
-        explicit IdentityReader(std::string model) : model_(std::move(model)) {}
+        IdentityReader() = default; // Discovery: resolve the model from the same identity exchange.
+        explicit IdentityReader(std::string model) : expected_(std::move(model)) {}
         Field request() const {
             if (done()) {
                 throw std::logic_error("HOP identity already complete");
@@ -36,11 +37,14 @@ namespace linkerbot::hand::protocol::hop {
         const auto &fields() const { return fields_; }
         const auto &wire() const { return wire_; }
         const auto &reported_side() const { return side_; }
-        const std::string &product_code() const { return fields_.at("product_model").second; }
+        Model model() const { return model_; }
+        const std::string &product_code() const {
+            return fields_.at(product_code_in_uid_ ? "device_uid" : "product_model").second;
+        }
 
         DeviceIdentity device_identity() const {
             DeviceIdentity identity;
-            identity.model = identity_probe::hop_model_from_product_code(model_);
+            identity.model = model_;
             if (side_) {
                 identity.side = *side_ == IdentitySide::kLeft ? HandSide::kLeft : HandSide::kRight;
                 identity.reported_side = identity.side;
@@ -78,7 +82,7 @@ namespace linkerbot::hand::protocol::hop {
                 // eight. Probe those bytes as an ASCII version, never as text.
                 const auto first = wire_.begin() + 0x71;
                 const auto end = std::find(first, first + 8, uint8_t{0});
-                compact_ = model_ == "O30" && compact_board_layout(std::string(first, end), version);
+                compact_ = model_ == Model::kO30 && compact_board_layout(std::string(first, end), version);
                 if (compact_) {
                     save({"interface_board_version", 0x69, 8});
                     save({"adapter_board_version", 0x71, 8});
@@ -113,21 +117,48 @@ namespace linkerbot::hand::protocol::hop {
             return value;
         }
 
+        void accept_product(std::string_view value, bool uid) {
+            identity_probe::HopProduct product;
+            try {
+                product = identity_probe::parse_hop_product(value, uid);
+            } catch (const IdentityProtocolError &error) {
+                throw std::invalid_argument(error.what());
+            }
+            if (!uid) {
+                if (product.model == Model::kUnknown) {
+                    if (expected_) {
+                        throw IdentityMismatchError("expected " + *expected_ + " product model, got '" +
+                                                    std::string(value) + "'");
+                    }
+                    throw IdentityMismatchError("HOP product response has no supported model");
+                }
+                model_ = product.model;
+            } else if (product.model != Model::kUnknown) {
+                // Only O6B may use a different (shared O6) short identifier.
+                if (product.model != model_ && !(model_ == Model::kO6 && product.model == Model::kO6B)) {
+                    throw IdentityMismatchError("HOP product model and device UID models disagree");
+                }
+                model_ = product.model;
+                product_code_in_uid_ = model_ == Model::kO6B;
+            }
+            if (expected_ && *expected_ != model_spelling(model_) &&
+                !(!uid && *expected_ == "O6B" && model_ == Model::kO6)) {
+                throw IdentityMismatchError("expected " + *expected_ + " but HOP identity is " +
+                                            model_spelling(model_));
+            }
+            if (product.side) {
+                if (side_ && product.side != side_) {
+                    throw IdentityMismatchError("HOP product model and device UID sides disagree");
+                }
+                side_ = product.side;
+            }
+        }
+
         void save(const Field &field) {
             const std::string key = field.name;
             const auto value = text(field);
-            if (key == "product_model") {
-                const auto detected = identity_probe::hop_model_from_product_code(value);
-                if (detected == Model::kUnknown || model_spelling(detected) != model_) {
-                    throw IdentityMismatchError("expected " + model_ + " product model, got '" + value + "'");
-                }
-                const auto parts = identity_detail::split_product(value);
-                if (parts.size() >= 4) {
-                    const auto label = identity_detail::upper(parts[3]);
-                    if (label == "L" || label == "R") {
-                        side_ = identity_detail::parse_side(label);
-                    }
-                }
+            if (key == "product_model" || key == "device_uid") {
+                accept_product(value, key == "device_uid");
             } else if (key == "protocol_name" && identity_detail::upper(value) != "HOP") {
                 throw UnsupportedOperationError("HOP protocol '" + value + "' is unsupported");
             } else if (key == "reported_side" && !value.empty()) {
@@ -141,6 +172,9 @@ namespace linkerbot::hand::protocol::hop {
                     throw IdentityMismatchError("HOP product model and reported side disagree");
                 }
                 side_ = reported;
+            }
+            if (key == "reported_side" && model_ == Model::kO6B && !side_) {
+                throw std::invalid_argument("O6B HOP identity does not report a valid side");
             }
             const auto start = wire_.begin() + field.si;
             fields_[key] = {Bytes(start, start + field.length), value};
@@ -169,7 +203,9 @@ namespace linkerbot::hand::protocol::hop {
                                                           {"supported_interfaces", 0xd1, 32, false},
                                                           {"reported_side", 0xf1, 8, false}}};
 
-        const std::string model_;
+        std::optional<std::string> expected_;
+        Model model_ = Model::kUnknown;
+        bool product_code_in_uid_ = false;
         bool compact_ = false;
         size_t index_ = 0;
         Bytes wire_ = Bytes(249);

@@ -16,6 +16,7 @@ namespace linkerbot::hand::unified_detail {
         case Model::kL6:
             return 11000us;
         case Model::kO6:
+        case Model::kO6B:
             return 2400us;
         case Model::kL20Lite:
         case Model::kL20:
@@ -23,7 +24,7 @@ namespace linkerbot::hand::unified_detail {
         case Model::kO30:
             return 3000us;
         default:
-            return 0us; // No yielding contract (including L30 and L6 HOP).
+            return 0us; // No yielding contract (including L30).
         }
     }
 

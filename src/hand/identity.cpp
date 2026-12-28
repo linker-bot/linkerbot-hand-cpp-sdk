@@ -46,6 +46,24 @@ namespace linkerbot::hand {
             }
         }
 
+        std::vector<std::string> split_hop_product(std::string_view value) {
+            auto parts = split_product(value);
+            // "LHO6B 01.4-00P6-R-B-3-A" separates the model and version with a space.
+            const std::string_view head = parts.front();
+            const auto end = head.find_first_of(kWhitespace);
+            if (end == std::string_view::npos) {
+                return parts;
+            }
+            const auto model = upper(std::string(head.substr(0, end)));
+            if (model != "LHO6B" && model != "O6B") {
+                return parts;
+            }
+            const std::string version(head.substr(head.find_first_not_of(kWhitespace, end)));
+            parts.front().resize(end);
+            parts.insert(parts.begin() + 1, version);
+            return parts;
+        }
+
         std::optional<IdentitySide> parse_side(std::string_view value) {
             const auto side = upper(trim(value));
             if (side.empty()) {

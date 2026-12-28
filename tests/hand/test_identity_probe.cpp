@@ -38,9 +38,13 @@ TEST_CASE("classic discovery product probe is identity-only", "[identity][probe]
     REQUIRE(plan.command_family.empty());
 }
 
-TEST_CASE("Factory prefixes select the correct protocol family", "[identity][probe]") {
+TEST_CASE("Factory prefixes select the correct protocol family", "[comm][identity][probe]") {
     REQUIRE(identity_probe::hop_model_from_product_code("o30i-2") == Model::kO30);
     REQUIRE(identity_probe::hop_model_from_product_code("A30") == Model::kA30);
     REQUIRE(identity_probe::classic_model_from_product_code("A30") == Model::kUnknown);
     REQUIRE(identity_probe::hop_model_from_product_code("L25") == Model::kUnknown);
+    REQUIRE(identity_probe::hop_model_from_product_code("LHO6B 01.4-00P6-R-B-3-A") == Model::kO6B);
+    REQUIRE(identity_probe::hop_model_from_product_code("A9 LHO6B 01.4-00P6-R-B-3-A") == Model::kUnknown);
+    REQUIRE(identity_probe::hop_model_from_product_code("OTHER LHO6B 01.4-00P6-R-B-3-A") == Model::kUnknown);
+    REQUIRE(identity_probe::hop_model_from_product_code("A9 LHO6BX 01.4-00P6-R-B-3-A") == Model::kUnknown);
 }
