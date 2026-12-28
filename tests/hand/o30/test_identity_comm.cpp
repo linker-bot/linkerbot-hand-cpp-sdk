@@ -11,6 +11,19 @@ TEST_CASE("comm: O30 optional identity verification", "[comm][o30][identity]") {
     bool mismatch = false;
     bool malformed = false;
     SECTION("alias accepted") {}
+    SECTION("factory UID supplies the missing side for a suffixed model") {
+        model = "O30i_V2";
+        side = "";
+        h.hop->put_ascii(0x41, 0x39, 32, "O30 01.4-001-L-B-3-A");
+    }
+    SECTION("factory UID conflicts with the reported side") {
+        h.hop->put_ascii(0x41, 0x39, 32, "O30-01.4-001-R-B-3-A");
+        mismatch = true;
+    }
+    SECTION("factory UID conflicts with the model") {
+        h.hop->put_ascii(0x41, 0x39, 32, "LHA30-01.4-001-L-B-3-A");
+        mismatch = true;
+    }
     SECTION("wrong model") {
         model = "O6";
         mismatch = true;

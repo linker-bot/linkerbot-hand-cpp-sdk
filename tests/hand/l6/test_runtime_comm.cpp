@@ -437,46 +437,44 @@ TEST_CASE("comm: L6 destructor cancels polling without deadlock", "[comm][l6][ru
 
 // 单指 12 行事务完成前，角度查询不能插入同一设备的发送窗口。
 TEST_CASE("comm: L6 serializes angle traffic with one tactile finger transaction", "[comm][l6][runtime]") {
+    using namespace std::chrono_literals;
     auto transport = std::make_unique<FakeTransport>();
     auto *raw = transport.get();
-    std::atomic<bool> tactile_pending{false};
-    std::atomic<bool> angle_overlapped{false};
-    std::thread delayed_reply;
+    std::promise<void> tactile_requested, angle_started;
+    std::promise<std::chrono::steady_clock::time_point> angle_sent;
     raw->on_request(kLeftId, [&](const Message &request) {
         if (request.dlc == 2 && request.data[0] == 0xB1) {
-            tactile_pending.store(true);
-            delayed_reply = std::thread([&] {
-                std::this_thread::sleep_for(std::chrono::milliseconds{20});
-                for (const auto &frame : tactile_frames(0xB1, 0x31)) {
-                    raw->inject(frame);
-                }
-                tactile_pending.store(false);
-            });
-            return std::vector<Message>{};
+            auto frames = tactile_frames(0xB1, 0x31);
+            frames.pop_back();
+            tactile_requested.set_value();
+            return frames;
         }
         if (request.dlc == 1 && request.data[0] == 0x01) {
-            if (tactile_pending.load()) {
-                angle_overlapped.store(true);
-            }
+            angle_sent.set_value(std::chrono::steady_clock::now());
             return std::vector<Message>{angle_reply(0x42)};
         }
         return std::vector<Message>{};
     });
     L6 hand(Side::kLeft, std::move(transport), "can0", test_util::unique_mapping_path());
 
-    std::thread tactile(
-        [&] { (void)hand.force_sensor.get_finger("thumb").get_blocking(std::chrono::milliseconds{100}); });
-    while (!tactile_pending.load()) {
-        std::this_thread::yield();
-    }
-    const auto angle = hand.angle.get_blocking(std::chrono::milliseconds{100});
-    tactile.join();
-    if (delayed_reply.joinable()) {
-        delayed_reply.join();
-    }
-
-    REQUIRE_FALSE(angle_overlapped.load());
-    REQUIRE(angle.origin == SampleOrigin::Query);
+    auto tactile =
+        std::async(std::launch::async, [&] { return hand.force_sensor.get_finger("thumb").get_blocking(1s); });
+    REQUIRE(tactile_requested.get_future().wait_for(500ms) == std::future_status::ready);
+    auto angle = std::async(std::launch::async, [&] {
+        angle_started.set_value();
+        return hand.angle.get_blocking(1s);
+    });
+    REQUIRE(angle_started.get_future().wait_for(500ms) == std::future_status::ready);
+    auto sent = angle_sent.get_future();
+    REQUIRE(sent.wait_for(20ms) == std::future_status::timeout);
+    // The final row can wake both workers before inject() returns.
+    raw->inject(tactile_frame({0xB1, 11, 0x32}));
+    const auto sample = tactile.get();
+    REQUIRE(sample.values[11][0] == 0x32);
+    REQUIRE(angle.get().origin == SampleOrigin::Query);
+    REQUIRE(sent.wait_for(0ms) == std::future_status::ready);
+    REQUIRE(sent.get() >= sample.timestamp);
+    REQUIRE(count_opcode(raw->sent(), 0x01, 1) == 1);
 }
 
 // 活跃触觉事务遇到非法 DLC 时应立即失败，而不是等到请求超时。
@@ -561,9 +559,8 @@ TEST_CASE("comm: L6 stop_polling cancels all manager waiters", "[comm][l6][runti
     plan.torque_period = std::chrono::microseconds{10'000};
     plan.request_timeout = std::chrono::seconds{2};
     hand.start_polling(plan);
-    while (count_opcode(raw->sent(), 0x03, 1) == 0) {
-        std::this_thread::yield();
-    }
+    wait_for_stats([&] { return count_opcode(raw->sent(), 0x03, 1) != 0; });
+    REQUIRE(count_opcode(raw->sent(), 0x03, 1) != 0);
     const auto started = std::chrono::steady_clock::now();
     hand.stop_polling();
     const auto elapsed = std::chrono::steady_clock::now() - started;
@@ -576,24 +573,23 @@ TEST_CASE("comm: L6 stop_polling cancels all manager waiters", "[comm][l6][runti
 TEST_CASE("comm: DataRelay timeout and delivery are atomically arbitrated", "[comm][l6][runtime]") {
     for (int iteration = 0; iteration < 50; ++iteration) {
         linkerbot::internal::DataRelay<int> relay;
-        std::atomic<bool> request_sent{false};
+        std::promise<void> request_sent;
         std::atomic<bool> returned{false};
         std::atomic<bool> timed_out{false};
         std::thread requester([&] {
             try {
-                const auto value = relay.request([&] { request_sent.store(true); }, 0.002F);
+                const auto value = relay.request([&] { request_sent.set_value(); }, 0.002F);
                 returned.store(value == 42);
             } catch (const std::runtime_error &) {
                 timed_out.store(true);
             }
         });
-        while (!request_sent.load()) {
-            std::this_thread::yield();
-        }
+        const auto sent = request_sent.get_future().wait_for(std::chrono::milliseconds{500});
         std::this_thread::sleep_for(std::chrono::milliseconds{2});
         const bool accepted = relay.push_if_waiting(42);
         requester.join();
 
+        REQUIRE(sent == std::future_status::ready);
         REQUIRE(returned.load() != timed_out.load());
         REQUIRE(accepted == returned.load());
         REQUIRE(relay.snapshot().has_value() == accepted);

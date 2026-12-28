@@ -13,7 +13,15 @@ can safely create a `HandDevice`.
 
 The default entry point combines backends in table order, sharing one `total_timeout`. Failure of an individual backend, channel,
 or adapter does not discard candidates already found by other backends.
-The optional L6 HOP CAN FD protocol is not currently included in automatic discovery; explicitly configure its connection as described in [Optional protocol](../guides/usage.md#optional-l6-can-fd-protocol).
+
+## HOP identity
+
+L6, O6, O6B, O30 and A30 share CAN and CAN FD discovery. The automatic scan queries `0x7FF` first. Only if no HOP response arrives does it try `0x027 → 0x028 → 0x001 → 0x002` in order. The address does not establish the hand side.
+
+- The model token at `MI 0x41 / SI 0x00` is case insensitive and may end at a dash, underscore or space. Both `A30_Ind.` and `A30-V2` select A30; `A300` and `A30Pro` do not. Incompatible variants need separate registration.
+- A complete factory code at `SI 0x39` can establish side. Only O6 may be refined to O6B by this field, e.g. `LHO6B 01.4-00P6-R-B-3-A`. The `41 39 20` frame header is not part of the code. Conflicting model or side evidence prevents opening.
+- `raw_identity` retains the original record. The placeholder UID `NONE` is not a serial number. The interface board version may be blank; the protocol name, protocol version, UID field and application version still require nonempty values. Without a unique ID, address and model alone cannot distinguish identical hands. Rediscover after a placeholder UID is assigned a real value.
+- If the only problem is `missing_side`, confirm the physical side and use e.g. `report.require_one(true).create_hand_device(HandRuntimeConfig{}, HandSide::kRight)`. O6B still requires device evidence for its side.
 
 ## Selecting backends, channels, and custom sources
 

@@ -221,10 +221,11 @@ namespace linkerbot::hand {
 
         void add_partial(std::vector<DiscoveryCandidate> &candidates, const DiscoveryChannel &channel,
                          TransportKind wire_protocol, DiscoveryAddress address, DeviceIdentity identity,
-                         const SocketCANDiscoverySource::TransportFactory &factory, DiscoveryProblem problem) {
+                         const SocketCANDiscoverySource::TransportFactory &factory, DiscoveryProblem problem,
+                         bool hop_brs = false) {
             candidates.emplace_back(channel, wire_protocol, std::move(address), DiscoveryStatus::kPartial,
                                     std::move(identity), transport_spec(channel, wire_protocol, factory), std::nullopt,
-                                    std::vector<DiscoveryProblem>{std::move(problem)});
+                                    std::vector<DiscoveryProblem>{std::move(problem)}, hop_brs);
         }
 
         void add_verified(std::vector<DiscoveryCandidate> &candidates, const DiscoveryChannel &channel,
@@ -557,7 +558,8 @@ namespace linkerbot::hand {
                        const SocketCANDiscoverySource::TransportFactory &factory,
                        std::vector<DiscoveryCandidate> &candidates,
                        const std::shared_ptr<transport::DeviceSession> &device = {},
-                       const std::optional<std::vector<uint32_t>> &hop_ids = {}, bool brs = false) {
+                       const std::optional<std::vector<uint32_t>> &hop_ids = {}, bool hop_brs = false) {
+            const bool brs = wire == TransportKind::kCanFd && (hop_brs || config.hop_brs);
             hop::discover(
                 wire == TransportKind::kCanFd, brs,
                 hop_ids ? *hop_ids : hop::discovery_id_override(config.o30_request_ids),
@@ -578,15 +580,15 @@ namespace linkerbot::hand {
                     identity.timestamp = Clock::now();
                     if (!result.problem_code.empty()) {
                         add_partial(candidates, channel, wire, address, std::move(identity), factory,
-                                    {std::move(result.problem_code), std::move(result.problem_message)});
+                                    {std::move(result.problem_code), std::move(result.problem_message)}, brs);
                         return;
                     }
-                    DiscoveryCandidate candidate(channel, wire, address, DiscoveryStatus::kVerified, identity,
-                                                 transport_spec(channel, wire, factory),
-                                                 declared_capabilities(identity.model, identity.side));
-                    auto capabilities = declared_capabilities(candidate.make_config());
+                    auto endpoint = endpoint_config(model_spelling(identity.model), identity.side, "hop",
+                                                    channel.name(), wire, result.request_id);
+                    endpoint.hop_brs = brs;
                     candidates.emplace_back(channel, wire, address, DiscoveryStatus::kVerified, std::move(identity),
-                                            candidate.transport(), std::move(capabilities));
+                                            transport_spec(channel, wire, factory), declared_capabilities(endpoint),
+                                            std::vector<DiscoveryProblem>{}, brs);
                 });
         }
 
@@ -818,7 +820,7 @@ namespace linkerbot::hand {
         // A verified legacy endpoint does not rule out a HOP peer on the
         // same classic wire. Both identity probes are read-only.
         if (Clock::now() < deadline) {
-            probe_hop(session, channel, wire, config, deadline, factory, found, device, hop_ids, fd && hop_brs);
+            probe_hop(session, channel, wire, config, deadline, factory, found, device, hop_ids, hop_brs);
         }
         if (fd && !verified() && (channel.provider() != "socketcan" || found.empty()) && Clock::now() < deadline &&
             matches(Model::kL30)) {

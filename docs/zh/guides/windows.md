@@ -14,12 +14,12 @@
 
 ## 构建 SDK
 
-将 Hand 和 Transport 2.0.0 源码放在同一级目录。以下克隆命令要求两个公开仓库均已提供相应标签；
+将 Hand 和 Transport 2.1.0 源码放在同一级目录。以下克隆命令要求两个公开仓库均已提供相应标签；
 若已取得配套源码，请直接从 `Set-Location linkerbot-hand-cpp` 开始：
 
 ```powershell
-git clone --branch 2.0.0 https://github.com/linker-bot/linkerbot-transport-cpp.git
-git clone --branch 2.0.0 https://github.com/linker-bot/linkerbot-hand-cpp-sdk.git linkerbot-hand-cpp
+git clone --branch v2.1.0 https://github.com/linker-bot/linkerbot-transport-cpp.git
+git clone --branch v2.1.0 https://github.com/linker-bot/linkerbot-hand-cpp-sdk.git linkerbot-hand-cpp
 Set-Location linkerbot-hand-cpp
 
 cmake -S . -B build-windows -G 'Visual Studio 17 2022' -A x64 `
@@ -120,7 +120,7 @@ int main() try {
 ```cmake
 cmake_minimum_required(VERSION 3.16)
 project(hand_demo LANGUAGES CXX)
-find_package(linkerbot-hand-cpp 2.0 CONFIG REQUIRED)
+find_package(linkerbot-hand-cpp 2.1 CONFIG REQUIRED)
 add_executable(hand_demo main.cpp)
 target_compile_features(hand_demo PRIVATE cxx_std_17)
 target_link_libraries(hand_demo PRIVATE linkerbot::cpp-sdk)

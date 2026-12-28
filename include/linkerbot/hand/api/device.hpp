@@ -29,14 +29,15 @@ namespace linkerbot::transport {
 }
 
 namespace linkerbot::hand {
-    class DiscoveryCandidate;
-
     class HandDevice {
     public:
         using TransportFactory = std::function<std::unique_ptr<can::CANTransport>()>;
 
         explicit HandDevice(HandDeviceConfig config);
         HandDevice(HandDeviceConfig config, TransportFactory transport_factory);
+        // Recreate a closed endpoint while retaining its verified identity.
+        // Pass an empty factory for a built-in RS485 connection.
+        HandDevice(HandDeviceConfig config, TransportFactory transport_factory, DeviceIdentity expected_identity);
         HandDevice(HandDeviceConfig config, std::shared_ptr<transport::Session> shared_session);
         // Borrow one logical endpoint from the same TransportRuntime as other
         // attached devices. The caller owns its channel lease.
@@ -61,6 +62,8 @@ namespace linkerbot::hand {
         // and remains non-Ready while retained resources finish cleanup.
         // Runtime callbacks must schedule close on an external thread instead.
         void close();
+        // Share a caller's shutdown deadline with external lifecycle admission.
+        void close_until(std::chrono::steady_clock::time_point deadline);
         // Local facade lifecycle only. Use get_health().connected() for the
         // current device connection state.
         [[nodiscard]] bool is_open() const noexcept;
@@ -95,7 +98,11 @@ namespace linkerbot::hand {
         // this facade so the caller can reopen with its new address or settings.
         void write_can_configuration(uint8_t si, const std::vector<uint8_t> &payload,
                                      std::chrono::milliseconds timeout);
-        // Writes MI 0x35 SI 0x06 at most once, then optionally saves MI 0x35 SI 0x1E once.
+        // Keep a read/validate/write sequence on the verified connection it started on.
+        void write_can_configuration(uint8_t si, const std::vector<uint8_t> &payload, std::chrono::milliseconds timeout,
+                                     std::optional<uint64_t> expected_generation);
+        // Stop polling first. Write MI 0x35 SI 0x06 at most once, then optionally save SI 0x1E.
+        // A changed or unconfirmed wire format closes the old facade.
         [[nodiscard]] HopCanModeSwitchResult
         set_can_interface_mode(HopCanInterfaceMode mode, bool save_to_flash = false,
                                std::chrono::milliseconds timeout = std::chrono::milliseconds{500});
@@ -110,6 +117,9 @@ namespace linkerbot::hand {
         // A cheap metadata cache key for consumers using automatic recovery.
         // Zero means no currently verified connection.
         [[nodiscard]] uint64_t verified_generation() const;
+        // Pin a validated input to the session captured before collecting it.
+        [[nodiscard]] CommandHandle submit_if_current(uint64_t generation, CommandSemantic semantic,
+                                                      const std::vector<double> &values, bool force_angles = false);
 
         // Device operations throw DeviceNotReadyError until open() completes
         // identity and baseline initialization. Known unsupported operations
@@ -174,6 +184,7 @@ namespace linkerbot::hand {
         // Other legacy operation methods retain their synchronous behavior.
         [[nodiscard]] CommandHandle
         submit_operation(DeviceOperation operation, std::chrono::milliseconds timeout = std::chrono::milliseconds{100});
+        [[nodiscard]] CommandHandle submit_operation_if_current(uint64_t generation, DeviceOperation operation);
         [[nodiscard]] CommandHandle clear_faults();
         // O30: clear faults on verified HOP 0.0.4, then send one angle target.
         [[nodiscard]] CommandHandle force_set_angles(const std::vector<int32_t> &values);
@@ -230,6 +241,9 @@ namespace linkerbot::hand {
         // cleared. Its generation counts successful opens/recoveries locally,
         // independently of the retained get_snapshot() native generation policy.
         [[nodiscard]] HandSnapshot get_cached_snapshot() const;
+        // Skip copying unchanged cache data; generation and revision refer to get_cached_snapshot().
+        [[nodiscard]] std::optional<HandSnapshot> cached_snapshot_if_changed(uint64_t generation,
+                                                                             uint64_t revision) const;
         // Waits for a cached snapshot revision. This method never performs
         // device I/O; timeout returns the latest snapshot, even if unchanged.
         [[nodiscard]] HandSnapshot wait_for_snapshot(const HandSnapshot &previous,
@@ -267,10 +281,9 @@ namespace linkerbot::hand {
         void stop_stream();
 
     private:
-        friend class DiscoveryCandidate;
-
-        HandDevice(HandDeviceConfig config, TransportFactory transport_factory, DeviceIdentity expected_identity);
-
+        template <class Apply>
+        void configure_can(const char *operation, std::chrono::milliseconds timeout, Apply apply,
+                           std::optional<uint64_t> expected_generation = {});
         class Impl;
         std::shared_ptr<Impl> impl_;
     };

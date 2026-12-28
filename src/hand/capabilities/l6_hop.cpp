@@ -112,10 +112,15 @@ namespace linkerbot::hand {
                 }
             }
             result.operations.read_device_info = true;
-            result.operations.save_parameters = true;
-            result.operations.read_can_configuration = true;
-            result.operations.write_can_configuration = true;
-            result.operations.acknowledged_operations = {DeviceOperation::kSaveParameters};
+            // O6B shares the data objects. Persistent communication settings
+            // and flash save are not part of its verified protocol contract.
+            const bool configuration = config.model != Model::kO6B;
+            result.operations.save_parameters = configuration;
+            result.operations.read_can_configuration = configuration;
+            result.operations.write_can_configuration = configuration;
+            if (configuration) {
+                result.operations.acknowledged_operations = {DeviceOperation::kSaveParameters};
+            }
             return result;
         }
     } // namespace

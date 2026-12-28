@@ -22,11 +22,19 @@ namespace linkerbot::hand::unified_detail {
     } // namespace
 
     bool physical_identity_changed(const DeviceIdentity &expected, const DeviceIdentity &current) {
-        return known_identity_field_changed(expected.product_code, current.product_code) ||
-               known_identity_field_changed(expected.serial_number, current.serial_number) ||
-               known_identity_field_changed(expected.device_uid, current.device_uid) ||
+        // Discovery exposes the full UID as serial, while native L6/O6
+        // managers expose its factory segment. Compare the source fields
+        // below when available, not two projections of the same record.
+        const bool full_hop = expected.hop_fields.count("product_model") && expected.hop_fields.count("device_uid");
+        if (!full_hop && (known_identity_field_changed(expected.product_code, current.product_code) ||
+                          known_identity_field_changed(expected.serial_number, current.serial_number))) {
+            return true;
+        }
+        return known_identity_field_changed(expected.device_uid, current.device_uid) ||
                std::any_of(expected.hop_fields.begin(), expected.hop_fields.end(), [&](const auto &entry) {
-                   if (entry.second.second.empty()) {
+                   // A read UID with a placeholder is still evidence: changing
+                   // from that placeholder to an assigned UID requires a new pin.
+                   if (entry.second.second.empty() && entry.first != "device_uid") {
                        return false;
                    }
                    const auto field = current.hop_fields.find(entry.first);

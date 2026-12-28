@@ -160,12 +160,12 @@ class ReleaseMatrixTests(unittest.TestCase):
                 identity(info)
 
     def test_hand_and_transport_versions_are_independent_but_compatible(self):
-        compatible_versions('2.0.0', '2.0.0')
-        compatible_versions('2.0.0', '2.0.1')
-        compatible_versions('2.0.1', '2.0.0')
-        for comm in ['0.3.4', '1.9.9', '2.1.0', '3.0.0']:
+        compatible_versions('2.1.0', '2.1.0')
+        compatible_versions('2.1.0', '2.1.1')
+        compatible_versions('2.1.1', '2.1.0')
+        for comm in ['0.3.4', '1.9.9', '2.0.1', '2.2.0', '3.0.0']:
             with self.assertRaisesRegex(ValueError, 'same minor'):
-                compatible_versions('2.0.0', comm)
+                compatible_versions('2.1.0', comm)
         with self.assertRaises(ValueError):
             compatible_versions('0.3.13', '0.3.4')
 

@@ -13,7 +13,7 @@
 父项目已经提供 `linkerbot::comm` 时，复用父项目的目标，并检查版本。
 显式设置旧参数 `LINKERBOT_COMM_SOURCE_DIR=` 仍可在 AUTO 下通过 `CMAKE_PREFIX_PATH`
 使用安装包。配置日志会显示实际选择的依赖；切换依赖时使用独立构建目录，避免旧 CMake 缓存。
-Hand 2.0.0 的源码、预构建及安装消费者均要求 Transport 2.0.x，最低版本为 2.0.0。
+Hand 2.1.0 的源码、预构建及安装消费者均要求 Transport 2.1.x，最低版本为 2.1.0。
 使用配套源码，在测试报告中记录实际提交和构建配置。
 
 ### 从源码构建
@@ -35,7 +35,7 @@ Preset 需要 CMake 3.21+；使用 CMake 3.16+ 时可用
 Ubuntu 24.04 x86_64 为例，在下载目录执行：
 
 ```bash
-archive=linkerbot-transport-2.0.0-Linux-x86_64-ubuntu24.04-GNU13.3.0-libstdcxx-abi1-Release.tar.gz
+archive=linkerbot-transport-2.1.0-Linux-x86_64-ubuntu24.04-GNU13.3.0-libstdcxx-abi1-Release.tar.gz
 sha256sum --check "$archive.sha256"
 mkdir -p comm-sdk
 tar -xzf "$archive" -C comm-sdk --strip-components=1

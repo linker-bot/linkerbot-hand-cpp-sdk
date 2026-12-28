@@ -4,8 +4,10 @@
 
 The reference source is `linkerbot-hand-python-sdk` commit
 `3a63e723b9a0046e9a60a58339b9f064ef5b70fd` (source version 2.0.0).
-This document records native SDK preparation for a future Python migration.
-A Python binding and hand/arm integration remain outside this change.
+The versioned sections below record earlier migration stages. For the current
+shared C++/Python scheduler, identity checks on reopen and RS485 timeout rules,
+see the [usage guide](usage.md). The default `kAuto` policy now resolves to
+`kPython`; references to explicit opt-in below apply to the named older releases.
 The 0.3.12 scheduling update has limited hardware evidence documented in the
 [release notes](../../../RELEASE_NOTES.md#0312); earlier batches retain their original validation scope.
 

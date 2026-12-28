@@ -107,21 +107,15 @@ namespace linkerbot::hand::protocol::hop {
                 result.problem_message = "HOP broadcast responded but directed product query timed out";
                 return result;
             }
-            const auto end = std::find(product.payload.begin(), product.payload.end(), uint8_t{0});
-            result.model = identity_probe::hop_model_from_product_code(std::string(product.payload.begin(), end));
-            if (result.model == Model::kUnknown) {
-                result.problem_code = "unsupported_product";
-                result.problem_message = "HOP product response has no supported model";
-                return result;
-            }
-
-            IdentityReader reader(model_spelling(result.model));
+            IdentityReader reader;
             const auto offer = [&](const Bytes &data) {
                 try {
                     reader.offer(data);
+                    // Retain a resolved UID even if a subsequent field times out.
+                    result.model = reader.model();
                     return true;
                 } catch (const IdentityMismatchError &error) {
-                    result.problem_code = "identity_mismatch";
+                    result.problem_code = result.model == Model::kUnknown ? "unsupported_product" : "identity_mismatch";
                     result.problem_message = error.what();
                 } catch (const UnsupportedOperationError &error) {
                     result.problem_code = "unsupported_firmware";

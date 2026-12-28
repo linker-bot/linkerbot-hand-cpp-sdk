@@ -57,9 +57,12 @@ Windows 使用[适配器 factory](../connections/windows-adapters.md#3-在-c-程
 先调用 `open()`，SDK 完成身份和基础状态检查后才进入可操作状态。
 不同型号的功能和数值范围由 `get_capabilities()` 查询；不支持的操作会抛出 `UnsupportedOperationError`。
 
+同一个 `HandDevice` 在 `close()` 或重开失败后仍保留已核验的身份。
+若同一地址的设备回报不同的身份字段，`open()` 会抛出 `IdentityMismatchError`。需要换手时，请新建对象。
+
 | 用途 | 常用入口 |
 | --- | --- |
-| 身份、能力 | `get_device_info()`、`get_identity()`、`get_capabilities()` |
+| 身份、能力 | `refresh_device_info()`（主动查询）、`get_identity()`（缓存）、`get_capabilities()` |
 | 主动查询 | `get_angles()`、`get_currents()`、`get_temperatures()`、`get_faults()`、`get_force()` |
 | 角度控制 | `set_angles()` 使用协议原始整数；`set_percent_angles()` 使用 `0..100` |
 | 缓存、状态 | `get_snapshot()`、`get_health()` |
@@ -71,6 +74,41 @@ Windows 使用[适配器 factory](../connections/windows-adapters.md#3-在-c-程
 触觉字段由能力表声明，缺失值使用 `std::nullopt`，不能用零补齐。
 所有型号的 `fns` 都来自设备回传，SDK 不会从 `fn` 点阵计算。
 `get_normal_force_resultant()` 要求设备回传每个指尖的一个 `fns` 值。
+
+与 Python 的 `get_device_info(timeout=...)` 对应的主动查询是 `refresh_device_info(timeout)`。
+超时预算包含等待设备执行权和 RS485 总线的时间。替换轮询计划后，通道统计重新计数；
+旧计划的迟到回复或失败不会增加新计划的读取、反馈或超时次数。
+
+### 并发调用与 HOP 参数修改
+
+一次普通向量调用使用 `set_angles()` 等现有方法。如果采集目标的过程中可能重连，先保存
+`hand.verified_generation()`，采集后在**同一个对象**上调用
+`hand.submit_if_current(generation, CommandSemantic::kAngles, values)`，其中
+`values` 是 `std::vector<double>` 原始值。未就绪或代次变化时拒绝入队，请重新读取设备状态后再决定目标。
+保存参数、清故障、使能、失能和校准也可以绑定同一代次。例如在核对配置前获取代次，
+再用 `hand.submit_operation_if_current(generation, DeviceOperation::kSaveParameters)` 保存，防止重连后误存新参数。
+`recover_for(timeout)` 只有在本次已启动或加入共享恢复任务时，才会在等待超时后提示后台继续恢复。
+普通关闭使用 `close()`。上层已经开始计时的场合，可调用 `close_until(deadline)` 并传入
+`std::chrono::steady_clock` 的绝对截止点；等待超时后仍由原对象负责重试清理。
+
+使用 `get_cached_snapshot()` 的代次与序号调用
+`cached_snapshot_if_changed(connection_generation, snapshot_sequence)`；
+返回 `std::nullopt` 表示可继续使用上一份快照。原生和 Python 策略都直接检查发布修订，
+不为未变化的缓存重新构造全部样本；较晚返回的旧读取也不会覆盖更新的缓存。
+关闭有效连接都会发布一次失效快照；再次传入该修订会返回 `std::nullopt`。
+采样年龄等时效指标仍应读取 `get_health()`。
+
+`get_angles(timeout)`、`get_force(timeout)`、`get_can_configuration(timeout)` 等主动读取
+共用一次调用的超时预算，等待独占配置操作的时间也算在内。等到超时仍未获得执行权时，
+本次读取不会发帧。
+
+在支持写配置的 HOP 设备上先调用 `stop_polling()`，再按以下规则操作：
+
+- `write_can_configuration()` 的写入时限包含等待生命周期锁和在途 I/O；尚未获得执行权就超时时，不下发写帧，旧连接仍可用。写出后关闭旧连接。
+- 若写入依赖预读结果，在读取前保存 `hand.verified_generation()`，再调用 `hand.write_can_configuration(si, payload, timeout, generation)`。代次不符时拒绝写入，不影响新连接。原有三参数形式仍用于当前连接。
+- `set_can_interface_mode()` 最多写一次模式，再核对实际响应帧格式。若 `active_format_changed` 为真或写后无法确认，旧连接会关闭；按设备实际格式重连并核实身份，切勿因未收到 ACK 重写。
+- 预读、模式写入、可选保存和读回共享一次超时预算。仅预读失败时不关闭连接；因写入而关闭时，清理另受 `shutdown_timeout` 约束。原生和默认策略共用同一套 HOP 配置事务。
+- 若固件重启后才切换，`active_format_changed` 为假，当前连接继续使用原格式。重启后按新格式连接。此处的可选保存步骤只在显式传入 `save_to_flash=true` 时执行。
 
 ### 型号差异
 
@@ -98,7 +136,11 @@ Windows 使用[适配器 factory](../connections/windows-adapters.md#3-在-c-程
 | `kSuperseded`、`kCancelled`、`kFailed` | 不能当作成功 |
 
 角度、速度和电流上限会替换同类尚未发送的目标，其他 setter 使用有界 FIFO。
-`command_timeout` 覆盖接纳后的排队、发送与 ACK；`wait_for()` 的等待时长是另一份预算。
+默认 `kAuto` 使用与 Python 共用的调度策略（`kPython`）。`command_rate_hz` 限制命令批次的启动频率，
+触觉采集阶段之间插入的角度命令也占用一次调度机会。例如 5 Hz 时两批命令的启动至少相隔 200 ms，
+实际总线频率还受设备和总线影响。待发目标不按排队时长过期，也不创建队列超时监视线程；
+执行时使用 `response_timeout` 或协议规定的响应窗口。显式选择 `kNative` 时，
+`command_timeout` 覆盖排队、发送与 ACK。两种策略下 `wait_for()` 都有独立的等待预算。
 
 下面读取并原样提交 L6 当前的原始角度，演示如何检查命令完成；运行时会发送角度目标。
 实际应用中，先确认目标姿态，再替换 `target`：

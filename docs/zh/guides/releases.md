@@ -33,7 +33,7 @@ Linux CI 同样使用 Ninja，ccache 由目标发行版提供；原生容器在�
 
 产物是开发 SDK，Hand 包包含 hand 与配套 transport 静态库、头文件、CMake 包和文档，
 保留只读命令行示例；不包含测试程序、厂商驱动或厂商库。
-Hand 2.0.0 的源码、预构建及安装消费者均要求 Transport 2.0.x，最低版本为 2.0.0。
+Hand 2.1.0 的源码、预构建及安装消费者均要求 Transport 2.1.x，最低版本为 2.1.0。
 Transport 公共结构有新增字段，
 须使用匹配的头文件和库重新编译 hand 及下游应用。依赖配对本身不计为新增实机验收；0.3.12 阶段调度测试仅覆盖上文链接中记录的范围。
 transport 归档名现以 `linkerbot-transport-` 开头；Hand 继续使用受支持的

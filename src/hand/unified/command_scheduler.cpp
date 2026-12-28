@@ -118,6 +118,9 @@ namespace linkerbot::hand::unified_detail {
             throw ValidationError("discrete_queue_capacity must be positive");
         }
         worker_ = std::thread([this] { run(); });
+        if (python_behavior_) {
+            return; // The SDK policy has no pending command deadlines.
+        }
         try {
             watcher_ = std::thread([this] { watch_deadlines(); });
         } catch (...) {
@@ -139,7 +142,9 @@ namespace linkerbot::hand::unified_detail {
         }
         changed_.notify_all();
         worker_.join();
-        watcher_.join();
+        if (watcher_.joinable()) {
+            watcher_.join();
+        }
     }
 
     bool CommandScheduler::latest(CommandFamily family) {
@@ -245,6 +250,9 @@ namespace linkerbot::hand::unified_detail {
     }
 
     void CommandScheduler::expire(Clock::time_point now, std::vector<Job> &retired) {
+        if (python_behavior_) {
+            return;
+        }
         const auto expired = [&](Job &job) {
             if (now < job.deadline) {
                 return false;
@@ -398,6 +406,12 @@ namespace linkerbot::hand::unified_detail {
                         continue;
                     }
                     now = now_();
+                    // A tactile boundary can consume a slot via run_angle()
+                    // while prepare waits for the lane. Release the lease
+                    // before waiting again; the next job is still replaceable.
+                    if (active_ || now < next_start_) {
+                        continue;
+                    }
                 }
             }
             active_.emplace(pending_.pop());

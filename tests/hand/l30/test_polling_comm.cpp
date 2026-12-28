@@ -132,14 +132,19 @@ TEST_CASE("comm: polling several sources emits every query ID", "[comm][l30][pol
         {SensorSource::kTemperature, std::chrono::milliseconds{20}},
         {SensorSource::kFault, std::chrono::milliseconds{20}},
     });
-    const auto all_seen = wait_until([raw] {
-        return queries(raw, proto::kSubPosition) > 0 && queries(raw, proto::kSubSpeed) > 0 &&
-               queries(raw, proto::kSubCurrent) > 0 && queries(raw, proto::kSubTemperature) > 0 &&
-               queries(raw, proto::kSubFault) > 0;
+    // stop_polling cancels outstanding reads, so wait for publication, not just transmission.
+    const auto published = wait_until([&] {
+        const auto sample = hand->get_snapshot();
+        return sample.angle && sample.speed && sample.current && sample.temperature && sample.fault;
     });
     hand->stop_polling();
 
-    REQUIRE(all_seen);
+    REQUIRE(queries(raw, proto::kSubPosition) > 0);
+    REQUIRE(queries(raw, proto::kSubSpeed) > 0);
+    REQUIRE(queries(raw, proto::kSubCurrent) > 0);
+    REQUIRE(queries(raw, proto::kSubTemperature) > 0);
+    REQUIRE(queries(raw, proto::kSubFault) > 0);
+    REQUIRE(published);
 
     const auto snapshot = hand->get_snapshot();
     REQUIRE(snapshot.angle.has_value());

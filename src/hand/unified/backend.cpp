@@ -33,6 +33,7 @@
 #include <linkerbot/hand/conversion.hpp>
 #include <linkerbot/hand/errors.hpp>
 #include <linkerbot/hand/l6/torque.hpp>
+#include <linkerbot/hand/protocol/hop_objects.hpp>
 #include <linkerbot/transport/session.hpp>
 #ifdef __linux__
 #include <linkerbot/can/socketcan_transport.hpp>
@@ -470,65 +471,50 @@ namespace linkerbot::hand::unified_detail {
                 return DeviceBackend::read_sensor_info(timeout);
             }
 
-            void write_can_configuration(uint8_t si, const std::vector<uint8_t> &payload,
-                                         std::chrono::milliseconds timeout) override {
-                if constexpr (std::is_same_v<Device, ObjectDevice>) {
-                    const auto deadline = runtime::deadline_after(timeout);
-                    auto lease = execution_gate_->acquire(true, deadline);
-                    dispatch_guard_->wait(deadline, {});
-                    device_->write_can_configuration(si, payload, deadline);
-                } else {
-                    DeviceBackend::write_can_configuration(si, payload, timeout);
-                }
+            uint32_t configuration_id() const {
+                return detail::checked_value(capabilities_.transport.request_id, "missing HOP request ID");
             }
 
-            [[nodiscard]] HopCanConfiguration read_can_configuration(std::chrono::milliseconds timeout) override {
-                if (timeout.count() <= 0) {
-                    throw ValidationError("CAN configuration timeout must be positive");
+            void write_can_configuration(uint8_t si, const std::vector<uint8_t> &payload, runtime::Deadline deadline,
+                                         bool &attempted) override {
+                const bool rts = detail::hop_can_write_rts(si, payload.data(), payload.size(),
+                                                           config_.l6_protocol != L6Protocol::kClassic);
+                const bool fd = capabilities_.transport.kind == TransportKind::kCanFd;
+                auto lease = execution_gate_->acquire(true, deadline);
+                dispatch_guard_->wait(deadline, {});
+                auto &runtime = *device_->runtime();
+                auto operation = runtime.operation(deadline);
+                auto plan = protocol::hop::range_transaction(configuration_id(), detail::kHopCanMi, si,
+                                                             static_cast<uint8_t>(payload.size()), payload, rts, fd);
+                plan.consume = {}; // A new address/bitrate may make an old-route reply impossible.
+                for (auto &frame : plan.frames) {
+                    frame.is_brs = fd && config_.hop_brs;
                 }
-                const auto deadline = runtime::deadline_after(timeout);
+                (void)runtime::remaining(deadline);
+                attempted = true;
+                (void)runtime.execute(std::move(plan), deadline);
+            }
+
+            [[nodiscard]] HopCanConfiguration read_can_configuration(runtime::Deadline deadline) override {
                 auto lease = execution_gate_->acquire(false, deadline);
                 dispatch_guard_->wait(deadline, {});
-                if constexpr (std::is_same_v<Device, o6::HopO6> || std::is_same_v<Device, l6::HopL6>) {
-                    return device_->config.get_can_configuration(timeout);
-                } else if constexpr (std::is_same_v<Device, ObjectDevice>) {
-                    if (config_.model == Model::kO30 || uses_six_axis_objects(config_)) {
-                        auto &runtime = *device_->runtime();
-                        const bool fd = capabilities_.transport.kind == TransportKind::kCanFd;
-                        const auto op =
-                            runtime.operation(runtime::deadline_after(detail::hop_can_operation_budget(timeout)));
-                        return detail::read_hop_can_configuration_blocking(
-                            runtime,
-                            detail::checked_value(capabilities_.transport.request_id, "missing HOP request ID"), fd,
-                            timeout, config_.hop_brs);
-                    }
-                }
-                throw UnsupportedOperationError("CAN configuration is not supported by this device");
+                auto &runtime = *device_->runtime();
+                const auto op = runtime.operation(deadline);
+                return detail::read_hop_can_configuration(
+                    capabilities_.transport.kind == TransportKind::kCanFd,
+                    detail::hop_can_exchange(runtime, configuration_id(), config_.hop_brs), deadline);
             }
 
             [[nodiscard]] HopCanModeSwitchResult set_can_interface_mode(HopCanInterfaceMode mode, bool save_to_flash,
-                                                                        std::chrono::milliseconds timeout) override {
-                if (timeout.count() <= 0) {
-                    throw ValidationError("CAN configuration timeout must be positive");
-                }
-                const auto deadline = runtime::deadline_after(timeout);
+                                                                        runtime::Deadline deadline,
+                                                                        bool &attempted) override {
                 auto lease = execution_gate_->acquire(true, deadline);
                 dispatch_guard_->wait(deadline, {});
-                if constexpr (std::is_same_v<Device, o6::HopO6> || std::is_same_v<Device, l6::HopL6>) {
-                    return device_->config.set_can_interface_mode(mode, save_to_flash, timeout);
-                } else if constexpr (std::is_same_v<Device, ObjectDevice>) {
-                    if (config_.model == Model::kO30 || uses_six_axis_objects(config_)) {
-                        auto &runtime = *device_->runtime();
-                        const bool fd = capabilities_.transport.kind == TransportKind::kCanFd;
-                        const auto op =
-                            runtime.operation(runtime::deadline_after(detail::hop_can_operation_budget(timeout)));
-                        return detail::set_hop_can_interface_mode_blocking(
-                            runtime,
-                            detail::checked_value(capabilities_.transport.request_id, "missing HOP request ID"), fd,
-                            mode, save_to_flash, timeout, config_.hop_brs);
-                    }
-                }
-                throw UnsupportedOperationError("CAN configuration is not supported by this device");
+                auto &runtime = *device_->runtime();
+                const auto op = runtime.operation(deadline);
+                return detail::set_hop_can_interface_mode(
+                    capabilities_.transport.kind == TransportKind::kCanFd, mode, save_to_flash,
+                    detail::hop_can_exchange(runtime, configuration_id(), config_.hop_brs, &attempted), deadline);
             }
 
             [[nodiscard]] HandSnapshot snapshot(Model model, HandSide side,
@@ -536,7 +522,19 @@ namespace linkerbot::hand::unified_detail {
                 if (python_) {
                     return filtered_snapshot(model, side, capabilities, true);
                 }
-                return native_snapshot(model, side, capabilities);
+                const auto &runtime = *device_->runtime();
+                const auto revision = RuntimeAccess::sample_revision(runtime);
+                auto result = native_snapshot(model, side, capabilities);
+                if (RuntimeAccess::sample_revision(runtime) != revision) {
+                    // A publication crossed the per-channel reads. Pin one
+                    // consistent view only on contention; never spin on reports.
+                    const auto current = RuntimeAccess::with_current_snapshot_view(
+                        runtime, [&] { result = native_snapshot(model, side, capabilities); });
+                    result.snapshot_sequence = current;
+                } else {
+                    result.snapshot_sequence = revision;
+                }
+                return result;
             }
             [[nodiscard]] HandSnapshot native_snapshot(Model model, HandSide side,
                                                        const DeviceCapabilities &capabilities) const {
@@ -558,6 +556,18 @@ namespace linkerbot::hand::unified_detail {
                                                   [&] { result = native_snapshot(model, side, caps); });
                 python_->project(result, view, caps);
                 return result;
+            }
+            bool cache_unchanged(uint64_t revision, uint64_t physical_generation) const override {
+                const auto &runtime = *device_->runtime();
+                const auto session_ready = [&](uint64_t expected_generation) {
+                    const auto session = runtime.session();
+                    const auto health = session->health();
+                    return health.open && health.generation == expected_generation &&
+                           runtime.runtime_health().state == runtime::DeviceState::ready &&
+                           session->transport_health().connected();
+                };
+                return (python_ ? python_->unchanged(revision) : RuntimeAccess::sample_revision(runtime) == revision) &&
+                       session_ready(physical_generation);
             }
             void wait_publication(uint64_t sequence, runtime::Deadline deadline, bool include_feedback,
                                   const std::function<bool()> &generation_valid) const override {
@@ -595,6 +605,11 @@ namespace linkerbot::hand::unified_detail {
 
             [[nodiscard]] HandHealth health() const override {
                 auto health = device_->health();
+                if (python_) {
+                    // PythonState replaces channel metrics from its publication metadata.
+                    python_->project_health(health);
+                    return health;
+                }
                 auto current = snapshot(Model::kUnknown, HandSide::kUnknown, capabilities_);
                 const auto now = HealthClock::now();
                 const auto &capabilities = capabilities_;
@@ -620,9 +635,6 @@ namespace linkerbot::hand::unified_detail {
                     update(current.configured_speeds, TelemetrySemantic::kConfiguredSpeeds, "configured_speeds");
                 } else {
                     update(current.configured_speeds, TelemetrySemantic::kConfiguredSpeeds, "speeds");
-                }
-                if (python_) {
-                    python_->project_health(health);
                 }
                 return health;
             }

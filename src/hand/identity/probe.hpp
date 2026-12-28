@@ -8,10 +8,15 @@
 
 #include <linkerbot/hand/api/config.hpp>
 #include <linkerbot/hand/identity.hpp>
+#include <linkerbot/hand/o30/version.hpp>
 #include <linkerbot/hand/protocol/transaction.hpp>
 #include <linkerbot/hand/runtime/device_runtime.hpp>
 
 namespace linkerbot::hand::identity_probe {
+    [[nodiscard]] std::optional<IdentitySide> verified_o30_side(const o30::ProductInfo &info);
+    [[nodiscard]] DeviceIdentity six_axis_hop_identity(const std::vector<uint8_t> &blob, Model model, HandSide side,
+                                                       uint32_t address);
+
     struct Target {
         Model model = Model::kUnknown;
         HandSide expected_side = HandSide::kUnknown;

@@ -2,7 +2,7 @@
 
 This reference covers control, telemetry, configuration, and model-specific features in the C++ SDK.
 Compare models in the [Capabilities overview](#capabilities-overview), then read the corresponding section:
-[L6](#l6), [O6](#o6), [L20 Lite](#l20-lite), [L20](#l20), [L30](#l30), [O30](#o30).
+[L6](#l6), [O6](#o6), [O6B](#o6b), [L20 Lite](#l20-lite), [L20](#l20), [L30](#l30), [O30](#o30).
 
 For common connection, command-completion, polling, and recovery patterns, see the [API guide](../guides/usage.md);
 for operating systems, adapters, and hardware validation, see [Platform and hardware validation scope](compatibility.md).
@@ -179,6 +179,27 @@ The model-specific entry point is `o6::HopO6`. For the unified API, explicitly s
 
 Use raw counts for numeric data. Physical conversions for speed, acceleration, and current remain unverified.
 See [Manual HOP 0.0.4 connection](../tutorials/o6.md#o6-hop) for setup and [Switching HOP CAN modes](../tutorials/o6.md#hop-can-mode) for mode-switching steps.
+
+## O6B
+
+Use `HandDevice` with `Model::kO6B`, the actual hand side, and the HOP mode already selected on the device:
+`O6Protocol::kHopV004Can` for Classical CAN or `O6Protocol::kHopV004` for CAN FD.
+The default `kAuto` selects HOP over CAN FD. Set `address` to the current request ID (e.g. `0x028`).
+If the short model is `O6`, discovery uses the full device UID to distinguish O6B. The SDK rejects a model or hand-side mismatch. `41 39 20` is the binary HOP header
+for the full 32-byte device identifier, not part of the product number.
+When the device reports a product number such as `LHO6B 01.4-00P6-R-B-3-A`,
+`DeviceIdentity::product_code`, `device_uid`, and `serial_number` report it without the header.
+The six joints and the `0..255` raw range follow O6 HOP. Tactile fields come from the installed sensor's descriptors. The SDK only exposes `fns` when the device reports it; it never sums the `fn` matrix.
+For `TSSP_HWK` pads with the rectangle flag unset, the SDK reports a full layout only when both dimensions match the sensor maximum and `fn` covers every cell (e.g. 40 points for a 10 × 4 pad).
+The native C++ API reads measured speed, voltage, and torque and reads or writes torque limits and motion times using the existing O6B HOP objects and joint order.
+
+If a later identity field times out after the full UID confirms O6B, discovery retains the model but marks the candidate partial. It cannot be opened directly.
+Reuse the open `HandDevice` for an endpoint on a shared `Session`. A second open fails before sending frames and leaves the first device running. Different request IDs can share the bus.
+The default scheduler can service pending angle commands and reads after verifying one finger and before selecting the next, without interrupting a finger transaction.
+
+HOP CAN FD defaults to BRS off. Set `DiscoveryConfig::hop_brs` to `true` before scanning to enable it; devices opened from the results inherit this choice.
+For a manual connection, set `HandDeviceConfig::hop_brs`. Classic CAN scans never use BRS.
+Match the device's current mode, bitrates, and request ID on the host. SDK CAN reconfiguration and flash save are unavailable for O6B.
 
 ## L20 Lite
 

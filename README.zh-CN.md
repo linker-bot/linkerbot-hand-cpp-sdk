@@ -18,6 +18,7 @@
 | --- | ---: | --- | --- |
 | L6 | 6 | Classic CAN | 左手 `0x28`，右手 `0x27` |
 | O6 | 6 | Classic CAN | 左手 `0x28`，右手 `0x27` |
+| [O6B](docs/zh/reference/model-capabilities.md#o6b) | 6 | HOP / CAN FD 或 Classic CAN | 使用设备当前的请求 ID |
 | L20 Lite | 10 | Classic CAN | 左手 `0x28`，右手 `0x27` |
 | L20 | 16 | Classic CAN | 左手 `0x28`，右手 `0x27` |
 | L30 | 17 | CAN FD 扩展帧 | NodeID，默认 `1`；HostID 默认 `0` |
@@ -44,6 +45,8 @@ O6 固件支持 HOP 0.0.4 时，可显式选择 CAN FD 或 Classic CAN。详见 
 平台、适配器和实测限制统一见
 [平台与硬件验证范围](docs/zh/reference/compatibility.md#平台与硬件验证范围)。
 
+已验证的手重开时会核对身份；更换设备请新建对象。穿插读取触觉时仍按设定的命令起始间隔调度。RS485 身份刷新共用一次调用的超时预算；切换轮询计划时，新计划独立统计。
+
 ## 快速开始（Linux）
 
 以下以 **Ubuntu、SocketCAN、Classic 固件的 L6 左手**为例，自动发现设备并建立只读连接。
@@ -51,13 +54,13 @@ O6 固件支持 HOP 0.0.4 时，可显式选择 CAN FD 或 Classic CAN。详见 
 
 ### 1. 获取并构建
 
-将 Hand 与 Transport 2.0.0 源码放在同一级目录。以下克隆命令要求两个公开仓库均已提供相应标签；
+将 Hand 与 Transport 2.1.0 源码放在同一级目录。以下克隆命令要求两个公开仓库均已提供相应标签；
 若已取得配套源码，请直接从 `cd linkerbot-hand-cpp` 开始。
 
 ```bash
 mkdir sdk-build && cd sdk-build
-git clone --branch 2.0.0 https://github.com/linker-bot/linkerbot-transport-cpp.git
-git clone --branch 2.0.0 https://github.com/linker-bot/linkerbot-hand-cpp-sdk.git linkerbot-hand-cpp
+git clone --branch v2.1.0 https://github.com/linker-bot/linkerbot-transport-cpp.git
+git clone --branch v2.1.0 https://github.com/linker-bot/linkerbot-hand-cpp-sdk.git linkerbot-hand-cpp
 cd linkerbot-hand-cpp
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
@@ -72,7 +75,7 @@ cmake --install build --prefix "$PWD/install"
 这会将 SDK 和配套通信库安装到当前目录的 `install/`，不需要 Catch2 或厂商开发包。
 后续命令均从 `linkerbot-hand-cpp` 源码根目录执行。
 
-Hand SDK 2.0.0 的源码、预构建及安装消费者均要求 Transport 2.0.x，最低版本为 2.0.0。
+Hand SDK 2.1.0 的源码、预构建及安装消费者均要求 Transport 2.1.x，最低版本为 2.1.0。
 
 也可直接使用兼容的 Transport 预构建 SDK，省去 Transport 编译；
 使用 `cmake --preset prebuilt -DLINKERBOT_COMM_PREBUILT_PREFIX=/absolute/path/to/comm-sdk`。
@@ -140,7 +143,7 @@ int main() try {
 ```cmake
 cmake_minimum_required(VERSION 3.16)
 project(hand_demo LANGUAGES CXX)
-find_package(linkerbot-hand-cpp 2.0 CONFIG REQUIRED)
+find_package(linkerbot-hand-cpp 2.1 CONFIG REQUIRED)
 add_executable(hand_demo main.cpp)
 target_compile_features(hand_demo PRIVATE cxx_std_17)
 target_link_libraries(hand_demo PRIVATE linkerbot::cpp-sdk)

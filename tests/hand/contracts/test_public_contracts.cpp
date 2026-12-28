@@ -75,12 +75,13 @@ TEST_CASE("unified L6 gain IDs are model scoped", "[comm][contract][capabilities
     }
 }
 
-TEST_CASE("public contract: supported models are explicit and stable", "[contract]") {
+TEST_CASE("public contract: supported models are explicit and stable", "[comm][contract]") {
     const auto &models = supported_models();
-    REQUIRE(models.size() == 7);
+    REQUIRE(models.size() == 8);
     REQUIRE(models.front() == Model::kL6);
     REQUIRE(models[5] == Model::kO30);
     REQUIRE(models[6] == Model::kA30);
+    REQUIRE(models.back() == Model::kO6B);
     for (const auto model : models) {
         REQUIRE(model != Model::kUnknown);
     }

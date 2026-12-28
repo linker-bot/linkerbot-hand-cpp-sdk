@@ -126,8 +126,8 @@ namespace linkerbot::hand {
         // For HOP, the SDK policy uses MI 0x01 bytes. Explicit kNative
         // preserves MI 0x20 halfwords for firmware that uses that object.
         L6Protocol l6_protocol = L6Protocol::kClassic;
-        // Auto selects the configured family default; O6 defaults to legacy CAN.
-        // Discovery records the observed wire mode.
+        // Auto selects legacy CAN for O6 and HOP CAN FD for O6B; discovery
+        // records the observed wire mode. Explicit legacy is invalid for O6B.
         O6Protocol o6_protocol = O6Protocol::kAuto;
         bool empty_polling_plan_disables = false;
         RuntimeBehavior runtime_behavior = RuntimeBehavior::kAuto;

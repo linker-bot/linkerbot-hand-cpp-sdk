@@ -57,9 +57,13 @@ the unified examples below use this manual approach. Devices created by discover
 Call `open()` first; the device becomes operable only after the SDK completes identity and baseline-state checks.
 Use `get_capabilities()` for model-specific features and ranges; unsupported operations throw `UnsupportedOperationError`.
 
+The same `HandDevice` keeps its verified identity across `close()` and failed reopen attempts.
+If the device at the same address reports different identity fields, `open()` raises
+`IdentityMismatchError`. To switch hands intentionally, create a new object.
+
 | Purpose | Common entry points |
 | --- | --- |
-| Identity and capabilities | `get_device_info()`, `get_identity()`, `get_capabilities()` |
+| Identity and capabilities | `refresh_device_info()` (active read), `get_identity()` (cached), `get_capabilities()` |
 | Active queries | `get_angles()`, `get_currents()`, `get_temperatures()`, `get_faults()`, `get_force()` |
 | Angle control | Protocol integers with `set_angles()`; `0..100` with `set_percent_angles()` |
 | Cache and state | `get_snapshot()`, `get_health()` |
@@ -71,6 +75,47 @@ Check sensor samples for `meta.valid` and `meta.stale`; do not interpret raw cou
 Tactile fields are declared by capabilities; missing values use `std::nullopt` and must not be filled with zeros.
 On every model, `fns` comes directly from the device. The SDK never derives it from the `fn` matrix.
 `get_normal_force_resultant()` requires one reported `fns` value for each fingertip.
+
+For the same active identity read as Python's `get_device_info(timeout=...)`, use
+`refresh_device_info(timeout)`. The timeout includes waiting for the device and the RS485 bus.
+Replacing the polling plan starts a new channel statistics window: a previous plan's late
+reply or failure does not count as a read, feedback sample, or timeout in the new plan.
+
+### Concurrent commands and HOP configuration
+
+Use the existing `set_angles()` and other setters for prepared vectors. If collecting
+a target may span a reconnect, first read `hand.verified_generation()`, then call
+`hand.submit_if_current(generation, CommandSemantic::kAngles, values)` on the **same object**.
+Pass raw values in a `std::vector<double>`. A closed or replaced generation rejects the
+command. Read fresh state before choosing a new target.
+Saving parameters, clearing faults, enabling, disabling and calibrating can use the same
+check. For example, capture the generation before reviewing settings, then call
+`hand.submit_operation_if_current(generation, DeviceOperation::kSaveParameters)`.
+A timed-out `recover_for(timeout)`
+reports ongoing recovery only if the caller started or joined a shared operation.
+Use `close()` for normal cleanup, or pass an existing `std::chrono::steady_clock`
+deadline to `close_until(deadline)` to include time spent waiting in an outer layer.
+Keep the same object and retry cleanup after a timeout.
+
+Pass the generation and sequence from `get_cached_snapshot()` to
+`cached_snapshot_if_changed(connection_generation, snapshot_sequence)`. A
+`std::nullopt` result means the previous snapshot is reusable. In both native and
+Python policies, unchanged revisions skip sample projection, and a delayed reader
+cannot overwrite newer cached samples. Closing a live connection publishes one invalidation; passing
+that revision again returns `std::nullopt`. Use `get_health()` for current sample ages.
+
+Active reads such as `get_angles(timeout)`, `get_force(timeout)` and
+`get_can_configuration(timeout)` spend the same timeout waiting for exclusive
+configuration work to finish and reading the device. If admission times out,
+the read sends no frames.
+
+On HOP devices that allow configuration writes, call `stop_polling()` first.
+
+- `write_can_configuration()` includes lifecycle and in-flight I/O admission in the write budget. Expiry before admission sends no frame and leaves the connection usable. A dispatched write closes the old connection.
+- If a write depends on a previous read, save `hand.verified_generation()` before reading and pass it as the fourth argument to `hand.write_can_configuration(si, payload, timeout, generation)`. A stale generation is rejected without writing to or closing the new connection. The three-argument form still applies to the current connection.
+- `set_can_interface_mode()` writes the mode at most once and verifies the responding frame format. If `active_format_changed` is true or the format cannot be confirmed after a write, the old connection closes. Reconnect using the actual format and verify identity; do not repeat the write on a missing ACK.
+- Native and default policies use one timeout for preflight, mode write, optional save and readback. A failed preflight leaves the connection open. Cleanup after a write has a separate `shutdown_timeout`.
+- When firmware defers the switch until reboot, `active_format_changed` is false and the old format remains active. Use the new format after reboot. The optional save step requires an explicit `save_to_flash=true`.
 
 ### Model differences
 
@@ -98,7 +143,13 @@ A returned method does not imply device execution. Native Managers and discrete 
 | `kSuperseded`, `kCancelled`, `kFailed` | Do not count as success |
 
 Angle, speed, and current-limit targets replace pending unsent targets of the same kind; other setters use a bounded FIFO.
-`command_timeout` covers post-admission queuing, sending, and ACK; the wait duration of `wait_for()` is a separate budget.
+The default `kAuto` policy uses the shared SDK scheduler (`kPython`).
+`command_rate_hz` limits command batch starts, including angle commands inserted between
+tactile stages. At 5 Hz the scheduler starts batches at least 200 ms apart. This is not
+a guaranteed wire rate. Pending targets have no queue expiry or deadline thread;
+executing transactions use `response_timeout` or the protocol response window.
+With explicit `kNative`, `command_timeout` covers queuing, sending and ACK.
+In both cases `wait_for()` has an independent timeout.
 
 The following reads and resubmits the current L6 raw angles to demonstrate completion checking; running it sends angle targets.
 In a real application, confirm the target pose before replacing `target`:

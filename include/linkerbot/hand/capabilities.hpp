@@ -9,10 +9,10 @@
 #include <vector>
 
 namespace linkerbot::hand {
-    enum class Model : uint8_t { kUnknown, kL6, kO6, kL20Lite, kL20, kL30, kO30, kA30 };
+    enum class Model : uint8_t { kUnknown, kL6, kO6, kL20Lite, kL20, kL30, kO30, kA30, kO6B };
 
-    inline constexpr std::array<Model, 7> kSupportedModels{Model::kL6,  Model::kO6,  Model::kL20Lite, Model::kL20,
-                                                           Model::kL30, Model::kO30, Model::kA30};
+    inline constexpr std::array<Model, 8> kSupportedModels{Model::kL6,  Model::kO6,  Model::kL20Lite, Model::kL20,
+                                                           Model::kL30, Model::kO30, Model::kA30,     Model::kO6B};
 
     [[nodiscard]] constexpr const auto &supported_models() noexcept { return kSupportedModels; }
 
@@ -22,6 +22,8 @@ namespace linkerbot::hand {
             return "L6";
         case Model::kO6:
             return "O6";
+        case Model::kO6B:
+            return "O6B";
         case Model::kL20Lite:
             return "L20Lite";
         case Model::kL20:

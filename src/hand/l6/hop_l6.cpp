@@ -3,6 +3,7 @@
 #include <linkerbot/hand/l6/hop_l6.hpp>
 
 #include "../detail/hop_can_mode.hpp"
+#include "../identity/probe.hpp"
 #include <linkerbot/hand/l6/joints.hpp>
 #include <linkerbot/hand/protocol/tactile.hpp>
 #ifdef __linux__
@@ -300,45 +301,8 @@ namespace linkerbot::hand::l6 {
     DeviceIdentity HopL6::VersionManager::get_blocking(std::chrono::milliseconds timeout) {
         auto op = owner_->operation(timeout);
         const auto blob = owner_->read_range(0x41, 0, 249, false, op.deadline());
-        const auto model = text(blob, 0, 16), uid = text(blob, 0x39, 32), name = text(blob, 0x59, 8);
-        const auto upper_model = identity_detail::upper(model);
-        if (upper_model != "L6" && upper_model.rfind("LHL6-", 0) != 0 && upper_model.rfind("L6-", 0) != 0) {
-            throw IdentityMismatchError("HOP product model is not L6: " + model);
-        }
-        const auto protocol_version = text(blob, 0x61, 8), app = text(blob, 0xa1, 8);
-        if (identity_detail::upper(name) != "HOP" || protocol_version.empty() || uid.empty() || app.empty()) {
-            throw IdentityProtocolError("L6 HOP identity requires protocol name/version, device UID and app version");
-        }
-        const auto reported = identity_detail::parse_side(text(blob, 0xf1, 8));
-        const auto expected =
-            owner_->capabilities_.side == HandSide::kLeft ? IdentitySide::kLeft : IdentitySide::kRight;
-        if (!reported) {
-            throw IdentityProtocolError("L6 HOP identity does not report a valid side");
-        }
-        if (*reported != expected) {
-            throw IdentityMismatchError("L6 HOP reported side does not match configuration");
-        }
-        DeviceIdentity result;
-        result.model = Model::kL6;
-        result.side = owner_->capabilities_.side;
-        result.address = owner_->request_id_;
-        result.product_code = model;
-        const auto parts = identity_detail::split_product(uid);
-        if (parts.size() >= 4 &&
-            (identity_detail::upper(parts[0]) == "LHL6" || identity_detail::upper(parts[0]) == "L6")) {
-            const auto side = identity_detail::parse_side(parts[3]);
-            if (side && side != reported) {
-                throw IdentityMismatchError("L6 UID and reported side disagree");
-            }
-            result.product_code = uid;
-            result.serial_number = parts[2];
-        }
-        result.device_uid = uid;
-        result.firmware_version = app;
-        result.protocol_name = name;
-        result.protocol_version = protocol_version;
-        result.hardware_version = text(blob, 0x89, 16);
-        result.mechanical_version = text(blob, 0xa9, 8);
+        auto result = identity_probe::six_axis_hop_identity(blob, owner_->capabilities_.model,
+                                                            owner_->capabilities_.side, owner_->request_id_);
         const auto provenance = owner_->runtime_->response_provenance();
         result.timestamp = provenance.received_at;
         owner_->runtime_->publish("version", result, provenance);
@@ -354,17 +318,16 @@ namespace linkerbot::hand::l6 {
             op.deadline());
     }
     HopCanConfiguration HopL6::ConfigManager::get_can_configuration(std::chrono::milliseconds timeout) {
-        const auto op = owner_->operation(detail::hop_can_operation_budget(timeout));
-        (void)op;
-        return detail::read_hop_can_configuration_blocking(*owner_->runtime_, owner_->request_id_, owner_->can_fd_,
-                                                           timeout);
+        const auto op = owner_->operation(timeout);
+        return detail::read_hop_can_configuration(
+            owner_->can_fd_, detail::hop_can_exchange(*owner_->runtime_, owner_->request_id_), op.deadline());
     }
     HopCanModeSwitchResult HopL6::ConfigManager::set_can_interface_mode(HopCanInterfaceMode mode, bool save_to_flash,
                                                                         std::chrono::milliseconds timeout) {
-        const auto op = owner_->operation(detail::hop_can_operation_budget(timeout));
-        (void)op;
-        return detail::set_hop_can_interface_mode_blocking(*owner_->runtime_, owner_->request_id_, owner_->can_fd_,
-                                                           mode, save_to_flash, timeout);
+        const auto op = owner_->operation(timeout);
+        return detail::set_hop_can_interface_mode(owner_->can_fd_, mode, save_to_flash,
+                                                  detail::hop_can_exchange(*owner_->runtime_, owner_->request_id_),
+                                                  op.deadline());
     }
     ForceSample HopL6::ForceSensorManager::get_blocking(std::chrono::milliseconds timeout) {
         auto op = owner_->operation(timeout); // selection + metadata + all banks are one exclusive operation

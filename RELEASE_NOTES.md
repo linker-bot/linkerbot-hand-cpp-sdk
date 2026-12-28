@@ -1,5 +1,15 @@
 # Release notes
 
+## 2.1.0
+
+Use Transport C++ 2.1.x (minimum 2.1.0). Rebuild the application and change
+installed builds to `find_package(linkerbot-hand-cpp 2.1 CONFIG REQUIRED)`.
+
+- Select `Model::kO6B` and the device's existing HOP bus mode. The SDK does
+  not switch the O6B interface or save its CAN configuration to flash.
+- If an A30 reports no side, supply the verified side explicitly. The CAN
+  address is not proof of side. See [discovery](docs/en/reference/discovery.md).
+
 ## 2.0.0
 
 Use Transport C++ 2.0.x (minimum 2.0.0) and rebuild downstream binaries.

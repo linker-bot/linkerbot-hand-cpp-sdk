@@ -1286,6 +1286,7 @@ TEST_CASE("HandDevice polling populates snapshots and shuts down safely", "[comm
                 device.open();
                 const auto before_snapshot = device.get_snapshot();
                 const auto before_polling = transport->sent().size();
+                const auto completed_before = device.get_health().transaction_latency.count;
                 device.start_polling();
 
                 REQUIRE(wait_until([transport, before_polling] { return transport->sent().size() > before_polling; }));
@@ -1309,6 +1310,9 @@ TEST_CASE("HandDevice polling populates snapshots and shuts down safely", "[comm
                 REQUIRE(angles != health.channels.end());
                 REQUIRE(angles->data_age.valid);
 
+                // The sample can be visible before the sender returns. Wait for the only poll
+                // transaction to finish so stopping it cannot quarantine its reply key.
+                REQUIRE(wait_until([&] { return device.get_health().transaction_latency.count > completed_before; }));
                 device.stop_polling();
                 REQUIRE_NOTHROW(device.stop_polling());
                 REQUIRE_FALSE(device.get_health().polling_active);

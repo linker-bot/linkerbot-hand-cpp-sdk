@@ -12,7 +12,7 @@ namespace linkerbot::hand::runtime {
     [[nodiscard]] inline std::vector<TelemetrySemantic> baseline_semantics(Model model, bool hop = false,
                                                                            bool thresholds = true) {
         using Semantic = TelemetrySemantic;
-        if (model == Model::kO30 || (hop && model != Model::kUnknown)) {
+        if (model == Model::kO30 || model == Model::kO6B || (hop && model != Model::kUnknown)) {
             std::vector<Semantic> result{Semantic::kAngles, Semantic::kFaults, Semantic::kStallDetectionTimes};
             if (thresholds && model != Model::kO30) {
                 result.push_back(Semantic::kStallThresholds);
@@ -31,6 +31,7 @@ namespace linkerbot::hand::runtime {
         case Model::kL30:
             return {Semantic::kAngles, Semantic::kFaults};
         case Model::kO30:
+        case Model::kO6B:
         case Model::kUnknown:
             break;
         }

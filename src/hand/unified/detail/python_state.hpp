@@ -28,6 +28,10 @@ namespace linkerbot::hand::unified_detail {
         // The channel-local sequence assigned to this publication, or zero if ignored.
         uint64_t publish(const std::string &domain, const runtime::Sample &sample);
         View view(bool include_feedback = true) const;
+        bool unchanged(uint64_t revision) const {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            return !stopped_ && current_.sequence == revision;
+        }
         void wait(uint64_t sequence, runtime::Deadline deadline, bool include_feedback,
                   const std::function<bool()> &generation_valid = {}) const;
         void stop();

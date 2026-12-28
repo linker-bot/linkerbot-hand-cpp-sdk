@@ -567,6 +567,7 @@ namespace linkerbot::hand::runtime {
         }
         std::weak_ptr<DeviceRuntime> owner;
         std::string identity;
+        bool unified_owner = false; // guarded by runtimes_mutex
         std::vector<transport::RouteKey> routes;
         size_t inbox_capacity = 512;
         std::shared_ptr<transport::RouteInbox> inbox;
@@ -582,6 +583,7 @@ namespace linkerbot::hand::runtime {
         bool python_endpoint_policy = false;
         RuntimeHealth health;
         std::map<std::string, Sample> samples;
+        uint64_t sample_revision = 0;
         std::map<std::string, ChannelState> channel_states;
         std::map<std::string, CommandFamilyState> command_family_states;
         std::map<std::string, uint64_t> domain_sequences;
@@ -810,7 +812,16 @@ namespace linkerbot::hand::runtime {
                 throw DeviceNotReadyError("device runtime is not ready: " + health.last_error, std::move(context));
             }
         }
+        void invalidate_sample_locked(const std::string &domain) {
+            // The first failed report still publishes an invalid placeholder.
+            const auto [it, inserted] = samples.try_emplace(domain);
+            if (inserted || it->second.valid) {
+                it->second.valid = false;
+                ++sample_revision;
+            }
+        }
         void invalidate_locked() {
+            ++sample_revision;
             for (auto &[domain, sample] : samples) {
                 (void)domain;
                 sample.valid = false;
@@ -849,6 +860,7 @@ namespace linkerbot::hand::runtime {
                 last_successful_receive = sample.received_at;
             }
             samples[domain] = sample;
+            ++sample_revision;
             if (publication_handler) {
                 publication_handler(domain, sample);
                 ++polling_wake;
@@ -909,7 +921,7 @@ namespace linkerbot::hand::runtime {
                     }
                 }
                 if (!state->plan.preserve_last_success && !state->plan.domain.empty()) {
-                    samples[state->plan.domain].valid = false;
+                    invalidate_sample_locked(state->plan.domain);
                     auto &channel = channel_state_locked(state->plan.domain);
                     channel.metrics.data_age.valid = false;
                     channel.metrics.data_age.stale = true;
@@ -1253,7 +1265,7 @@ namespace linkerbot::hand::runtime {
                             if (!progress.protocol_errors) {
                                 ++health.protocol_errors;
                             }
-                            samples[observer.domain].valid = false;
+                            invalidate_sample_locked(observer.domain);
                             const auto error =
                                 progress.error
                                     ? progress.error
@@ -1280,14 +1292,14 @@ namespace linkerbot::hand::runtime {
                         ++health.protocol_errors;
                         record_error_locked(std::current_exception(), error_context("runtime.observe", observer.domain),
                                             ErrorCode::kProtocol);
-                        samples[observer.domain].valid = false;
+                        invalidate_sample_locked(observer.domain);
                         reset = true;
                     } catch (...) {
                         matched = true;
                         ++health.protocol_errors;
                         record_error_locked(std::current_exception(), error_context("runtime.observe", observer.domain),
                                             ErrorCode::kProtocol);
-                        samples[observer.domain].valid = false;
+                        invalidate_sample_locked(observer.domain);
                         reset = true;
                     }
                     // A factory failure reaches the receive worker's fault boundary;
@@ -1446,6 +1458,13 @@ namespace linkerbot::hand::runtime {
         }
         const auto key = std::make_pair(session.get(), identity);
         if (auto existing = runtimes[key].lock()) {
+            // A HandDevice construction scope owns its runtime, even when it
+            // borrows a raw Session. Never replace an active owner's publication
+            // callback or let a failed second open close the first device.
+            // Low-level managers outside this scope still share a runtime.
+            if (construction_device && existing->impl_->unified_owner) {
+                throw DeviceNotReadyError("hand endpoint already open in this session: " + identity);
+            }
             std::lock_guard<std::mutex> state(existing->impl_->mutex);
             existing->impl_->require_ready();
             const auto current_device = std::atomic_load(&existing->impl_->attached_device);
@@ -1458,6 +1477,11 @@ namespace linkerbot::hand::runtime {
                 throw ValidationError("device identity already has a different route/capacity binding");
             }
             if (existing->impl_->health.state == DeviceState::ready) {
+                // A low-level reader (e.g. O30 setpoints) can precede the
+                // first HandDevice owner on this Session.
+                if (construction_device) {
+                    existing->impl_->unified_owner = true;
+                }
                 return existing;
             }
             throw ClosedError("existing device runtime must be recovered or released");
@@ -1465,6 +1489,7 @@ namespace linkerbot::hand::runtime {
         auto p = std::make_unique<Impl>();
         p->session = std::move(session);
         p->identity = std::move(identity);
+        p->unified_owner = construction_device != nullptr;
         if (construction_device && *construction_device) {
             if ((*construction_device)->channel_session() != p->session) {
                 throw ValidationError("hand device endpoint belongs to a different session");
@@ -1878,7 +1903,7 @@ namespace linkerbot::hand::runtime {
         auto &channel = impl_->channel_state_locked(domain);
         channel.metrics.data_age.valid = false;
         channel.metrics.data_age.stale = true;
-        impl_->samples[domain].valid = false;
+        impl_->invalidate_sample_locked(domain);
     }
     DeviceRuntime::Operation::Operation(std::shared_ptr<DeviceRuntime> runtime, std::string group, Deadline deadline)
         : runtime_(std::move(runtime)), group_(std::move(group)), deadline_(deadline) {}
@@ -2605,7 +2630,7 @@ namespace linkerbot::hand::runtime {
             auto &channel = p.channel_state_locked(domain);
             channel.metrics.data_age.valid = false;
             channel.metrics.data_age.stale = true;
-            p.samples[domain].valid = false;
+            p.invalidate_sample_locked(domain);
         }
         p.cv.notify_all();
     }
@@ -2994,6 +3019,20 @@ void linkerbot::hand::unified_detail::RuntimeAccess::set_publication_handler(run
                                                                              PublicationHandler handler) {
     std::lock_guard<std::mutex> lock(device.impl_->mutex);
     device.impl_->publication_handler = std::move(handler);
+}
+uint64_t linkerbot::hand::unified_detail::RuntimeAccess::sample_revision(const runtime::DeviceRuntime &device) {
+    const std::lock_guard lock(device.impl_->mutex);
+    return device.impl_->sample_revision;
+}
+uint64_t
+linkerbot::hand::unified_detail::RuntimeAccess::with_current_snapshot_view(const runtime::DeviceRuntime &device,
+                                                                           const std::function<void()> &read) {
+    std::unique_lock lock(device.impl_->mutex);
+    const auto revision = device.impl_->sample_revision;
+    const auto samples = device.impl_->samples;
+    lock.unlock();
+    with_snapshot_view(device, samples, read);
+    return revision;
 }
 void linkerbot::hand::unified_detail::RuntimeAccess::with_snapshot_view(
     const runtime::DeviceRuntime &device, const std::map<std::string, runtime::Sample> &samples,

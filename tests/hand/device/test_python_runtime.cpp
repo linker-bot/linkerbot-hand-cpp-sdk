@@ -21,6 +21,21 @@ namespace {
     }
 }
 
+TEST_CASE("A collected command is rejected across a change of verified session", "[comm][python-phase2]") {
+    validation::FakeHand device(python_config());
+    const auto previous = device.hand.verified_generation();
+    device.hand.close();
+    device.hand.open();
+    const auto current = device.hand.verified_generation();
+    REQUIRE(current > previous);
+    const std::vector<double> values(6, 32);
+    const auto count = device.transport->sent().size();
+    REQUIRE_THROWS_AS(device.hand.submit_if_current(previous, CommandSemantic::kAngles, values), DeviceNotReadyError);
+    REQUIRE(device.transport->sent().size() == count);
+    validation::complete(device.hand.submit_if_current(current, CommandSemantic::kAngles, values));
+    REQUIRE(device.transport->sent().size() > count);
+}
+
 TEST_CASE("Python read wait timeout does not cancel a shared transaction", "[comm][python-phase2]") {
     validation::FakeHand device(python_config());
     device.transport->arm_tx_gate();

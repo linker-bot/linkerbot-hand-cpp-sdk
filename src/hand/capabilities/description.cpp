@@ -922,6 +922,10 @@ namespace linkerbot::hand {
                     }
                 }
             }
+            if (p.model == Model::kO6B) {
+                p.transport.addressing_note = "O6B HOP: match the current CAN mode and standard request ID; "
+                                              "response=request|0x400. Device CAN reconfiguration is unavailable.";
+            }
         } else if (p.transport.kind == TransportKind::kRs485) {
             if (p.model == Model::kL20) {
                 l20_rtu(p);
@@ -1021,8 +1025,9 @@ namespace linkerbot::hand {
         }
         const uint64_t size = uint64_t(rows) * columns;
         const auto fn = counts.find("fn");
-        const bool full = model == "O6" && sensor == "TSSP_HWK" && rows == maximum_rows && columns == maximum_columns &&
-                          fn != counts.end() && fn->second == size;
+        // O6 and O6B HWK pads can report a complete Fn grid with rectangle_fill unset.
+        const bool full = (model == "O6" || model == "O6B") && sensor == "TSSP_HWK" && rows == maximum_rows &&
+                          columns == maximum_columns && fn != counts.end() && fn->second == size;
         if (!size || !(rectangular || full)) {
             return {};
         }

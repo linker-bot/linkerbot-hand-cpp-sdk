@@ -423,6 +423,62 @@ TEST_CASE("SocketCAN discovery handles empty and failed enumeration", "[discover
     REQUIRE(failed_report.failures().front().backend() == "socketcan");
 }
 
+TEST_CASE("SocketCAN opens the A30 preview identity only with an explicit side",
+          "[discovery][socketcan][comm][partial][a30]") {
+    auto hop = std::make_shared<o30_comm::HopEndpoint>();
+    // MI 0x41 fields observed on A30 firmware 1.1.3. The board is a space, not a version.
+    hop->put_ascii(0x41, 0x00, 16, "A30_Ind.");
+    hop->put_ascii(0x41, 0x39, 32, "NONE");
+    hop->put_ascii(0x41, 0x59, 8, "HOP");
+    hop->put_ascii(0x41, 0x61, 8, "0.0.5");
+    hop->put_ascii(0x41, 0x69, 16, " ");
+    hop->put_ascii(0x41, 0xA1, 8, "1.1.3");
+    hop->put_ascii(0x41, 0xF1, 8, "");
+    hop->put(0, std::vector<uint8_t>(0x26, 0)); // Mapping disabled.
+    for (uint8_t mi = 1; mi <= 0x0C; ++mi) {
+        hop->put(mi, std::vector<uint8_t>(36, 0));
+    }
+    SocketCANDiscoverySource source{
+        [] {
+            return std::vector{DiscoveryChannel{"fake-socketcan", "can0", TransportKind::kCanFd, {}, {}, false, true}};
+        },
+        [hop](const std::string &, TransportKind) {
+            auto io = std::make_unique<FakeTransport>();
+            o30_comm::attach_hop(io.get(), hop);
+            return io;
+        }};
+    const auto report = discover_hands(discovery_config(), source);
+    const auto &candidate = report.require_one(true);
+    REQUIRE(candidate.status() == DiscoveryStatus::kPartial);
+    REQUIRE(candidate.problems().size() == 1);
+    REQUIRE(candidate.problems().front().code() == "missing_side");
+    REQUIRE(candidate.model() == Model::kA30);
+    CHECK(candidate.side() == HandSide::kUnknown);
+    CHECK_THROWS_AS(candidate.make_config(), IncompleteIdentityError);
+    const auto &identity = candidate.identity();
+    CHECK(identity.product_code == "A30_Ind.");
+    CHECK(identity.firmware_version == "1.1.3");
+    CHECK_FALSE(identity.device_uid);
+    CHECK_FALSE(identity.serial_number);
+    CHECK(identity.hop_fields.at("device_uid").second.empty());
+    CHECK(identity.hop_fields.at("interface_board_version").second.empty());
+    CHECK(identity.raw_identity == hop->objects.at({0x41, false}));
+
+    auto hand = candidate.create_hand_device(HandRuntimeConfig{}, HandSide::kRight);
+    hand->open();
+    const auto opened = test_support::require_value(hand->get_identity());
+    CHECK(opened.side == HandSide::kRight);
+    CHECK_FALSE(opened.reported_side);
+    CHECK_FALSE(opened.device_uid);
+    CHECK(opened.raw_identity == identity.raw_identity);
+    CHECK(hand->get_angles(std::chrono::seconds{1}).raw.size() == 21);
+    hand->close();
+    hop->put_ascii(0x41, 0x39, 32, "new-device-uid");
+    CHECK_THROWS_AS(hand->open(), IdentityMismatchError);
+    hand->close();
+    CHECK(hop->writes.empty());
+}
+
 TEST_CASE("SocketCAN discovery preserves an O30 missing-side identity for explicit completion",
           "[discovery][socketcan][comm][partial]") {
     std::atomic<int> created{0};

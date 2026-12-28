@@ -223,11 +223,16 @@ TEST_CASE("comm: polling several sources emits every MI", "[comm][o30][polling]"
         {SensorSource::kAngle, std::chrono::milliseconds{20}},
         {SensorSource::kSpeed, std::chrono::milliseconds{20}},
     });
-    const auto seen =
-        wait_until([&] { return count_mi(h.transport, kMiPosition) > 0 && count_mi(h.transport, kMiSpeed) > 0; });
+    // stop_polling cancels outstanding reads, so wait for publication, not just transmission.
+    const auto published = wait_until([&] {
+        const auto sample = h.hand->get_snapshot();
+        return sample.angle && sample.speed;
+    });
     h.hand->stop_polling();
 
-    REQUIRE(seen);
+    REQUIRE(count_mi(h.transport, kMiPosition) > 0);
+    REQUIRE(count_mi(h.transport, kMiSpeed) > 0);
+    REQUIRE(published);
     const auto snapshot = h.hand->get_snapshot();
     REQUIRE(snapshot.angle.has_value());
     REQUIRE(snapshot.speed.has_value());
@@ -256,6 +261,7 @@ TEST_CASE("comm: stop closes the client used by managers", "[comm][o30][lifecycl
 
 namespace {
     struct OpenedO30 {
+        std::vector<linkerbot::can::Message> sent; // survives automatic close on a wire change
         std::shared_ptr<o30_comm::HopEndpoint> hop;
         linkerbot::can::FakeTransport *transport = nullptr;
         std::unique_ptr<linkerbot::hand::HandDevice> device;
@@ -287,6 +293,10 @@ namespace {
             device->open();
             transport->clear_sent();
             hop->writes.clear();
+            transport->on_request(hop->request_id, [this](const auto &frame) {
+                sent.push_back(frame);
+                return hop->reply(frame);
+            });
         }
     };
 
@@ -361,7 +371,9 @@ TEST_CASE("O30 HOP reads and switches CAN interface mode", "[comm][o30]") {
         REQUIRE_FALSE(result.active_wire_is_fd);
         REQUIRE(result.active_format_changed);
         REQUIRE(result.after.interface_mode == HopCanInterfaceMode::kCan20);
-        const auto sent = opened.transport->sent();
+        REQUIRE_FALSE(opened.device->is_open());
+        REQUIRE_THROWS_AS(opened.device->get_angles(), linkerbot::hand::DeviceNotReadyError);
+        const auto &sent = opened.sent;
         REQUIRE(count_prefix(sent, {0x35, 0x06, 0x01, 0x01}, true) == 1);
         REQUIRE(count_prefix(sent, {0x35, 0x1E, 0x01, 0x01}, false) == 1);
     }

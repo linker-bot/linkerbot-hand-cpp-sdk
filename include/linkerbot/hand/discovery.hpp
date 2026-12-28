@@ -79,6 +79,9 @@ namespace linkerbot::hand {
         // The legacy default selects automatic HOP discovery across all models.
         // A non-default list requests a directed scan of those HOP endpoints.
         std::vector<uint32_t> o30_request_ids{0x001U, 0x002U};
+        // Use BRS for HOP CAN FD probes and devices opened from their results.
+        // Classic CAN and non-HOP probes are unaffected.
+        bool hop_brs = false;
 
         // Backend-specific settings stay isolated from the common scan policy.
         PCANDiscoveryConfig pcan;
@@ -287,7 +290,7 @@ namespace linkerbot::hand {
         DiscoveryCandidate(DiscoveryChannel channel, TransportKind wire_protocol, DiscoveryAddress address,
                            DiscoveryStatus status, DeviceIdentity identity, DiscoveryTransportSpec transport,
                            std::optional<DeviceCapabilities> capabilities = {},
-                           std::vector<DiscoveryProblem> problems = {});
+                           std::vector<DiscoveryProblem> problems = {}, bool hop_brs = false);
 
         [[nodiscard]] const DiscoveryChannel &channel() const noexcept;
         [[nodiscard]] TransportKind wire_protocol() const noexcept;
@@ -329,6 +332,7 @@ namespace linkerbot::hand {
         DiscoveryTransportSpec transport_;
         std::optional<DeviceCapabilities> capabilities_;
         std::vector<DiscoveryProblem> problems_;
+        bool hop_brs_ = false;
     };
 
     class DiscoveryReport {

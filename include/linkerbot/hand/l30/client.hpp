@@ -109,6 +109,7 @@ namespace linkerbot::hand::l30 {
 
     private:
         friend class L30;
+        void observe_reports();
         void drain_calls() { calls_.drain(); }
         [[nodiscard]] std::vector<uint8_t> request(uint8_t parent, uint8_t subcmd, uint8_t access,
                                                    const std::vector<uint8_t> &payload, uint8_t wire_bytes,

@@ -235,8 +235,8 @@ namespace linkerbot::hand {
                 try {
                     const auto deadline = runtime::deadline_after(config_.recovery_timeout);
                     lifecycle(
-                        owner, "recover", [owner, deadline] { owner->recover_backend(deadline); },
-                        config_.recovery_timeout, generation);
+                        owner, "recover", [owner, deadline] { owner->recover_backend(deadline); }, deadline,
+                        generation);
                     attempts.finish(now(), true, false, 0);
                 } catch (const HandError &error) {
                     const auto code = error.code();
@@ -331,25 +331,27 @@ namespace linkerbot::hand {
         }
 
         void lifecycle(const std::shared_ptr<Impl> &owner, const char *operation, const std::function<void()> &action,
-                       std::optional<std::chrono::milliseconds> caller_timeout = {},
-                       std::optional<uint64_t> retry_generation = {}) {
+                       runtime::Deadline deadline, std::optional<uint64_t> retry_generation = {},
+                       std::unique_lock<std::timed_mutex> lock = {}) {
             const bool independent =
                 config_.runtime_behavior == RuntimeBehavior::kPython && std::string_view(operation) == "recover";
-            const auto deadline = runtime::deadline_after(caller_timeout.value_or(config_.shutdown_timeout));
-            const auto expired = [&] {
+            const auto expired = [&](bool started = false) {
                 if (independent) {
-                    throw TimeoutError("caller recovery wait expired; recovery continues");
+                    throw TimeoutError(started ? "caller recovery wait expired; recovery continues"
+                                               : "caller recovery wait expired before recovery was admitted");
                 }
                 shutdown_expired(operation);
             };
-            std::unique_lock<std::timed_mutex> lock(lifecycle_mutex_, std::defer_lock);
+            if (!lock.owns_lock()) {
+                lock = std::unique_lock<std::timed_mutex>(lifecycle_mutex_, std::defer_lock);
+            }
             if (retry_generation) {
                 // A close holds this lock until its worker has joined the
                 // monitor. Never wait behind it or repeat a manual recovery.
                 if (!lock.try_lock() || generation_ != *retry_generation) {
                     return;
                 }
-            } else if (!lock.try_lock_until(deadline)) {
+            } else if (!lock.owns_lock() && !lock.try_lock_until(deadline)) {
                 expired();
             }
             if (lifecycle_result_.valid()) {
@@ -358,7 +360,7 @@ namespace linkerbot::hand {
                     const auto shared = lifecycle_result_;
                     lock.unlock();
                     if (shared.wait_until(deadline) != std::future_status::ready) {
-                        expired();
+                        expired(true);
                     }
                     shared.get();
                     return;
@@ -376,6 +378,9 @@ namespace linkerbot::hand {
                 if (state_ == State::kClosed && !backend_) {
                     return;
                 }
+            }
+            if (independent && runtime::Clock::now() >= deadline) {
+                expired();
             }
             lifecycle_is_recovery_ = std::string_view(operation) == "recover";
             auto result = std::make_shared<std::promise<void>>();
@@ -405,7 +410,7 @@ namespace linkerbot::hand {
                 const auto shared = lifecycle_result_;
                 lock.unlock();
                 if (shared.wait_until(deadline) != std::future_status::ready) {
-                    expired();
+                    expired(true);
                 }
                 shared.get();
                 return;
@@ -465,9 +470,13 @@ namespace linkerbot::hand {
             uint64_t generation;
         };
 
-        [[nodiscard]] ExecutionContext capture(const char *operation) const {
+        [[nodiscard]] ExecutionContext capture(const char *operation,
+                                               std::optional<uint64_t> expected_generation = {}) const {
             const std::lock_guard<std::mutex> lock(mutex_);
             static_cast<void>(require_ready(operation));
+            if (expected_generation && *expected_generation != cache_generation_) {
+                throw DeviceNotReadyError("command belongs to a previous hand connection");
+            }
             return {backend_, capabilities_unlocked(), generation_};
         }
 
@@ -481,9 +490,15 @@ namespace linkerbot::hand {
             }
         }
 
-        [[nodiscard]] std::shared_lock<std::shared_mutex> begin_io(const ExecutionContext &context,
-                                                                   const char *operation) {
-            std::shared_lock<std::shared_mutex> lease(io_mutex_);
+        [[nodiscard]] std::shared_lock<std::shared_timed_mutex>
+        begin_io(const ExecutionContext &context, const char *operation,
+                 runtime::Deadline deadline = runtime::Deadline::max()) {
+            std::shared_lock<std::shared_timed_mutex> lease(io_mutex_, std::defer_lock);
+            if (deadline == runtime::Deadline::max()) {
+                lease.lock();
+            } else if (!lease.try_lock_until(deadline)) {
+                throw TimeoutError(std::string(operation) + " waiting for I/O admission");
+            }
             const std::lock_guard<std::mutex> lock(mutex_);
             check_context(context, operation);
             return lease;
@@ -639,8 +654,21 @@ namespace linkerbot::hand {
 
         [[nodiscard]] CommandHandle submit_raw(CommandSemantic semantic, const std::vector<double> &values,
                                                const char *operation,
-                                               std::optional<std::chrono::milliseconds> timeout = {}) {
-            const auto context = capture(operation);
+                                               std::optional<std::chrono::milliseconds> timeout = {},
+                                               std::optional<uint64_t> expected_generation = {}, bool force = false) {
+            const auto context = capture(operation, expected_generation);
+            if (force) {
+                constexpr auto op = DeviceOperation::kForceSetAngles;
+                if (semantic != CommandSemantic::kAngles || !context.capabilities.supports(op)) {
+                    throw UnsupportedOperationError("force_set_angles requires O30 with verified HOP 0.0.4");
+                }
+                unified_detail::CommandRequest request;
+                request.operation = op;
+                request.raw_values = validate_raw_angles(values, context.capabilities);
+                request.timeout = config_.command_timeout;
+                request.ack_expectation = AckExpectation::kRequired;
+                return enqueue(context, std::move(request), "force_set_angles");
+            }
             const auto &capabilities = context.capabilities;
             const auto *command = capabilities.command(semantic);
             if (!command) {
@@ -674,7 +702,7 @@ namespace linkerbot::hand {
                 request.prepare_execution = [this, context, operation, valid = request.generation_valid](
                                                 runtime::CancellationToken cancellation) {
                     struct Prepared {
-                        std::shared_lock<std::shared_mutex> io;
+                        std::shared_lock<std::shared_timed_mutex> io;
                         std::shared_ptr<void> lane;
                     };
                     auto prepared = std::make_shared<Prepared>(Prepared{begin_io(context, operation), {}});
@@ -684,7 +712,7 @@ namespace linkerbot::hand {
             }
             auto execute = [this, context, operation](const unified_detail::CommandRequest &accepted) {
                 try {
-                    std::optional<std::shared_lock<std::shared_mutex>> lease;
+                    std::optional<std::shared_lock<std::shared_timed_mutex>> lease;
                     if (!accepted.execution_lease) {
                         lease.emplace(begin_io(context, operation));
                     }
@@ -757,6 +785,7 @@ namespace linkerbot::hand {
 
         [[nodiscard]] unified_detail::TelemetrySample
         read_raw(TelemetrySemantic semantic, std::chrono::milliseconds timeout, const char *operation) {
+            const auto deadline = runtime::deadline_after(timeout);
             const auto context = capture(operation);
             const auto &capabilities = context.capabilities;
             if (std::find(capabilities.firmware_unsupported_telemetry.begin(),
@@ -768,12 +797,9 @@ namespace linkerbot::hand {
                 throw UnsupportedOperationError(std::string("configured hand model does not support ") + operation,
                                                 {operation, unified_detail::model_name(config_.model)});
             }
-            if (timeout.count() <= 0) {
-                throw ValidationError(std::string(operation) + " timeout must be positive",
-                                      {operation, unified_detail::model_name(config_.model)});
-            }
-            auto lease = begin_io(context, operation);
-            auto sample = complete_io(context, operation, [&] { return context.backend->read(semantic, timeout); });
+            auto lease = begin_io(context, operation, deadline);
+            auto sample = complete_io(context, operation,
+                                      [&] { return context.backend->read(semantic, runtime::remaining(deadline)); });
             auto generation = context.backend->connection_generation();
             finish_io(context, operation);
             if (config_.runtime_behavior == RuntimeBehavior::kPython) {
@@ -785,9 +811,11 @@ namespace linkerbot::hand {
             return sample;
         }
 
-        [[nodiscard]] CommandHandle enqueue_operation(DeviceOperation operation, std::chrono::milliseconds timeout,
-                                                      const char *name) {
-            const auto context = capture(name);
+        [[nodiscard]] CommandHandle enqueue_operation(const ExecutionContext &context, DeviceOperation operation,
+                                                      std::chrono::milliseconds timeout, const char *name) {
+            if (operation == DeviceOperation::kForceSetAngles) {
+                throw ValidationError("force_set_angles requires a target vector");
+            }
             if (config_.runtime_behavior == RuntimeBehavior::kPython && operation == DeviceOperation::kSaveParameters &&
                 context.capabilities.supports(DeviceOperation::kSaveParametersConfirmed)) {
                 operation = DeviceOperation::kSaveParametersConfirmed;
@@ -821,20 +849,62 @@ namespace linkerbot::hand {
             }
             if (config_.runtime_behavior == RuntimeBehavior::kPython ||
                 (config_.model == Model::kO30 && operation == DeviceOperation::kClearFaults)) {
-                return enqueue_operation(operation, budget, name);
+                return enqueue_operation(context, operation, budget, name);
             }
             auto lease = begin_io(context, name);
             return complete_io(context, name, [&] { return context.backend->operate(operation, budget); });
         }
 
+        // Native identity is attached by the facade, not projected by the
+        // backend. A refresh must not erase the source sequence used to
+        // reject in-flight snapshots from before a newer publication.
+        bool identity_changed_locked() const {
+            return config_.runtime_behavior != RuntimeBehavior::kPython && identity_ &&
+                   (!cached_snapshot_.device_info || cached_snapshot_.device_info->timestamp != identity_->timestamp);
+        }
+
+        bool cache_unchanged(uint64_t generation, uint64_t revision) const {
+            std::shared_ptr<unified_detail::DeviceBackend> backend;
+            uint64_t physical_generation;
+            std::optional<uint64_t> source;
+            const auto matches = [&] {
+                return state_ == State::kReady && cache_valid_ && cache_generation_ == generation &&
+                       cache_revision_ == revision && cached_source_sequence_ == source && !identity_changed_locked();
+            };
+            {
+                const std::lock_guard lock(mutex_);
+                if (state_ == State::kClosed) {
+                    return !cache_valid_ && cached_snapshot_.connection_generation == generation &&
+                           cached_snapshot_.snapshot_sequence == revision;
+                }
+                source = cached_source_sequence_;
+                if (!source || !matches()) {
+                    return false;
+                }
+                backend = backend_;
+                physical_generation = cache_physical_generation_;
+            }
+            // A physical fault can invalidate the cache even without a publication.
+            if (!backend->cache_unchanged(*source, physical_generation)) {
+                return false;
+            }
+            const std::lock_guard lock(mutex_);
+            return backend_ == backend && matches();
+        }
+
         void run_stream(const std::shared_ptr<EventQueue<HandEvent>> &queue) {
             std::map<TelemetrySemantic, std::chrono::steady_clock::time_point> last_seen;
+            uint64_t generation = 0, revision = 0;
             while (!stream_stop_.load(std::memory_order_acquire)) {
                 try {
                     // Streams and explicit snapshots must expose the same
                     // generation, sequence and freshness metadata for all fields.
-                    auto snapshot = this->snapshot();
-                    unified_detail::publish_snapshot_events(snapshot, queue, last_seen);
+                    if (!cache_unchanged(generation, revision)) {
+                        auto snapshot = this->snapshot();
+                        generation = snapshot.connection_generation;
+                        revision = snapshot.snapshot_sequence;
+                        unified_detail::publish_snapshot_events(snapshot, queue, last_seen);
+                    }
                 } catch (...) {
                     break;
                 }
@@ -886,7 +956,7 @@ namespace linkerbot::hand {
         bool reconnect_stop_ = true;
         bool reconnect_blocked_ = false;
         std::shared_future<void> lifecycle_result_;
-        std::shared_mutex io_mutex_;
+        std::shared_timed_mutex io_mutex_;
         std::shared_ptr<unified_detail::DeviceBackend> backend_;
         std::shared_ptr<unified_detail::PythonHealthMetrics> python_health_;
         std::optional<DeviceCapabilities> python_health_capabilities_;
@@ -905,7 +975,6 @@ namespace linkerbot::hand {
         uint64_t cache_revision_ = 0;
         std::optional<uint64_t> cached_source_sequence_;
         uint64_t snapshot_sequence_ = 0;
-        std::optional<std::chrono::steady_clock::time_point> last_snapshot_time_;
         mutable std::mutex snapshot_wait_mutex_;
         mutable std::condition_variable snapshot_cv_;
         std::mutex stream_mutex_;
@@ -987,7 +1056,6 @@ namespace linkerbot::hand {
             impl_->identity_.reset();
             impl_->verified_capabilities_.reset();
             impl_->snapshot_sequence_ = 0;
-            impl_->last_snapshot_time_.reset();
             expected = impl_->expected_identity_;
         }
         std::shared_ptr<unified_detail::DeviceBackend> next;
@@ -1057,10 +1125,12 @@ namespace linkerbot::hand {
         }
     }
 
-    void HandDevice::close() {
+    void HandDevice::close() { close_until(runtime::deadline_after(impl_->config_.shutdown_timeout)); }
+
+    void HandDevice::close_until(std::chrono::steady_clock::time_point deadline) {
         impl_->assert_external_lifecycle();
         impl_->request_close();
-        impl_->lifecycle(impl_, "close", [owner = impl_] { owner->close_backend(); });
+        impl_->lifecycle(impl_, "close", [owner = impl_] { owner->close_backend(); }, deadline);
     }
 
     void HandDevice::Impl::close_backend() {
@@ -1084,7 +1154,6 @@ namespace linkerbot::hand {
             impl_->verified_capabilities_.reset();
             impl_->polling_plan_.reset();
             impl_->snapshot_sequence_ = 0;
-            impl_->last_snapshot_time_.reset();
         }
         impl_->snapshot_cv_.notify_all();
         impl_->stop_stream();
@@ -1099,7 +1168,7 @@ namespace linkerbot::hand {
             error = std::current_exception();
         }
         {
-            const std::unique_lock<std::shared_mutex> drain(impl_->io_mutex_);
+            const std::unique_lock<std::shared_timed_mutex> drain(impl_->io_mutex_);
             const std::lock_guard<std::mutex> lock(impl_->mutex_);
             if (!error) {
                 impl_->backend_.reset();
@@ -1160,14 +1229,15 @@ namespace linkerbot::hand {
     }
 
     DeviceIdentity HandDevice::verify_identity(std::chrono::milliseconds timeout) {
+        const auto deadline = runtime::deadline_after(timeout);
         impl_->assert_external_lifecycle();
         impl_->ensure_ready("verify_identity");
-        const std::lock_guard<std::timed_mutex> lifecycle(impl_->lifecycle_mutex_);
+        std::unique_lock<std::timed_mutex> lifecycle(impl_->lifecycle_mutex_, std::defer_lock);
+        if (!lifecycle.try_lock_until(deadline)) {
+            throw TimeoutError("identity verification waiting for lifecycle admission");
+        }
         impl_->retain_snapshot();
         const auto context = impl_->capture("verify_identity");
-        if (timeout.count() <= 0) {
-            throw ValidationError("verify_identity timeout must be positive");
-        }
         std::optional<PollingPlan> restore;
         {
             const std::lock_guard<std::mutex> lock(impl_->mutex_);
@@ -1183,9 +1253,11 @@ namespace linkerbot::hand {
             impl_->verified_capabilities_.reset();
         }
         context.backend->cancel_commands();
-        const std::unique_lock<std::shared_mutex> drain(impl_->io_mutex_);
+        std::unique_lock<std::shared_timed_mutex> drain(impl_->io_mutex_, std::defer_lock);
         try {
-            const auto deadline = runtime::deadline_after(timeout);
+            if (!drain.try_lock_until(deadline)) {
+                throw TimeoutError("identity verification waiting for active I/O");
+            }
             // The RTU poller runs outside the facade's I/O barrier. Join it
             // before replacing the cancelled token, and restart only after a match.
             if (impl_->config_.rs485) {
@@ -1203,11 +1275,7 @@ namespace linkerbot::hand {
             } else {
                 context.backend->resume_admission();
             }
-            const auto identity_timeout = runtime::remaining(deadline);
-            if (identity_timeout.count() <= 0) {
-                throw TimeoutError("identity verification deadline expired");
-            }
-            auto identity = context.backend->verify_identity(impl_->config_.side, identity_timeout);
+            auto identity = context.backend->verify_identity(impl_->config_.side, runtime::remaining(deadline));
             unified_detail::validate_connection_identity(
                 identity, impl_->config_,
                 impl_->expected_identity_
@@ -1268,32 +1336,28 @@ namespace linkerbot::hand {
 
     HopCanConfiguration HandDevice::get_can_configuration(std::chrono::milliseconds timeout) {
         constexpr const char *operation = "get_can_configuration";
+        const auto deadline = runtime::deadline_after(timeout);
         const auto context = impl_->capture(operation);
         if (!context.capabilities.operations.read_can_configuration) {
             throw UnsupportedOperationError("configured hand model does not support get_can_configuration",
                                             {operation, unified_detail::model_name(impl_->config_.model)});
         }
-        if (timeout.count() <= 0) {
-            throw ValidationError("get_can_configuration timeout must be positive",
-                                  {operation, unified_detail::model_name(impl_->config_.model)});
-        }
-        auto lease = impl_->begin_io(context, operation);
-        return impl_->complete_io(context, operation, [&] { return context.backend->read_can_configuration(timeout); });
+        auto lease = impl_->begin_io(context, operation, deadline);
+        return impl_->complete_io(context, operation,
+                                  [&] { return context.backend->read_can_configuration(deadline); });
     }
 
     std::vector<o30::SensorInfo> HandDevice::get_sensor_info(std::chrono::milliseconds timeout) {
         constexpr const char *operation = "get_sensor_info";
-        if (timeout.count() <= 0) {
-            throw ValidationError("sensor information timeout must be positive");
-        }
+        const auto deadline = runtime::deadline_after(timeout);
         const auto context = impl_->capture(operation);
-        auto lease = impl_->begin_io(context, operation);
+        auto lease = impl_->begin_io(context, operation, deadline);
         return impl_->complete_io(context, operation, [&] {
             const auto *force = context.capabilities.telemetry_channel(TelemetrySemantic::kForce);
             if (force &&
                 (force->raw_encoding == "o30_tactile_descriptor" || force->raw_encoding == "hop_tactile_descriptor" ||
                  force->projection == "tactile_descriptor")) {
-                return context.backend->read_sensor_info(timeout);
+                return context.backend->read_sensor_info(runtime::remaining(deadline));
             }
             if (!force) {
                 return std::vector<o30::SensorInfo>{};
@@ -1322,67 +1386,93 @@ namespace linkerbot::hand {
         });
     }
 
-    void HandDevice::write_can_configuration(uint8_t si, const std::vector<uint8_t> &payload,
-                                             std::chrono::milliseconds timeout) {
-        constexpr const char *operation = "write_can_configuration";
+    template <class Apply>
+    void HandDevice::configure_can(const char *operation, std::chrono::milliseconds timeout, Apply apply,
+                                   std::optional<uint64_t> expected_generation) {
         if (timeout.count() <= 0) {
             throw ValidationError("CAN configuration timeout must be positive");
         }
-        const bool legacy = impl_->config_.l6_protocol != L6Protocol::kClassic;
-        (void)detail::hop_can_write_rts(si, payload.data(), payload.size(), legacy);
+        const auto deadline = runtime::deadline_after(timeout);
+        impl_->assert_external_lifecycle();
+        const auto context = impl_->capture(operation, expected_generation);
+        if (!context.capabilities.operations.write_can_configuration) {
+            throw UnsupportedOperationError("configured hand does not support CAN configuration writes");
+        }
         std::exception_ptr error;
         {
-            const std::lock_guard<std::timed_mutex> lifecycle(impl_->lifecycle_mutex_);
-            const auto context = impl_->capture(operation);
-            if (!context.capabilities.operations.write_can_configuration) {
-                throw UnsupportedOperationError("configured hand does not support CAN configuration writes");
+            std::unique_lock<std::timed_mutex> lifecycle(impl_->lifecycle_mutex_, std::defer_lock);
+            if (!lifecycle.try_lock_until(deadline)) {
+                throw TimeoutError("CAN configuration waiting for lifecycle admission");
             }
-            auto lease = impl_->begin_io(context, operation);
             {
                 const std::lock_guard<std::mutex> lock(impl_->mutex_);
                 impl_->check_context(context, operation);
                 if (impl_->polling_plan_) {
                     throw LifecycleError("stop polling before changing CAN ID, BRS or bitrates");
                 }
-                impl_->state_.store(Impl::State::kClosing, std::memory_order_release);
-                impl_->open_.store(false, std::memory_order_release);
-                impl_->scheduler_->invalidate(
-                    std::make_exception_ptr(DeviceNotReadyError("CAN configuration is changing")));
             }
+            // Block old-format I/O until readback confirms the wire is unchanged
+            // or the old generation is fenced. Do not consume another full budget.
+            std::unique_lock<std::shared_timed_mutex> io(impl_->io_mutex_, std::defer_lock);
+            if (!io.try_lock_until(deadline)) {
+                throw TimeoutError("CAN configuration waiting for active I/O");
+            }
+            impl_->finish_io(context, operation);
+            bool attempted = false;
             try {
-                context.backend->write_can_configuration(si, payload, timeout);
+                if (!apply(*context.backend, deadline, attempted)) {
+                    return;
+                }
             } catch (...) {
+                if (!attempted) {
+                    throw; // Admission, validation and reads cannot change the wire.
+                }
                 error = std::current_exception();
             }
-            // Fence all admissions before releasing lifecycle and closing a route
-            // whose address or baud rate may have changed.
-            impl_->request_close(false);
+            // A write with unconfirmed readback may also have switched the wire.
+            impl_->request_close();
+            io.unlock();
+            // A close/open pair must not slip between fencing the old wire and
+            // retiring its backend. The close worker needs I/O, not lifecycle.
+            impl_->lifecycle(
+                impl_, "close", [owner = impl_] { owner->close_backend(); },
+                runtime::deadline_after(impl_->config_.shutdown_timeout), {}, std::move(lifecycle));
         }
-        close();
         if (error) {
             std::rethrow_exception(error);
         }
     }
 
+    void HandDevice::write_can_configuration(uint8_t si, const std::vector<uint8_t> &payload,
+                                             std::chrono::milliseconds timeout) {
+        write_can_configuration(si, payload, timeout, std::nullopt);
+    }
+
+    void HandDevice::write_can_configuration(uint8_t si, const std::vector<uint8_t> &payload,
+                                             std::chrono::milliseconds timeout,
+                                             std::optional<uint64_t> expected_generation) {
+        const bool legacy = impl_->config_.l6_protocol != L6Protocol::kClassic;
+        (void)detail::hop_can_write_rts(si, payload.data(), payload.size(), legacy);
+        configure_can(
+            "write_can_configuration", timeout,
+            [&](auto &backend, auto deadline, bool &attempted) {
+                backend.write_can_configuration(si, payload, deadline, attempted);
+                return true;
+            },
+            expected_generation);
+    }
+
     HopCanModeSwitchResult HandDevice::set_can_interface_mode(HopCanInterfaceMode mode, bool save_to_flash,
                                                               std::chrono::milliseconds timeout) {
-        constexpr const char *operation = "set_can_interface_mode";
-        const auto context = impl_->capture(operation);
-        if (!context.capabilities.operations.write_can_configuration) {
-            throw UnsupportedOperationError("configured hand model does not support set_can_interface_mode",
-                                            {operation, unified_detail::model_name(impl_->config_.model)});
-        }
-        if (timeout.count() <= 0) {
-            throw ValidationError("set_can_interface_mode timeout must be positive",
-                                  {operation, unified_detail::model_name(impl_->config_.model)});
-        }
         if (!is_hop_can_interface_mode(mode)) {
-            throw ValidationError("CAN interface mode must be classic CAN 2.0 (1) or CAN FD (2)",
-                                  {operation, unified_detail::model_name(impl_->config_.model)});
+            throw ValidationError("CAN interface mode must be classic CAN 2.0 (1) or CAN FD (2)");
         }
-        auto lease = impl_->begin_io(context, operation);
-        return impl_->complete_io(
-            context, operation, [&] { return context.backend->set_can_interface_mode(mode, save_to_flash, timeout); });
+        HopCanModeSwitchResult result;
+        configure_can("set_can_interface_mode", timeout, [&](auto &backend, auto deadline, bool &attempted) {
+            result = backend.set_can_interface_mode(mode, save_to_flash, deadline, attempted);
+            return result.active_format_changed;
+        });
+        return result;
     }
 
     DeviceIdentity HandDevice::refresh_device_info(std::chrono::milliseconds timeout) {
@@ -1411,7 +1501,7 @@ namespace linkerbot::hand {
                 std::make_exception_ptr(UnsupportedOperationError("A30 joint mapping is being checked")));
         }
         try {
-            auto lease = impl_->begin_io(context, "refresh_device_info");
+            auto lease = impl_->begin_io(context, "refresh_device_info", deadline);
             auto identity = [&] {
                 try {
                     return context.backend->refresh_identity(
@@ -1447,7 +1537,6 @@ namespace linkerbot::hand {
             if (checking_mapping) {
                 impl_->a30_mapping_unverified_ = false;
             }
-            impl_->cached_source_sequence_.reset();
             return identity;
         } catch (const HandError &error) {
             if (checking_mapping && error.code() == ErrorCode::kTimeout && context.backend->a30_mapping_verified()) {
@@ -1511,20 +1600,14 @@ namespace linkerbot::hand {
     }
 
     CommandHandle HandDevice::set_angles(const std::vector<int32_t> &values) {
-        const auto context = impl_->capture("set_angles");
-        const auto &capabilities = context.capabilities;
-        const auto *command = capabilities.command(CommandSemantic::kAngles);
-        if (!command) {
-            throw UnsupportedOperationError("configured hand model does not support angle commands",
-                                            {"set_angles", unified_detail::model_name(impl_->config_.model), "angles"});
-        }
-        std::vector<double> raw(values.begin(), values.end());
-        raw = validate_raw_angles(raw, capabilities);
-        const auto expectation =
-            command->ack_support == AckSupport::kRequired ? AckExpectation::kRequired : AckExpectation::kNone;
-        return impl_->enqueue(context,
-                              {CommandSemantic::kAngles, std::move(raw), impl_->config_.command_timeout, expectation},
-                              "set_angles");
+        return impl_->submit_raw(CommandSemantic::kAngles, {values.begin(), values.end()}, "set_angles");
+    }
+
+    CommandHandle HandDevice::submit_if_current(uint64_t generation, CommandSemantic semantic,
+                                                const std::vector<double> &values, bool force_angles) {
+        const auto budget =
+            semantic == CommandSemantic::kTorques ? std::chrono::milliseconds{300} : impl_->config_.command_timeout;
+        return impl_->submit_raw(semantic, values, "submit", budget, generation, force_angles);
     }
 
     CommandHandle HandDevice::set_percent_angles(const std::vector<float> &values) {
@@ -1580,39 +1663,39 @@ namespace linkerbot::hand {
     LINKERBOT_HAND_DEFINE_OPERATION(disable, kDisable)
     CommandHandle HandDevice::save_parameters() {
         if (impl_->config_.runtime_behavior == RuntimeBehavior::kPython) {
-            return impl_->enqueue_operation(DeviceOperation::kSaveParameters,
+            return impl_->enqueue_operation(impl_->capture("save_parameters"), DeviceOperation::kSaveParameters,
                                             impl_->config_.response_timeout.value_or(std::chrono::milliseconds{200}),
                                             "save_parameters");
         }
         return impl_->operate(DeviceOperation::kSaveParameters, "save_parameters");
     }
     CommandHandle HandDevice::submit_operation(DeviceOperation operation, std::chrono::milliseconds timeout) {
-        if (operation == DeviceOperation::kForceSetAngles) {
-            throw ValidationError("force_set_angles requires a target vector");
+        return impl_->enqueue_operation(impl_->capture("submit_operation"), operation, timeout, "submit_operation");
+    }
+
+    CommandHandle HandDevice::submit_operation_if_current(uint64_t generation, DeviceOperation operation) {
+        auto timeout = std::chrono::milliseconds{100};
+        if (operation == DeviceOperation::kSaveParameters) {
+            timeout = impl_->config_.response_timeout.value_or(std::chrono::milliseconds{200});
+        } else if (operation == DeviceOperation::kCalibrate) {
+            timeout = std::chrono::milliseconds{300};
         }
-        return impl_->enqueue_operation(operation, timeout, "submit_operation");
+        return impl_->enqueue_operation(impl_->capture("submit_operation", generation), operation, timeout,
+                                        "submit_operation");
     }
 
     CommandHandle HandDevice::force_set_angles(const std::vector<int32_t> &values) {
-        constexpr auto op = DeviceOperation::kForceSetAngles;
-        const auto context = impl_->capture("force_set_angles");
-        if (!context.capabilities.supports(op)) {
-            throw UnsupportedOperationError("force_set_angles requires O30 with verified HOP 0.0.4");
-        }
-        unified_detail::CommandRequest request;
-        request.operation = op;
-        request.raw_values = validate_raw_angles({values.begin(), values.end()}, context.capabilities);
-        request.timeout = impl_->config_.command_timeout;
-        request.ack_expectation = AckExpectation::kRequired;
-        return impl_->enqueue(context, std::move(request), "force_set_angles");
+        return impl_->submit_raw(CommandSemantic::kAngles, {values.begin(), values.end()}, "force_set_angles", {}, {},
+                                 true);
     }
 
     CommandHandle HandDevice::save_parameters_confirmed(std::chrono::milliseconds timeout) {
-        return impl_->enqueue_operation(DeviceOperation::kSaveParametersConfirmed, timeout,
+        return impl_->enqueue_operation(impl_->capture("save_parameters_confirmed"),
+                                        DeviceOperation::kSaveParametersConfirmed, timeout,
                                         "save_parameters_confirmed");
     }
     CommandHandle HandDevice::calibrate(std::chrono::milliseconds timeout) {
-        return impl_->enqueue_operation(DeviceOperation::kCalibrate, timeout, "calibrate");
+        return impl_->enqueue_operation(impl_->capture("calibrate"), DeviceOperation::kCalibrate, timeout, "calibrate");
     }
 
 #undef LINKERBOT_HAND_DEFINE_OPERATION
@@ -1658,13 +1741,10 @@ namespace linkerbot::hand {
     }
 
     ForceSample HandDevice::get_force(const std::vector<std::string> &fields, std::chrono::milliseconds timeout) {
-        if (timeout.count() <= 0) {
-            throw ValidationError("get_force timeout must be positive");
-        }
+        const auto deadline = runtime::deadline_after(timeout);
         for (const auto &field : fields) {
             unified_detail::validate_force_field(field);
         }
-        const auto deadline = std::chrono::steady_clock::now() + timeout;
         const auto context = impl_->capture("get_force");
         const auto &capabilities = context.capabilities;
         const auto *force = capabilities.telemetry_channel(TelemetrySemantic::kForce);
@@ -1685,7 +1765,7 @@ namespace linkerbot::hand {
                 requested.push_back(name);
             }
         }
-        auto lease = impl_->begin_io(context, "get_force");
+        auto lease = impl_->begin_io(context, "get_force", deadline);
         auto &selected = *context.backend;
         std::vector<TelemetrySemantic> queries;
         for (const auto &name : requested) {
@@ -1721,21 +1801,14 @@ namespace linkerbot::hand {
         }
         ForceSample result;
         for (const auto query : queries) {
-            auto remaining =
-                std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
             const bool optional_scalar = fields.empty() && capabilities.model == Model::kL20Lite &&
                                          query == TelemetrySemantic::kForceFns && result.field("fn");
-            if (remaining.count() <= 0) {
-                if (optional_scalar) {
-                    break;
-                }
-                throw TimeoutError("get_force total timeout expired");
-            }
-            if (optional_scalar) {
-                remaining = std::min(remaining, impl_->config_.transaction_timeout);
-            }
             ForceSample sample;
             try {
+                auto remaining = runtime::remaining(deadline);
+                if (optional_scalar) {
+                    remaining = std::min(remaining, impl_->config_.transaction_timeout);
+                }
                 sample = std::get<ForceSample>(
                     impl_->complete_io(context, "get_force", [&] { return selected.read(query, remaining); }));
             } catch (const TimeoutError &) {
@@ -1827,45 +1900,8 @@ namespace linkerbot::hand {
         const std::lock_guard<std::mutex> lock(mutex_);
         check_context(context, "get_snapshot");
 
-        std::optional<std::chrono::steady_clock::time_point> latest_sample;
-        const auto observe_sample = [&latest_sample](const auto &sample) {
-            if (sample && sample->meta.collected_at &&
-                (!latest_sample || *sample->meta.collected_at > *latest_sample)) {
-                latest_sample = sample->meta.collected_at;
-            }
-        };
-        observe_sample(result.position_kp);
-        observe_sample(result.position_kd);
-        observe_sample(result.torque_kd);
-        observe_sample(result.torque_limits);
-        observe_sample(result.motion_times);
-        observe_sample(result.limit_compensations);
-        observe_sample(result.configured_angles);
-        observe_sample(result.voltage_limits);
-        observe_sample(result.temperature_limits);
-        observe_sample(result.configured_torques);
-        observe_sample(result.angles);
-        observe_sample(result.measured_speeds);
-        observe_sample(result.configured_speeds);
-        observe_sample(result.configured_accelerations);
-        observe_sample(result.currents);
-        observe_sample(result.current_limits);
-        observe_sample(result.torques);
-        observe_sample(result.temperatures);
-        observe_sample(result.force);
-        observe_sample(result.faults);
-        observe_sample(result.voltages);
-        observe_sample(result.stall_detection_times);
-        observe_sample(result.stall_thresholds);
-        observe_sample(result.stall_hold_currents);
-        observe_sample(result.stall_hold_torques);
-        if (latest_sample && (!last_snapshot_time_ || *last_snapshot_time_ != *latest_sample)) {
-            ++snapshot_sequence_;
-            last_snapshot_time_ = latest_sample;
-            snapshot_cv_.notify_all();
-        }
-        if (config_.runtime_behavior != RuntimeBehavior::kPython) {
-            result.snapshot_sequence = snapshot_sequence_;
+        const bool python = config_.runtime_behavior == RuntimeBehavior::kPython;
+        if (!python) {
             result.device_info = identity_;
         }
         result.connection_generation =
@@ -1924,11 +1960,13 @@ namespace linkerbot::hand {
         }
         // A filtered wait can deliberately observe an older, non-command view.
         // A concurrent reader can also have published a newer snapshot first.
-        const bool python = config_.runtime_behavior == RuntimeBehavior::kPython;
-        if (!include_feedback ||
-            (python && cache_valid_ && cached_snapshot_.connection_generation == cache_generation_ &&
-             result.snapshot_sequence < cached_snapshot_.snapshot_sequence)) {
+        if (!include_feedback || (cache_valid_ && cached_snapshot_.connection_generation == cache_generation_ &&
+                                  cached_source_sequence_ && result.snapshot_sequence < *cached_source_sequence_)) {
             return result;
+        }
+        const bool changed = cached_source_sequence_ != result.snapshot_sequence || identity_changed_locked();
+        if (changed) {
+            snapshot_cv_.notify_all();
         }
         auto retained = result;
         unified_detail::shape_cached_samples(retained, capabilities);
@@ -1937,7 +1975,7 @@ namespace linkerbot::hand {
             // Invalidating on close must advance the published revision, not
             // the number of calls that happened to project a changed view.
             cache_revision_ = result.snapshot_sequence;
-        } else if (!cache_valid_ || cached_source_sequence_ != result.snapshot_sequence) {
+        } else if (!cache_valid_ || changed) {
             ++cache_revision_;
         }
         retained.snapshot_sequence = cache_revision_;
@@ -1965,6 +2003,17 @@ namespace linkerbot::hand {
             return retained();
         }
         return retained();
+    }
+
+    std::optional<HandSnapshot> HandDevice::cached_snapshot_if_changed(uint64_t generation, uint64_t revision) const {
+        if (impl_->cache_unchanged(generation, revision)) {
+            return std::nullopt;
+        }
+        auto latest = get_cached_snapshot();
+        if (latest.connection_generation == generation && latest.snapshot_sequence == revision) {
+            return std::nullopt;
+        }
+        return latest;
     }
 
     HandSnapshot HandDevice::wait_for_snapshot(const HandSnapshot &previous, std::chrono::milliseconds timeout) const {
@@ -2147,7 +2196,7 @@ namespace linkerbot::hand {
         const auto preparation_deadline = runtime::deadline_after(timeout);
         impl_->lifecycle(
             impl_, "recover", [owner = impl_, preparation_deadline] { owner->recover_backend(preparation_deadline); },
-            timeout);
+            preparation_deadline);
     }
 
     void HandDevice::Impl::recover_backend(runtime::Deadline caller_preparation_deadline) {
@@ -2196,7 +2245,6 @@ namespace linkerbot::hand {
             impl_->identity_.reset();
             impl_->verified_capabilities_.reset();
             impl_->snapshot_sequence_ = 0;
-            impl_->last_snapshot_time_.reset();
         }
         impl_->snapshot_cv_.notify_all();
         impl_->stop_stream();
@@ -2211,7 +2259,7 @@ namespace linkerbot::hand {
                                             : std::min(caller_preparation_deadline, recovery_deadline);
         const auto preparation_deadline = std::min({execution_deadline, caller_preparation_deadline,
                                                     runtime::deadline_after(impl_->config_.shutdown_timeout)});
-        std::unique_lock<std::shared_mutex> drain(impl_->io_mutex_, std::defer_lock);
+        std::unique_lock<std::shared_timed_mutex> drain(impl_->io_mutex_, std::defer_lock);
         if (python) {
             while (!drain.try_lock()) {
                 if (runtime::Clock::now() >= preparation_deadline) {
@@ -2351,7 +2399,6 @@ namespace linkerbot::hand {
                     impl_->polling_plan_.reset();
                 }
                 impl_->snapshot_sequence_ = 0;
-                impl_->last_snapshot_time_.reset();
                 impl_->state_.store(Impl::State::kFaulted, std::memory_order_release);
             }
             impl_->snapshot_cv_.notify_all();

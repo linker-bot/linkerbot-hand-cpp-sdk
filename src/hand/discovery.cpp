@@ -397,10 +397,10 @@ namespace linkerbot::hand {
                                            DiscoveryAddress address, DiscoveryStatus status, DeviceIdentity identity,
                                            DiscoveryTransportSpec transport,
                                            std::optional<DeviceCapabilities> capabilities,
-                                           std::vector<DiscoveryProblem> problems)
+                                           std::vector<DiscoveryProblem> problems, bool hop_brs)
         : channel_(std::move(channel)), wire_protocol_(wire_protocol), address_(std::move(address)), status_(status),
           identity_(std::move(identity)), transport_(std::move(transport)), capabilities_(std::move(capabilities)),
-          problems_(std::move(problems)) {
+          problems_(std::move(problems)), hop_brs_(hop_brs) {
         if (!known_transport_kind(wire_protocol_)) {
             throw ValidationError("discovery candidate has an unknown wire protocol");
         }
@@ -409,6 +409,10 @@ namespace linkerbot::hand {
         }
         if (wire_protocol_ == TransportKind::kCanFd && channel_.kind() != TransportKind::kCanFd) {
             throw ValidationError("classic CAN channel cannot carry a CAN FD candidate");
+        }
+        if (hop_brs_ && (wire_protocol_ != TransportKind::kCanFd ||
+                         (address_.scheme() != "hop_endpoint" && address_.scheme() != "o30_hop_endpoint"))) {
+            throw ValidationError("HOP BRS requires a HOP CAN FD endpoint");
         }
         if (transport_.configuration_id() != channel_.configuration_id() ||
             transport_.provider() != channel_.provider() || transport_.channel() != channel_.name() ||
@@ -467,7 +471,7 @@ namespace linkerbot::hand {
         const auto bound = make_config({}, side);
         const auto endpoint = declared_capabilities(config).transport;
         const auto expected = declared_capabilities(bound).transport;
-        if (bound.model != config.model || endpoint.kind != expected.kind ||
+        if (bound.model != config.model || endpoint.kind != expected.kind || bound.hop_brs != config.hop_brs ||
             endpoint.request_id != expected.request_id || endpoint.response_id != expected.response_id ||
             endpoint.node_id != expected.node_id || bound.l30_protocol != config.l30_protocol ||
             (bound.rs485 &&
@@ -545,6 +549,7 @@ namespace linkerbot::hand {
         auto config = endpoint_config(model_spelling(identity_.model), resolved_side, protocol,
                                       serial ? transport_.native_channel() : channel_.name(), wire_protocol_,
                                       node ? *address_.node_id() : address_.request_id());
+        config.hop_brs = hop_brs_;
         apply_runtime_config(config, runtime);
         if (node) {
             config.host_address = address_.host_id();

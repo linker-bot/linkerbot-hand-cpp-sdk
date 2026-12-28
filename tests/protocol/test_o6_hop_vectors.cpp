@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <linkerbot/hand/api/can_configuration.hpp>
 #include <linkerbot/hand/o6/hop_protocol.hpp>
 
@@ -24,7 +25,7 @@ namespace {
 TEST_CASE("HOP device UID uses the data after the binary product-info header", "[protocol][o6-hop]") {
     // CAN FD rounds the 3-byte header and 32-byte UID field to 48 bytes.
     std::array<uint8_t, 48> reply{0x41, 0x39, 0x20};
-    constexpr std::string_view uid = "LHO6-03.3-632-R-B-1-D";
+    const std::string_view uid = GENERATE("LHO6-03.3-632-R-B-1-D", "LHO6B 01.4-00P6-R-B-3-A");
     std::copy(uid.begin(), uid.end(), reply.begin() + 3);
     const auto frame = wire::parse_frame(reply.data(), reply.size());
     REQUIRE(frame.mi == hp::kMiProductInfo);

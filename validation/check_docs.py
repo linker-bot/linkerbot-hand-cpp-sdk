@@ -62,9 +62,9 @@ def check(root):
     transport_version = minimum_transport_version(root)
     for relative in ["README.md", "README.zh-CN.md", "docs/en/guides/windows.md", "docs/zh/guides/windows.md"]:
         text = (root / relative).read_text(encoding="utf-8")
-        if f"git clone --branch {transport_version} https://github.com/linker-bot/linkerbot-transport-cpp.git" not in text:
+        if f"git clone --branch v{transport_version} https://github.com/linker-bot/linkerbot-transport-cpp.git" not in text:
             errors.append(f"Transport version drift: {relative}")
-        if f"git clone --branch {hand_version} https://github.com/linker-bot/linkerbot-hand-cpp-sdk.git linkerbot-hand-cpp" not in text:
+        if f"git clone --branch v{hand_version} https://github.com/linker-bot/linkerbot-hand-cpp-sdk.git linkerbot-hand-cpp" not in text:
             errors.append(f"Noncanonical clone command: {relative}")
         if "--target tests protocol-tests" not in text:
             errors.append(f"Missing explicit offline test targets: {relative}")

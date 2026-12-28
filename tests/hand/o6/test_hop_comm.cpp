@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <future>
 #include <initializer_list>
 #include <linkerbot/can/fake_transport.hpp>
@@ -409,14 +410,195 @@ TEST_CASE("O6 HOP identity rejects wrong model side and protocol", "[comm][o6-ho
     }
 }
 
-TEST_CASE("HOP broadcast discovers a nondefault O6 address and opens it", "[comm][discovery][o6-hop]") {
+TEST_CASE("O6B uses native six-axis HOP for both CAN modes", "[comm][o6b]") {
+    const auto policy = GENERATE(RuntimeBehavior::kAuto, RuntimeBehavior::kNative);
+    const std::string product = "LHO6B 01.4-00P6-R-B-3-A";
     for (const bool fd : {false, true}) {
-        CAPTURE(fd);
-        constexpr uint32_t id = 0x175;
+        CAPTURE(fd, policy);
+        auto firmware = std::make_shared<Firmware>(fd);
+        // Cover both the distinct short model and the shared O6 short model.
+        Firmware::put(firmware->info, 0, fd ? "LHO6B" : "O6", 16);
+        Firmware::put(firmware->info, 0x39, product, 32);
+        Firmware::put(firmware->info, 0xf1, "", 8);
+        auto cfg = config(0x123, fd);
+        cfg.runtime_behavior = policy;
+        cfg.model = Model::kO6B;
+        if (fd) {
+            cfg.o6_protocol = O6Protocol::kAuto;
+        }
+        cfg.identity_timeout = 2s;
+        cfg.command_timeout = 1s;
+        auto transport = firmware->transport(0x123);
+        auto *wire = transport.get();
+        auto session = linkerbot::transport::Session::own(std::move(transport));
+        HandDevice device(cfg, session);
+        device.open();
+        const auto identity = test_support::require_value(device.get_identity());
+        CHECK(identity.model == Model::kO6B);
+        CHECK(identity.side == HandSide::kRight);
+        CHECK(identity.device_uid == product);
+        CHECK(identity.product_code == product);
+        CHECK(identity.serial_number == product);
+        const auto requests = wire->sent();
+        CHECK(std::any_of(requests.begin(), requests.end(), [fd](const auto &frame) {
+            return frame.dlc == 3 && frame.data[0] == 0x41 && frame.data[1] == 0x39 &&
+                   frame.data[2] == (fd ? 0x20 : 0x05);
+        }));
+        CHECK(device.get_angles(1s).raw == std::vector<double>{10, 51, 255, 0, 128, 200});
+        CHECK(device.get_speeds(1s).raw.size() == 6);
+        CHECK(device.get_voltages(1s).raw.size() == 6);
+        CHECK(device.get_torques(1s).raw.size() == 6);
+        const std::vector<double> values{4, 9, 12, 16, 22, 30};
+        const auto torque_limit = device.set_torque_limits(values);
+        REQUIRE(torque_limit.wait_for(1s));
+        CHECK(torque_limit.stage() == CommandStage::kAcknowledged);
+        CHECK(device.get_torque_limits(1s).raw == values);
+        const auto motion_time = device.set_motion_times(values);
+        REQUIRE(motion_time.wait_for(1s));
+        CHECK(motion_time.stage() == CommandStage::kAcknowledged);
+        CHECK(device.get_motion_times(1s).raw == values);
+        wire->clear_sent();
+        CHECK_THROWS_AS(device.get_can_configuration(), UnsupportedOperationError);
+        CHECK_THROWS_AS(device.write_can_configuration(6, {1}, 1s), UnsupportedOperationError);
+        CHECK_THROWS_AS(device.set_can_interface_mode(HopCanInterfaceMode::kCan20, true), UnsupportedOperationError);
+        CHECK_THROWS_AS(device.save_parameters(), UnsupportedOperationError);
+        CHECK_THROWS_AS(device.save_parameters_confirmed(), UnsupportedOperationError);
+        CHECK(wire->sent().empty());
+        const std::vector<double> target{100, 110, 120, 130, 140, 150};
+        const auto command = device.set_angles({100, 110, 120, 130, 140, 150});
+        REQUIRE(command.wait_for(1s));
+        CHECK(command.stage() == CommandStage::kAcknowledged);
+        const auto sent = wire->sent();
+        REQUIRE(sent.size() == (fd ? 1 : 2));
+        const std::vector<uint8_t> first(sent[0].data.begin(), sent[0].data.begin() + (fd ? 13 : 4));
+        if (fd) {
+            CHECK(first == std::vector<uint8_t>{1, 5, 10, 110, 0, 0, 0, 0, 100, 120, 130, 140, 150});
+        } else {
+            CHECK(first == std::vector<uint8_t>{1, 5, 1, 110});
+            const std::vector<uint8_t> second(sent[1].data.begin(), sent[1].data.begin() + 8);
+            CHECK(second == std::vector<uint8_t>{1, 10, 5, 100, 120, 130, 140, 150});
+        }
+        CHECK(device.get_angles(1s).raw == target);
+        const auto tactile = device.get_force(3s);
+        REQUIRE(tactile.meta.valid);
+        REQUIRE(tactile.field("fns"));
+        REQUIRE(tactile.field("fn"));
+        // The device reports 42, not the sum of the four matrix points.
+        CHECK(linkerbot::hand::force_test_support::force_values_equal(tactile.field("fns")->raw[0], {42}));
+        CHECK(linkerbot::hand::force_test_support::force_values_equal(tactile.field("fn")->raw[0], {1, 2, 3, 4}));
+        device.close();
+        session->close();
+    }
+}
+
+TEST_CASE("A second O6 or O6B owner cannot close an active HOP endpoint", "[comm][o6b]") {
+    const auto policy = GENERATE(RuntimeBehavior::kAuto, RuntimeBehavior::kNative);
+    auto firmware = std::make_shared<Firmware>();
+    Firmware::put(firmware->info, 0x39, "LHO6B 01.4-00P6-R-B-3-A", 32);
+    auto other = std::make_shared<Firmware>();
+    auto transport = firmware->transport(0x28);
+    auto *wire = transport.get();
+    wire->on_request(0x27, [other](const auto &message) { return other->handle(message); });
+    auto session = linkerbot::transport::Session::own(std::move(transport));
+    auto cfg = config(0x28);
+    cfg.runtime_behavior = policy;
+    cfg.model = Model::kO6B;
+    HandDevice owner(cfg, session);
+    owner.open();
+    HandDevice duplicate(cfg, session);
+    cfg.model = Model::kO6;
+    HandDevice wrong_model(cfg, session);
+    wire->clear_sent();
+    REQUIRE_THROWS_AS(duplicate.open(), DeviceNotReadyError);
+    REQUIRE_THROWS_AS(wrong_model.open(), DeviceNotReadyError);
+    REQUIRE(wire->sent().empty());
+    cfg.address = 0x27;
+    HandDevice neighbor(cfg, session);
+    neighbor.open();
+    REQUIRE(owner.get_angles(1s).meta.valid);
+    owner.close();
+    duplicate.open();
+    REQUIRE(duplicate.get_angles(1s).meta.valid);
+    duplicate.close();
+    REQUIRE(neighbor.get_angles(1s).meta.valid);
+    neighbor.close();
+    session->close();
+}
+
+TEST_CASE("Factory UID must agree with the short HOP model", "[comm][o6b]") {
+    const auto policy = GENERATE(RuntimeBehavior::kAuto, RuntimeBehavior::kNative);
+    const auto model = GENERATE(Model::kL6, Model::kO6);
+    auto firmware = std::make_shared<Firmware>();
+    auto cfg = config();
+    cfg.runtime_behavior = policy;
+    cfg.model = model;
+    if (model == Model::kL6) {
+        cfg.l6_protocol = L6Protocol::kHopV004;
+        cfg.o6_protocol = O6Protocol::kClassic;
+        Firmware::put(firmware->info, 0, "L6", 16);
+    }
+    const auto uid = model == Model::kL6 ? "LHO6B 01.4-00P6-R-B-3-A" : "LHL6-03.3-632-R-B-1-D";
+    Firmware::put(firmware->info, 0x39, uid, 32);
+    HandDevice device(cfg, [firmware] { return firmware->transport(); });
+    REQUIRE_THROWS_AS(device.open(), IdentityMismatchError);
+    REQUIRE_FALSE(device.is_open());
+}
+
+TEST_CASE("O6B identity cannot be mistaken for O6 or an opposite-side hand", "[comm][o6b]") {
+    auto firmware = std::make_shared<Firmware>();
+    Firmware::put(firmware->info, 0, "O6", 16);
+    Firmware::put(firmware->info, 0x39, "LHO6B 01.4-00P6-R-B-3-A", 32);
+    const auto factory = [firmware] { return firmware->transport(); };
+    HandDevice o6(config(), factory);
+    REQUIRE_THROWS_AS(o6.open(), IdentityMismatchError);
+    CHECK_FALSE(o6.is_open());
+    auto cfg = config();
+    cfg.model = Model::kO6B;
+    cfg.side = HandSide::kLeft;
+    HandDevice other_side(cfg, factory);
+    REQUIRE_THROWS_AS(other_side.open(), IdentityMismatchError);
+    CHECK_FALSE(other_side.is_open());
+    cfg.side = HandSide::kRight;
+    Firmware::put(firmware->info, 0x39, "LHO6B-truncated", 32);
+    HandDevice incomplete(cfg, factory);
+    REQUIRE_THROWS_AS(incomplete.open(), IdentityProtocolError);
+    Firmware::put(firmware->info, 0x39, "LHO6B 01.4-00P6-LEFT-B-3-A", 32);
+    HandDevice contradictory(cfg, factory);
+    REQUIRE_THROWS_AS(contradictory.open(), IdentityMismatchError);
+    Firmware::put(firmware->info, 0x39, "LHO6-03.3-632-R-B-1-D", 32);
+    HandDevice not_o6b(cfg, factory);
+    REQUIRE_THROWS_AS(not_o6b.open(), IdentityMismatchError);
+    CHECK_FALSE(not_o6b.is_open());
+    Firmware::put(firmware->info, 0, "LHO6B", 16);
+    HandDevice conflicting_model(cfg, factory);
+    REQUIRE_THROWS_AS(conflicting_model.open(), IdentityMismatchError);
+    Firmware::put(firmware->info, 0x39, "LHO6B-01.4-0012-L-B-3-A", 32);
+    HandDevice conflicting_side(cfg, factory);
+    REQUIRE_THROWS_AS(conflicting_side.open(), IdentityMismatchError);
+    Firmware::put(firmware->info, 0x39, "opaque-uid", 32);
+    Firmware::put(firmware->info, 0xf1, "", 8);
+    HandDevice missing_side(cfg, factory);
+    REQUIRE_THROWS_AS(missing_side.open(), IdentityProtocolError);
+    cfg.o6_protocol = O6Protocol::kClassic;
+    CHECK_THROWS_AS(HandDevice(cfg, factory), ValidationError);
+}
+
+TEST_CASE("HOP broadcast discovers and opens O6 and O6B addresses", "[comm][discovery][o6-hop][o6b]") {
+    const auto model = GENERATE(Model::kO6, Model::kO6B);
+    const bool request_brs = GENERATE(false, true);
+    for (const bool fd : {false, true}) {
+        CAPTURE(model, fd, request_brs);
+        const bool brs = fd && request_brs;
+        const bool o6b = model == Model::kO6B;
+        const uint32_t id = o6b ? 0x028 : 0x175;
         const auto kind = fd ? TransportKind::kCanFd : TransportKind::kCan;
         auto firmware = std::make_shared<Firmware>(fd);
         Firmware::put(firmware->info, 0, "O6", 16);
-        std::atomic<unsigned> broadcasts{0}, fallbacks{0};
+        if (o6b) {
+            Firmware::put(firmware->info, 0x39, "LHO6B-01.4-0012-L-B-3-A", 32);
+            Firmware::put(firmware->info, 0xf1, "LEFT", 8);
+        }
+        std::atomic<unsigned> broadcasts{0}, fallbacks{0}, wrong_brs{0};
         std::vector<TransportKind> opened;
         SocketCANDiscoverySource source{
             [=] {
@@ -426,12 +608,22 @@ TEST_CASE("HOP broadcast discovers a nondefault O6 address and opens it", "[comm
             [&](const std::string &, TransportKind mode) -> std::unique_ptr<linkerbot::can::CANTransport> {
                 opened.push_back(mode);
                 auto transport = firmware->transport(id);
-                transport->on_request(0x7ff, [&](auto request) {
-                    ++broadcasts;
+                const auto reply = [&](auto request) {
+                    if (request.is_brs != brs) {
+                        ++wrong_brs;
+                    }
+                    if (request.id == 0x7ff) {
+                        ++broadcasts;
+                    }
                     request.id = id;
                     return firmware->handle(request);
-                });
+                };
+                transport->on_request(id, reply);
+                transport->on_request(0x7ff, reply);
                 for (const uint32_t fallback : {0x027, 0x028, 0x001, 0x002}) {
+                    if (fallback == id) {
+                        continue;
+                    }
                     transport->on_request(fallback, [&](const auto &request) {
                         if (request.data[0] == 0x41) {
                             ++fallbacks;
@@ -442,6 +634,7 @@ TEST_CASE("HOP broadcast discovers a nondefault O6 address and opens it", "[comm
                 return transport;
             }};
         DiscoveryConfig cfg;
+        cfg.hop_brs = request_brs;
         cfg.l30_node_ids = {1};
         cfg.response_timeout = 30ms;
         const auto report = discover_hands(cfg, source);
@@ -452,19 +645,83 @@ TEST_CASE("HOP broadcast discovers a nondefault O6 address and opens it", "[comm
         REQUIRE(report.candidates().size() == 1);
         const auto &found = report.candidates().front();
         REQUIRE(found.status() == DiscoveryStatus::kVerified);
-        CHECK(found.model() == Model::kO6);
-        CHECK(found.side() == HandSide::kRight);
+        CHECK(found.model() == model);
+        CHECK(found.side() == (o6b ? HandSide::kLeft : HandSide::kRight));
         CHECK(found.address().request_id() == id);
         CHECK(found.wire_protocol() == kind);
         CHECK(opened == std::vector<TransportKind>{kind});
         CHECK(broadcasts == 1);
         CHECK(fallbacks == 0);
         CHECK(firmware->position_writes == 0);
+        auto endpoint = found.make_config();
+        CHECK(endpoint.hop_brs == brs);
+        endpoint.hop_brs = !brs;
+        REQUIRE_THROWS_AS(found.create_bound_device(endpoint), ValidationError);
         auto device = found.create_hand_device();
         device->open();
         CHECK(device->get_angles(1s).raw == std::vector<double>{10, 51, 255, 0, 128, 200});
         device->close();
+        if (!o6b && !brs) {
+            HandRuntimeConfig runtime;
+            runtime.runtime_behavior = RuntimeBehavior::kNative;
+            auto native = found.create_hand_device(runtime);
+            native->open();
+            CHECK(test_support::require_value(native->get_identity()).serial_number == "632");
+            native->close();
+            Firmware::put(firmware->info, 0x39, "LHO6-03.3-633-R-B-1-D", 32);
+            CHECK_THROWS_AS(native->open(), IdentityMismatchError);
+            native->close();
+        }
+        CHECK(wrong_brs == 0);
     }
+}
+
+TEST_CASE("O6B serves angles between complete HOP finger reads", "[comm][o6b][tactile-scheduling]") {
+    const bool fd = GENERATE(false, true);
+    auto cfg = config(0x28, fd);
+    cfg.model = Model::kO6B;
+    cfg.runtime_behavior = RuntimeBehavior::kAuto;
+    cfg.command_timeout = 1s;
+    cfg.response_timeout = 1s;
+    auto firmware = std::make_shared<Firmware>(fd);
+    Firmware::put(firmware->info, 0x39, "LHO6B 01.4-00P6-R-B-3-A", 32);
+    auto transport = firmware->transport(0x28);
+    auto *wire = transport.get();
+    std::promise<void> selected, resume;
+    auto session = linkerbot::transport::Session::own(std::move(transport));
+    HandDevice device(cfg, session);
+    device.open();
+    REQUIRE(device.get_force(3s).meta.valid); // cache descriptors
+    wire->clear_sent();
+    wire->on_request(0x28, [&](const auto &request) {
+        if (request.data[0] == 0x31 && request.data[1] == 0x6e && request.dlc == 4 && request.data[3] == 1) {
+            selected.set_value();
+            resume.get_future().wait_for(1s);
+        }
+        return firmware->handle(request);
+    });
+    auto tactile = std::async(std::launch::async, [&] { return device.get_force(3s); });
+    const auto first = selected.get_future().wait_for(1s);
+    auto command = device.set_angles({1, 2, 3, 4, 5, 6});
+    resume.set_value();
+    REQUIRE(first == std::future_status::ready);
+    REQUIRE(command.wait_for(1s));
+    REQUIRE(command.stage() == CommandStage::kAcknowledged);
+    REQUIRE(tactile.get().meta.valid);
+    const auto frames = wire->sent();
+    const auto position = std::find_if(frames.begin(), frames.end(), [](const auto &m) { return m.data[0] == 1; });
+    REQUIRE(position != frames.end());
+    REQUIRE(position != frames.begin());
+    const auto &verify = *std::prev(position);
+    CHECK(verify.dlc == 3);
+    CHECK(verify.data[0] == 0x31);
+    CHECK(verify.data[1] == 0x6e);
+    const auto next = std::find_if(position, frames.end(), [](const auto &m) { return m.data[0] == 0x31; });
+    REQUIRE(next != frames.end());
+    CHECK(next->dlc == 4);
+    CHECK(next->data[3] == 2);
+    device.close();
+    session->close();
 }
 
 TEST_CASE("O6 HOP unified dynamic force capabilities polling stream and recover", "[comm][o6-hop]") {
@@ -571,18 +828,26 @@ namespace {
     }
 
     struct OpenedHop {
+        std::vector<linkerbot::can::Message> sent; // survives automatic close on a wire change
         std::shared_ptr<Firmware> firmware;
         FakeTransport *transport = nullptr;
         std::unique_ptr<HandDevice> device;
 
-        OpenedHop(bool can_fd, uint32_t id) : firmware(std::make_shared<Firmware>(can_fd)) {
-            device = std::make_unique<HandDevice>(config(id, can_fd), [this, id] {
+        OpenedHop(bool can_fd, uint32_t id, RuntimeBehavior policy = RuntimeBehavior::kNative)
+            : firmware(std::make_shared<Firmware>(can_fd)) {
+            auto cfg = config(id, can_fd);
+            cfg.runtime_behavior = policy;
+            device = std::make_unique<HandDevice>(cfg, [this, id] {
                 auto next = firmware->transport(id);
                 transport = next.get();
                 return next;
             });
             device->open();
             transport->clear_sent();
+            transport->on_request(id, [this](const auto &frame) {
+                sent.push_back(frame);
+                return firmware->handle(frame);
+            });
         }
     };
 
@@ -635,6 +900,71 @@ TEST_CASE("O6 HOP reads and switches CAN interface mode", "[comm][o6-hop]") {
     REQUIRE_FALSE(declared_capabilities(Model::kO6, HandSide::kRight).operations.read_can_configuration);
     REQUIRE_FALSE(declared_capabilities(Model::kO6, HandSide::kRight).operations.write_can_configuration);
 
+    SECTION("a previous configuration preflight cannot change a reopened connection") {
+        OpenedHop opened(true, 0x123);
+        const auto previous = opened.device->verified_generation();
+        opened.device->close();
+        opened.device->open();
+        REQUIRE(opened.device->verified_generation() != previous);
+        opened.transport->clear_sent();
+        REQUIRE_THROWS_AS(opened.device->write_can_configuration(6, {1}, 1s, previous), DeviceNotReadyError);
+        for (auto op : {DeviceOperation::kSaveParameters, DeviceOperation::kCalibrate, DeviceOperation::kEnable,
+                        DeviceOperation::kDisable, DeviceOperation::kClearFaults}) {
+            REQUIRE_THROWS_AS(opened.device->submit_operation_if_current(previous, op), DeviceNotReadyError);
+        }
+        REQUIRE(opened.transport->sent().empty());
+        REQUIRE(opened.device->is_open());
+    }
+    SECTION("delayed preflight shares one budget and leaves the unmodified wire open") {
+        const auto policy = GENERATE(RuntimeBehavior::kAuto, RuntimeBehavior::kNative);
+        OpenedHop opened(true, 0x123, policy);
+        std::atomic<unsigned> writes{0};
+        opened.transport->on_request(0x123, [&](const auto &frame) {
+            if (frame.data[0] == 0x35) {
+                ++writes;
+            }
+            std::this_thread::sleep_for(40ms);
+            return opened.firmware->handle(frame);
+        });
+        REQUIRE_THROWS_AS(opened.device->set_can_interface_mode(HopCanInterfaceMode::kCan20, true, 60ms), TimeoutError);
+        REQUIRE(opened.device->is_open());
+        opened.device->close();
+        REQUIRE(writes.load() == 0);
+    }
+    SECTION("one direct BRS write retires the selected generation") {
+        const auto policy = GENERATE(RuntimeBehavior::kAuto, RuntimeBehavior::kNative);
+        OpenedHop opened(true, 0x123, policy);
+        opened.device->write_can_configuration(7, {1}, 1s);
+        REQUIRE_FALSE(opened.device->is_open());
+        REQUIRE(count_prefix(opened.sent, {0x35, 7, 1, 1}, true) == 1);
+    }
+    SECTION("read budgets include admission while a mode check owns exclusive I/O") {
+        std::promise<void> started, release;
+        auto ready = started.get_future();
+        auto resume = release.get_future().share();
+        std::atomic<bool> first{true};
+        OpenedHop opened(true, 0x123);
+        opened.transport->on_request(0x123, [&](const auto &frame) {
+            if (first.exchange(false)) {
+                started.set_value();
+                (void)resume.wait_for(1s);
+            }
+            return opened.firmware->handle(frame);
+        });
+        auto check = std::async(std::launch::async, [&] {
+            return opened.device->set_can_interface_mode(HopCanInterfaceMode::kCanFd, false, 2s);
+        });
+        REQUIRE(ready.wait_for(1s) == std::future_status::ready);
+        CHECK_THROWS_AS(opened.device->get_angles(10ms), TimeoutError);
+        CHECK_THROWS_AS(opened.device->get_can_configuration(10ms), TimeoutError);
+        CHECK_THROWS_AS(opened.device->get_sensor_info(10ms), TimeoutError);
+        CHECK_THROWS_AS(opened.device->get_force(10ms), TimeoutError);
+        CHECK_THROWS_AS(opened.device->get_device_info(10ms), TimeoutError);
+        release.set_value();
+        REQUIRE_FALSE(check.get().write_sent);
+        REQUIRE(opened.transport->sent().size() == 2);
+        REQUIRE(opened.device->get_angles(1s).raw.size() == 6);
+    }
     SECTION("CAN FD read") {
         OpenedHop opened(true, 0x123);
         const auto configuration = opened.device->get_can_configuration();
@@ -673,9 +1003,19 @@ TEST_CASE("O6 HOP reads and switches CAN interface mode", "[comm][o6-hop]") {
         REQUIRE(result.after.brs == result.before.brs);
         REQUIRE(result.after.nominal_bitrate == result.before.nominal_bitrate);
         REQUIRE(result.after.data_bitrate == result.before.data_bitrate);
+        REQUIRE(opened.device->is_open());
+        REQUIRE(opened.device->get_angles().raw.size() == 6);
         const auto sent = opened.transport->sent();
         REQUIRE(count_prefix(sent, {0x35, 0x06, 0x01, 0x01}, true) == 1);
         REQUIRE(count_prefix(sent, {0x35, 0x1E, 0x01, 0x01}, true) == 1);
+    }
+    SECTION("stop polling before switching, even on a previously selected mode") {
+        OpenedHop opened(true, 0x123);
+        opened.device->start_polling();
+        REQUIRE_THROWS_AS(opened.device->set_can_interface_mode(HopCanInterfaceMode::kCan20), LifecycleError);
+        opened.device->stop_polling();
+        REQUIRE(opened.device->is_open());
+        REQUIRE(count_config_writes(opened.transport->sent()) == 0);
     }
     SECTION("firmware switches to classic CAN immediately and flash completion may be 0x00") {
         OpenedHop opened(true, 0x123);
@@ -688,7 +1028,9 @@ TEST_CASE("O6 HOP reads and switches CAN interface mode", "[comm][o6-hop]") {
         REQUIRE_FALSE(result.active_wire_is_fd);
         REQUIRE(result.active_format_changed);
         REQUIRE(result.after.interface_mode == HopCanInterfaceMode::kCan20);
-        const auto sent = opened.transport->sent();
+        REQUIRE_FALSE(opened.device->is_open());
+        REQUIRE_THROWS_AS(opened.device->get_angles(), linkerbot::hand::DeviceNotReadyError);
+        const auto &sent = opened.sent;
         REQUIRE(count_prefix(sent, {0x35, 0x06, 0x01, 0x01}, true) == 1);
         REQUIRE(count_prefix(sent, {0x35, 0x1E, 0x01, 0x01}, false) == 1);
     }
@@ -720,6 +1062,22 @@ TEST_CASE("O6 HOP reads and switches CAN interface mode", "[comm][o6-hop]") {
         REQUIRE_THROWS_AS(opened.device->set_can_interface_mode(HopCanInterfaceMode::kCan20, true), ValidationError);
         REQUIRE(count_config_writes(opened.transport->sent()) == 0);
     }
+    SECTION("an unconfirmed wire change closes the old facade without retrying the write") {
+        OpenedHop opened(true, 0x123);
+        opened.transport->on_request(0x123, [&](const auto &frame) {
+            opened.sent.push_back(frame);
+            auto reply = opened.firmware->handle(frame);
+            if (frame.data[0] == 0x35 && frame.data[1] == 0x06) {
+                opened.firmware->no_reply = true;
+            }
+            return reply;
+        });
+        REQUIRE_THROWS_AS(opened.device->set_can_interface_mode(HopCanInterfaceMode::kCan20, false, 40ms),
+                          TimeoutError);
+        REQUIRE_FALSE(opened.device->is_open());
+        REQUIRE(count_prefix(opened.sent, {0x35, 0x06, 0x01, 0x01}) == 1);
+        REQUIRE_THROWS_AS(opened.device->get_angles(), DeviceNotReadyError);
+    }
     SECTION("a missed mode ACK is verified once on the new wire format") {
         OpenedHop opened(true, 0x123);
         opened.firmware->switch_wire_immediately = true;
@@ -729,7 +1087,8 @@ TEST_CASE("O6 HOP reads and switches CAN interface mode", "[comm][o6-hop]") {
         REQUIRE_FALSE(result.saved_to_flash);
         REQUIRE(result.active_format_changed);
         REQUIRE_FALSE(result.active_wire_is_fd);
-        REQUIRE(count_prefix(opened.transport->sent(), {0x35, 0x06, 0x01, 0x01}) == 1);
+        REQUIRE_FALSE(opened.device->is_open());
+        REQUIRE(count_prefix(opened.sent, {0x35, 0x06, 0x01, 0x01}) == 1);
     }
 }
 
