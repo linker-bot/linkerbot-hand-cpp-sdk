@@ -46,6 +46,7 @@ namespace linkerbot::hand::unified_detail {
             (void)include_feedback;
             return snapshot(model, side, caps);
         }
+        virtual bool cache_unchanged(uint64_t, uint64_t) const { return false; }
         virtual void wait_publication(uint64_t sequence, runtime::Deadline deadline, bool include_feedback,
                                       const std::function<bool()> &generation_valid = {}) const {
             (void)sequence;
@@ -57,7 +58,7 @@ namespace linkerbot::hand::unified_detail {
         virtual std::vector<o30::SensorInfo> read_sensor_info(std::chrono::milliseconds) {
             throw UnsupportedOperationError("separate sensor metadata is not supported by this protocol");
         }
-        virtual void write_can_configuration(uint8_t, const std::vector<uint8_t> &, std::chrono::milliseconds) {
+        virtual void write_can_configuration(uint8_t, const std::vector<uint8_t> &, runtime::Deadline, bool &) {
             throw UnsupportedOperationError("direct CAN configuration writes are unsupported");
         }
         virtual void set_python_health(const std::shared_ptr<PythonHealthMetrics> &) {}
@@ -98,11 +99,11 @@ namespace linkerbot::hand::unified_detail {
         virtual void close() = 0;
         virtual void cancel_commands() = 0;
         virtual void assert_external_lifecycle() const = 0;
-        [[nodiscard]] virtual HopCanConfiguration read_can_configuration(std::chrono::milliseconds) {
+        [[nodiscard]] virtual HopCanConfiguration read_can_configuration(runtime::Deadline) {
             throw UnsupportedOperationError("CAN configuration is not supported by this device");
         }
         [[nodiscard]] virtual HopCanModeSwitchResult set_can_interface_mode(HopCanInterfaceMode, bool,
-                                                                            std::chrono::milliseconds) {
+                                                                            runtime::Deadline, bool &) {
             throw UnsupportedOperationError("CAN configuration is not supported by this device");
         }
     };

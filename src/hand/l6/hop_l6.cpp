@@ -352,17 +352,16 @@ namespace linkerbot::hand::l6 {
             op.deadline());
     }
     HopCanConfiguration HopL6::ConfigManager::get_can_configuration(std::chrono::milliseconds timeout) {
-        const auto op = owner_->operation(detail::hop_can_operation_budget(timeout));
-        (void)op;
-        return detail::read_hop_can_configuration_blocking(*owner_->runtime_, owner_->request_id_, owner_->can_fd_,
-                                                           timeout);
+        const auto op = owner_->operation(timeout);
+        return detail::read_hop_can_configuration(
+            owner_->can_fd_, detail::hop_can_exchange(*owner_->runtime_, owner_->request_id_), op.deadline());
     }
     HopCanModeSwitchResult HopL6::ConfigManager::set_can_interface_mode(HopCanInterfaceMode mode, bool save_to_flash,
                                                                         std::chrono::milliseconds timeout) {
-        const auto op = owner_->operation(detail::hop_can_operation_budget(timeout));
-        (void)op;
-        return detail::set_hop_can_interface_mode_blocking(*owner_->runtime_, owner_->request_id_, owner_->can_fd_,
-                                                           mode, save_to_flash, timeout);
+        const auto op = owner_->operation(timeout);
+        return detail::set_hop_can_interface_mode(owner_->can_fd_, mode, save_to_flash,
+                                                  detail::hop_can_exchange(*owner_->runtime_, owner_->request_id_),
+                                                  op.deadline());
     }
     ForceSample HopL6::ForceSensorManager::get_blocking(std::chrono::milliseconds timeout) {
         auto op = owner_->operation(timeout); // selection + metadata + all banks are one exclusive operation

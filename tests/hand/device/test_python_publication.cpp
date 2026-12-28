@@ -5,6 +5,7 @@
 #include "hand/support/force_value_assert.hpp"
 #include "hand/support/optional_value.hpp"
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <future>
 #include <linkerbot/hand/l20/protocol_backend.hpp>
 #include <linkerbot/hand/l20lite/protocol_backend.hpp>
@@ -45,13 +46,16 @@ static_assert(std::is_same_v<decltype(&HandDevice::wait_for_snapshot),
 TEST_CASE("Python channel sequences count publications independently of cache readers", "[comm][python-phase3]") {
     validation::FakeHand device(profile());
     const auto first = device.hand.get_cached_snapshot();
+    REQUIRE_FALSE(device.hand.cached_snapshot_if_changed(first.connection_generation, first.snapshot_sequence));
     const auto angle = test_support::require_value(first.angles).meta.sequence;
     const auto fault = test_support::require_value(first.faults).meta.sequence;
     REQUIRE((angle == 1));
     for (int i = 0; i < 3; ++i) {
         (void)device.hand.get_angles(1s);
     }
-    const auto current = device.hand.get_cached_snapshot();
+    const auto change = device.hand.cached_snapshot_if_changed(first.connection_generation, first.snapshot_sequence);
+    REQUIRE(change.has_value());
+    const auto &current = *change;
     REQUIRE((test_support::require_value(current.angles).meta.sequence == angle + 3));
     REQUIRE((test_support::require_value(current.faults).meta.sequence == fault));
     REQUIRE((current.snapshot_sequence >= first.snapshot_sequence + 3));
@@ -59,6 +63,22 @@ TEST_CASE("Python channel sequences count publications independently of cache re
     REQUIRE((repeated.snapshot_sequence == current.snapshot_sequence));
     REQUIRE((test_support::require_value(repeated.angles).meta.sequence ==
              test_support::require_value(current.angles).meta.sequence));
+}
+
+TEST_CASE("Unchanged cache revisions return no snapshot in both policies, including after close",
+          "[comm][python-phase3]") {
+    auto config = profile();
+    config.runtime_behavior = GENERATE(RuntimeBehavior::kNative, RuntimeBehavior::kPython);
+    validation::FakeHand device(config);
+    (void)device.hand.get_angles(1s);
+    const auto before = device.hand.get_cached_snapshot();
+    REQUIRE_FALSE(device.hand.cached_snapshot_if_changed(before.connection_generation, before.snapshot_sequence));
+    device.hand.close();
+    const auto closed = device.hand.cached_snapshot_if_changed(before.connection_generation, before.snapshot_sequence);
+    REQUIRE(closed.has_value());
+    const auto &invalidated = *closed;
+    REQUIRE_FALSE(device.hand.cached_snapshot_if_changed(invalidated.connection_generation,
+                                                         invalidated.snapshot_sequence));
 }
 
 TEST_CASE("Python identity has its own sample sequence and retained invalid evidence", "[comm][python-phase3]") {
@@ -77,7 +97,10 @@ TEST_CASE("Python identity has its own sample sequence and retained invalid evid
              test_support::require_value(before.angles).meta.sequence));
     REQUIRE((after.snapshot_sequence > before.snapshot_sequence));
     device.hand.close();
-    const auto closed = device.hand.get_cached_snapshot();
+    const auto disconnected = device.hand.cached_snapshot_if_changed(after.connection_generation,
+                                                                     after.snapshot_sequence);
+    REQUIRE(disconnected.has_value());
+    const auto &closed = *disconnected;
     REQUIRE((closed.device_info.has_value()));
     REQUIRE_FALSE(test_support::require_value(closed.device_info).meta.valid);
     REQUIRE((test_support::require_value(closed.device_info).serial_number == refreshed.serial_number));

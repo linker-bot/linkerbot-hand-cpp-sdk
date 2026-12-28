@@ -780,7 +780,9 @@ TEST_CASE("Caller tactile timeout leaves the shared staged operation and logical
     validation::complete(command);
     REQUIRE(observed([&] { return test_support::require_value(device.hand.get_cached_snapshot().force).meta.valid; }));
     REQUIRE(test_support::require_value(device.hand.get_cached_snapshot().force).field("fn")->raw.size() == 5);
-    REQUIRE(device.hand.get_health().transaction_latency.count == before + 2);
+    // The caller already timed out; no future joins the remaining transaction.
+    // The cache publishes before its worker records logical completion.
+    REQUIRE(observed([&] { return device.hand.get_health().transaction_latency.count == before + 2; }));
     REQUIRE(device.script->angle_writes == 1);
 }
 

@@ -817,18 +817,26 @@ namespace {
     }
 
     struct OpenedHop {
+        std::vector<linkerbot::can::Message> sent; // survives automatic close on a wire change
         std::shared_ptr<Firmware> firmware;
         FakeTransport *transport = nullptr;
         std::unique_ptr<HandDevice> device;
 
-        OpenedHop(bool can_fd, uint32_t id) : firmware(std::make_shared<Firmware>(can_fd)) {
-            device = std::make_unique<HandDevice>(config(id, can_fd), [this, id] {
+        OpenedHop(bool can_fd, uint32_t id, RuntimeBehavior policy = RuntimeBehavior::kNative)
+            : firmware(std::make_shared<Firmware>(can_fd)) {
+            auto cfg = config(id, can_fd);
+            cfg.runtime_behavior = policy;
+            device = std::make_unique<HandDevice>(cfg, [this, id] {
                 auto next = firmware->transport(id);
                 transport = next.get();
                 return next;
             });
             device->open();
             transport->clear_sent();
+            transport->on_request(id, [this](const auto &frame) {
+                sent.push_back(frame);
+                return firmware->handle(frame);
+            });
         }
     };
 
@@ -881,6 +889,71 @@ TEST_CASE("O6 HOP reads and switches CAN interface mode", "[comm][o6-hop]") {
     REQUIRE_FALSE(declared_capabilities(Model::kO6, HandSide::kRight).operations.read_can_configuration);
     REQUIRE_FALSE(declared_capabilities(Model::kO6, HandSide::kRight).operations.write_can_configuration);
 
+    SECTION("a previous configuration preflight cannot change a reopened connection") {
+        OpenedHop opened(true, 0x123);
+        const auto previous = opened.device->verified_generation();
+        opened.device->close();
+        opened.device->open();
+        REQUIRE(opened.device->verified_generation() != previous);
+        opened.transport->clear_sent();
+        REQUIRE_THROWS_AS(opened.device->write_can_configuration(6, {1}, 1s, previous), DeviceNotReadyError);
+        for (auto op : {DeviceOperation::kSaveParameters, DeviceOperation::kCalibrate, DeviceOperation::kEnable,
+                        DeviceOperation::kDisable, DeviceOperation::kClearFaults}) {
+            REQUIRE_THROWS_AS(opened.device->submit_operation_if_current(previous, op), DeviceNotReadyError);
+        }
+        REQUIRE(opened.transport->sent().empty());
+        REQUIRE(opened.device->is_open());
+    }
+    SECTION("delayed preflight shares one budget and leaves the unmodified wire open") {
+        const auto policy = GENERATE(RuntimeBehavior::kAuto, RuntimeBehavior::kNative);
+        OpenedHop opened(true, 0x123, policy);
+        std::atomic<unsigned> writes{0};
+        opened.transport->on_request(0x123, [&](const auto &frame) {
+            if (frame.data[0] == 0x35) {
+                ++writes;
+            }
+            std::this_thread::sleep_for(40ms);
+            return opened.firmware->handle(frame);
+        });
+        REQUIRE_THROWS_AS(opened.device->set_can_interface_mode(HopCanInterfaceMode::kCan20, true, 60ms), TimeoutError);
+        REQUIRE(opened.device->is_open());
+        opened.device->close();
+        REQUIRE(writes.load() == 0);
+    }
+    SECTION("one direct BRS write retires the selected generation") {
+        const auto policy = GENERATE(RuntimeBehavior::kAuto, RuntimeBehavior::kNative);
+        OpenedHop opened(true, 0x123, policy);
+        opened.device->write_can_configuration(7, {1}, 1s);
+        REQUIRE_FALSE(opened.device->is_open());
+        REQUIRE(count_prefix(opened.sent, {0x35, 7, 1, 1}, true) == 1);
+    }
+    SECTION("read budgets include admission while a mode check owns exclusive I/O") {
+        std::promise<void> started, release;
+        auto ready = started.get_future();
+        auto resume = release.get_future().share();
+        std::atomic<bool> first{true};
+        OpenedHop opened(true, 0x123);
+        opened.transport->on_request(0x123, [&](const auto &frame) {
+            if (first.exchange(false)) {
+                started.set_value();
+                (void)resume.wait_for(1s);
+            }
+            return opened.firmware->handle(frame);
+        });
+        auto check = std::async(std::launch::async, [&] {
+            return opened.device->set_can_interface_mode(HopCanInterfaceMode::kCanFd, false, 2s);
+        });
+        REQUIRE(ready.wait_for(1s) == std::future_status::ready);
+        CHECK_THROWS_AS(opened.device->get_angles(10ms), TimeoutError);
+        CHECK_THROWS_AS(opened.device->get_can_configuration(10ms), TimeoutError);
+        CHECK_THROWS_AS(opened.device->get_sensor_info(10ms), TimeoutError);
+        CHECK_THROWS_AS(opened.device->get_force(10ms), TimeoutError);
+        CHECK_THROWS_AS(opened.device->get_device_info(10ms), TimeoutError);
+        release.set_value();
+        REQUIRE_FALSE(check.get().write_sent);
+        REQUIRE(opened.transport->sent().size() == 2);
+        REQUIRE(opened.device->get_angles(1s).raw.size() == 6);
+    }
     SECTION("CAN FD read") {
         OpenedHop opened(true, 0x123);
         const auto configuration = opened.device->get_can_configuration();
@@ -919,9 +992,19 @@ TEST_CASE("O6 HOP reads and switches CAN interface mode", "[comm][o6-hop]") {
         REQUIRE(result.after.brs == result.before.brs);
         REQUIRE(result.after.nominal_bitrate == result.before.nominal_bitrate);
         REQUIRE(result.after.data_bitrate == result.before.data_bitrate);
+        REQUIRE(opened.device->is_open());
+        REQUIRE(opened.device->get_angles().raw.size() == 6);
         const auto sent = opened.transport->sent();
         REQUIRE(count_prefix(sent, {0x35, 0x06, 0x01, 0x01}, true) == 1);
         REQUIRE(count_prefix(sent, {0x35, 0x1E, 0x01, 0x01}, true) == 1);
+    }
+    SECTION("stop polling before switching, even on a previously selected mode") {
+        OpenedHop opened(true, 0x123);
+        opened.device->start_polling();
+        REQUIRE_THROWS_AS(opened.device->set_can_interface_mode(HopCanInterfaceMode::kCan20), LifecycleError);
+        opened.device->stop_polling();
+        REQUIRE(opened.device->is_open());
+        REQUIRE(count_config_writes(opened.transport->sent()) == 0);
     }
     SECTION("firmware switches to classic CAN immediately and flash completion may be 0x00") {
         OpenedHop opened(true, 0x123);
@@ -934,7 +1017,9 @@ TEST_CASE("O6 HOP reads and switches CAN interface mode", "[comm][o6-hop]") {
         REQUIRE_FALSE(result.active_wire_is_fd);
         REQUIRE(result.active_format_changed);
         REQUIRE(result.after.interface_mode == HopCanInterfaceMode::kCan20);
-        const auto sent = opened.transport->sent();
+        REQUIRE_FALSE(opened.device->is_open());
+        REQUIRE_THROWS_AS(opened.device->get_angles(), linkerbot::hand::DeviceNotReadyError);
+        const auto &sent = opened.sent;
         REQUIRE(count_prefix(sent, {0x35, 0x06, 0x01, 0x01}, true) == 1);
         REQUIRE(count_prefix(sent, {0x35, 0x1E, 0x01, 0x01}, false) == 1);
     }
@@ -966,6 +1051,22 @@ TEST_CASE("O6 HOP reads and switches CAN interface mode", "[comm][o6-hop]") {
         REQUIRE_THROWS_AS(opened.device->set_can_interface_mode(HopCanInterfaceMode::kCan20, true), ValidationError);
         REQUIRE(count_config_writes(opened.transport->sent()) == 0);
     }
+    SECTION("an unconfirmed wire change closes the old facade without retrying the write") {
+        OpenedHop opened(true, 0x123);
+        opened.transport->on_request(0x123, [&](const auto &frame) {
+            opened.sent.push_back(frame);
+            auto reply = opened.firmware->handle(frame);
+            if (frame.data[0] == 0x35 && frame.data[1] == 0x06) {
+                opened.firmware->no_reply = true;
+            }
+            return reply;
+        });
+        REQUIRE_THROWS_AS(opened.device->set_can_interface_mode(HopCanInterfaceMode::kCan20, false, 40ms),
+                          TimeoutError);
+        REQUIRE_FALSE(opened.device->is_open());
+        REQUIRE(count_prefix(opened.sent, {0x35, 0x06, 0x01, 0x01}) == 1);
+        REQUIRE_THROWS_AS(opened.device->get_angles(), DeviceNotReadyError);
+    }
     SECTION("a missed mode ACK is verified once on the new wire format") {
         OpenedHop opened(true, 0x123);
         opened.firmware->switch_wire_immediately = true;
@@ -975,7 +1076,8 @@ TEST_CASE("O6 HOP reads and switches CAN interface mode", "[comm][o6-hop]") {
         REQUIRE_FALSE(result.saved_to_flash);
         REQUIRE(result.active_format_changed);
         REQUIRE_FALSE(result.active_wire_is_fd);
-        REQUIRE(count_prefix(opened.transport->sent(), {0x35, 0x06, 0x01, 0x01}) == 1);
+        REQUIRE_FALSE(opened.device->is_open());
+        REQUIRE(count_prefix(opened.sent, {0x35, 0x06, 0x01, 0x01}) == 1);
     }
 }
 

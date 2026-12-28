@@ -7,7 +7,6 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
-#include <initializer_list>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -23,21 +22,11 @@ namespace linkerbot::hand::detail {
         bool is_fd = false;
     };
 
-    [[nodiscard]] inline std::chrono::milliseconds hop_can_operation_budget(std::chrono::milliseconds timeout) {
-        constexpr int kSteps = 8;
-        if (timeout.count() <= 0) {
-            return timeout;
-        }
-        if (timeout.count() > std::chrono::milliseconds::max().count() / kSteps) {
-            return std::chrono::milliseconds::max();
-        }
-        return timeout * kSteps;
-    }
-
     [[nodiscard]] inline std::optional<HopCanFrameResult>
     exchange_hop_frame(runtime::DeviceRuntime &runtime, uint32_t request_id, bool send_is_fd, uint8_t mi, uint8_t si,
                        uint8_t edl, const std::vector<uint8_t> &payload, bool rts, bool accept_either_format,
-                       bool configuration_write, runtime::Deadline deadline, bool brs = false) {
+                       bool configuration_write, runtime::Deadline deadline, bool brs = false,
+                       bool *write_attempted = nullptr) {
         if (request_id > 0x3FEU) {
             throw ValidationError("HOP request ID must be 0..0x3FE");
         }
@@ -95,6 +84,10 @@ namespace linkerbot::hand::detail {
             return Progress::complete(HopCanFrameResult{std::move(parsed.payload), message.is_fd});
         };
         try {
+            (void)runtime::remaining(deadline);
+            if (configuration_write && write_attempted) {
+                *write_attempted = true;
+            }
             auto sample = runtime.execute(std::move(plan), deadline);
             if (auto *reply = std::any_cast<HopCanFrameResult>(&sample.value)) {
                 return std::move(*reply);
@@ -105,16 +98,16 @@ namespace linkerbot::hand::detail {
         }
     }
 
-    template <typename Exchange, typename DeadlineFactory>
+    template <typename Exchange>
     [[nodiscard]] HopCanConfiguration read_hop_can_configuration(bool wire_is_fd, Exchange &&exchange,
-                                                                 DeadlineFactory &&deadline) {
+                                                                 runtime::Deadline deadline) {
         auto request = exchange(wire_is_fd, kHopCanMi, kHopCanRequestIdSi, 2, std::vector<uint8_t>{}, true, false,
-                                false, deadline());
+                                false, deadline);
         if (!request) {
             throw TimeoutError("HOP CAN request ID read timed out");
         }
         auto interface = exchange(wire_is_fd, kHopCanMi, kHopCanInterfaceSi, 4, std::vector<uint8_t>{}, true, false,
-                                  false, deadline());
+                                  false, deadline);
         if (!interface) {
             throw TimeoutError("HOP CAN interface read timed out");
         }
@@ -125,26 +118,26 @@ namespace linkerbot::hand::detail {
                                            interface->payload.size());
     }
 
-    template <typename Exchange, typename DeadlineFactory>
+    // Leave room to verify a missing mode ACK or try the other wire format.
+    inline runtime::Deadline verification_split(runtime::Deadline deadline) {
+        const auto now = runtime::Clock::now();
+        return now + (deadline - now) / 2;
+    }
+
+    template <typename Exchange>
     [[nodiscard]] std::optional<HopCanFrameResult>
-    probe_hop_can_interface(Exchange &&exchange, DeadlineFactory &&deadline, std::initializer_list<bool> formats) {
-        bool saw_fd = false;
-        bool saw_classic = false;
-        for (const bool fd : formats) {
-            if (fd ? saw_fd : saw_classic) {
-                continue;
-            }
-            if (fd) {
-                saw_fd = true;
-            } else {
-                saw_classic = true;
-            }
-            if (auto reply = exchange(fd, kHopCanMi, kHopCanInterfaceSi, 4, std::vector<uint8_t>{}, true, true, false,
-                                      deadline())) {
-                return reply;
-            }
+    probe_hop_can_interface(Exchange &&exchange, runtime::Deadline deadline, bool first_fd, bool fallback_fd) {
+        const auto probe = [&](bool fd, runtime::Deadline until) {
+            return exchange(fd, kHopCanMi, kHopCanInterfaceSi, 4, std::vector<uint8_t>{}, true, true, false, until);
+        };
+        if (first_fd == fallback_fd) {
+            return probe(first_fd, deadline);
         }
-        return std::nullopt;
+        auto reply = probe(first_fd, verification_split(deadline));
+        if (reply) {
+            return reply;
+        }
+        return probe(fallback_fd, deadline);
     }
 
     [[nodiscard]] inline HopCanConfiguration configuration_from_interface(const HopCanConfiguration &before,
@@ -162,10 +155,10 @@ namespace linkerbot::hand::detail {
         }
     }
 
-    template <typename Exchange, typename DeadlineFactory>
+    template <typename Exchange>
     [[nodiscard]] HopCanModeSwitchResult set_hop_can_interface_mode(bool current_fd, HopCanInterfaceMode mode,
                                                                     bool save_to_flash, Exchange &&exchange,
-                                                                    DeadlineFactory &&deadline) {
+                                                                    runtime::Deadline deadline) {
         if (!is_hop_can_interface_mode(mode)) {
             throw ValidationError("CAN interface mode must be classic CAN 2.0 (1) or CAN FD (2)");
         }
@@ -181,12 +174,13 @@ namespace linkerbot::hand::detail {
             result.write_sent = true;
             const std::vector<uint8_t> payload{static_cast<uint8_t>(mode)};
             // One write. A missing or wrong-format reply is not a reason to send it again.
-            auto ack = exchange(current_fd, kHopCanMi, kHopCanInterfaceSi, 1, payload, false, true, true, deadline());
+            auto ack = exchange(current_fd, kHopCanMi, kHopCanInterfaceSi, 1, payload, false, true, true,
+                                verification_split(deadline));
             std::optional<HopCanFrameResult> verified;
             if (ack) {
-                verified = probe_hop_can_interface(exchange, deadline, {ack->is_fd, !ack->is_fd});
+                verified = probe_hop_can_interface(exchange, deadline, ack->is_fd, !ack->is_fd);
             } else {
-                verified = probe_hop_can_interface(exchange, deadline, {target_fd, current_fd});
+                verified = probe_hop_can_interface(exchange, deadline, target_fd, current_fd);
             }
             if (!verified) {
                 throw TimeoutError("Device mode could not be verified; no automatic write retry");
@@ -197,14 +191,14 @@ namespace linkerbot::hand::detail {
         }
         if (save_to_flash) {
             auto saved = exchange(result.active_wire_is_fd, kHopCanMi, kHopCanSaveSi, 1, std::vector<uint8_t>{0x01},
-                                  false, true, true, deadline());
+                                  false, true, true, deadline);
             if (!saved || saved->payload.size() != 1) {
                 throw ProtocolError("HOP flash save completion was not confirmed; save was not retried");
             }
             result.saved_to_flash = true;
             result.active_wire_is_fd = saved->is_fd;
             auto refreshed =
-                probe_hop_can_interface(exchange, deadline, {result.active_wire_is_fd, !result.active_wire_is_fd});
+                probe_hop_can_interface(exchange, deadline, result.active_wire_is_fd, !result.active_wire_is_fd);
             if (!refreshed) {
                 throw TimeoutError("Flash save was sent once but the CAN configuration was not reread");
             }
@@ -217,39 +211,14 @@ namespace linkerbot::hand::detail {
     }
 
     template <typename Runtime>
-    [[nodiscard]] auto hop_can_exchange(Runtime &runtime, uint32_t request_id, bool brs = false) {
-        return [&runtime, request_id, brs](bool send_is_fd, uint8_t mi, uint8_t si, uint8_t edl,
-                                           const std::vector<uint8_t> &payload, bool rts, bool accept_either_format,
-                                           bool configuration_write, runtime::Deadline deadline) {
+    [[nodiscard]] auto hop_can_exchange(Runtime &runtime, uint32_t request_id, bool brs = false,
+                                        bool *write_attempted = nullptr) {
+        return [&runtime, request_id, brs, write_attempted](
+                   bool send_is_fd, uint8_t mi, uint8_t si, uint8_t edl, const std::vector<uint8_t> &payload, bool rts,
+                   bool accept_either_format, bool configuration_write, runtime::Deadline deadline) {
             return exchange_hop_frame(runtime, request_id, send_is_fd, mi, si, edl, payload, rts, accept_either_format,
-                                      configuration_write, deadline, brs);
+                                      configuration_write, deadline, brs, write_attempted);
         };
     }
 
-    [[nodiscard]] inline HopCanConfiguration read_hop_can_configuration_blocking(runtime::DeviceRuntime &runtime,
-                                                                                 uint32_t request_id, bool wire_is_fd,
-                                                                                 std::chrono::milliseconds timeout,
-                                                                                 bool brs = false) {
-        if (timeout.count() <= 0) {
-            throw ValidationError("CAN configuration timeout must be positive");
-        }
-        auto operation = runtime.operation(runtime::deadline_after(hop_can_operation_budget(timeout)));
-        return read_hop_can_configuration(wire_is_fd, hop_can_exchange(runtime, request_id, brs),
-                                          [timeout] { return runtime::deadline_after(timeout); });
-    }
-
-    [[nodiscard]] inline HopCanModeSwitchResult
-    set_hop_can_interface_mode_blocking(runtime::DeviceRuntime &runtime, uint32_t request_id, bool wire_is_fd,
-                                        HopCanInterfaceMode mode, bool save_to_flash, std::chrono::milliseconds timeout,
-                                        bool brs = false) {
-        if (timeout.count() <= 0) {
-            throw ValidationError("CAN configuration timeout must be positive");
-        }
-        if (!is_hop_can_interface_mode(mode)) {
-            throw ValidationError("CAN interface mode must be classic CAN 2.0 (1) or CAN FD (2)");
-        }
-        auto operation = runtime.operation(runtime::deadline_after(hop_can_operation_budget(timeout)));
-        return set_hop_can_interface_mode(wire_is_fd, mode, save_to_flash, hop_can_exchange(runtime, request_id, brs),
-                                          [timeout] { return runtime::deadline_after(timeout); });
-    }
 } // namespace linkerbot::hand::detail

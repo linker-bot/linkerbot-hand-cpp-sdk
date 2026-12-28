@@ -49,6 +49,8 @@ namespace linkerbot::hand::unified_detail {
         using PublicationHandler = std::function<void(const std::string &, const runtime::Sample &)>;
         // SDK-internal sink; runs under the runtime lock and must not reenter it.
         static void set_publication_handler(runtime::DeviceRuntime &, PublicationHandler);
+        static uint64_t sample_revision(const runtime::DeviceRuntime &);
+        static uint64_t with_current_snapshot_view(const runtime::DeviceRuntime &, const std::function<void()> &);
         // Pin all native Channel/cache reads on this thread to one immutable view.
         static void with_snapshot_view(const runtime::DeviceRuntime &, const std::map<std::string, runtime::Sample> &,
                                        const std::function<void()> &);

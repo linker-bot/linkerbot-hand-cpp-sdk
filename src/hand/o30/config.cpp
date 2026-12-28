@@ -103,17 +103,17 @@ namespace linkerbot::hand::o30 {
     }
 
     HopCanConfiguration ConfigManager::get_can_configuration(std::chrono::milliseconds timeout) {
-        const auto op = client_->operation(detail::hop_can_operation_budget(timeout));
-        (void)op;
-        return detail::read_hop_can_configuration_blocking(*client_->runtime(), client_->request_id(), true, timeout);
+        const auto op = client_->operation(timeout);
+        return detail::read_hop_can_configuration(
+            true, detail::hop_can_exchange(*client_->runtime(), client_->request_id()), op.deadline());
     }
 
     HopCanModeSwitchResult ConfigManager::set_can_interface_mode(HopCanInterfaceMode mode, bool save_to_flash,
                                                                  std::chrono::milliseconds timeout) {
-        const auto op = client_->operation(detail::hop_can_operation_budget(timeout));
-        (void)op;
-        return detail::set_hop_can_interface_mode_blocking(*client_->runtime(), client_->request_id(), true, mode,
-                                                           save_to_flash, timeout);
+        const auto op = client_->operation(timeout);
+        return detail::set_hop_can_interface_mode(true, mode, save_to_flash,
+                                                  detail::hop_can_exchange(*client_->runtime(), client_->request_id()),
+                                                  op.deadline());
     }
 
     void ConfigManager::write_field(uint8_t si, const std::vector<uint8_t> &payload,

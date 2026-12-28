@@ -417,6 +417,7 @@ namespace {
     }
 
     struct OpenedHop {
+        std::vector<linkerbot::can::Message> sent; // survives automatic close on a wire change
         std::shared_ptr<Firmware> firmware;
         FakeTransport *transport = nullptr;
         std::unique_ptr<HandDevice> device;
@@ -429,6 +430,10 @@ namespace {
             });
             device->open();
             transport->clear_sent();
+            transport->on_request(id, [this](const auto &frame) {
+                sent.push_back(frame);
+                return firmware->handle(frame);
+            });
         }
     };
 
@@ -479,6 +484,12 @@ TEST_CASE("L6 HOP reads and switches CAN interface mode", "[comm][l6-hop]") {
     REQUIRE_FALSE(declared_capabilities(Model::kL6, HandSide::kLeft).operations.read_can_configuration);
     REQUIRE_FALSE(declared_capabilities(Model::kL6, HandSide::kLeft).operations.write_can_configuration);
 
+    SECTION("native direct BRS uses the L6 write flag once") {
+        OpenedHop opened(0x123);
+        opened.device->write_can_configuration(7, {1}, 1s);
+        REQUIRE_FALSE(opened.device->is_open());
+        REQUIRE(count_prefix(opened.sent, {0xB5, 7, 1, 1}, true) == 1);
+    }
     SECTION("CAN FD read") {
         OpenedHop opened(0x123);
         const auto configuration = opened.device->get_can_configuration();
@@ -514,7 +525,9 @@ TEST_CASE("L6 HOP reads and switches CAN interface mode", "[comm][l6-hop]") {
         REQUIRE_FALSE(result.active_wire_is_fd);
         REQUIRE(result.active_format_changed);
         REQUIRE(result.after.interface_mode == HopCanInterfaceMode::kCan20);
-        const auto sent = opened.transport->sent();
+        REQUIRE_FALSE(opened.device->is_open());
+        REQUIRE_THROWS_AS(opened.device->get_angles(), linkerbot::hand::DeviceNotReadyError);
+        const auto &sent = opened.sent;
         REQUIRE(count_prefix(sent, {0x35, 0x06, 0x01, 0x01}, true) == 1);
         REQUIRE(count_prefix(sent, {0x35, 0x1E, 0x01, 0x01}, false) == 1);
     }

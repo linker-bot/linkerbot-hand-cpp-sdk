@@ -209,6 +209,35 @@ TEST_CASE("scheduler releases retired command resources without holding its mute
     REQUIRE(first.wait_for(std::chrono::seconds{2}));
 }
 
+TEST_CASE("A tactile angle consumes the slot while the command worker waits for the lane", "[comm][scheduler]") {
+    using namespace std::chrono_literals;
+    std::atomic<int> ticks{0};
+    std::promise<void> preparing, lane_released;
+    auto now = [&] { return CommandScheduler::Clock::time_point{std::chrono::milliseconds{ticks.load()}}; };
+    CommandScheduler scheduler(5, 16, now, true);
+    // Destroyed before the scheduler to release the worker on assertion failure.
+    std::promise<void> grant;
+    auto angle = request(CommandSemantic::kAngles, 1);
+    angle.prepare_execution = [&, gate = grant.get_future().share()](auto) {
+        preparing.set_value();
+        gate.wait();
+        return std::shared_ptr<void>(nullptr, [&](void *) { lane_released.set_value(); });
+    };
+    auto execute = [](const auto &) { return delivered(); };
+    auto first = scheduler.accept(std::move(angle), AckSupport::kUnsupported, {}, execute);
+    REQUIRE(preparing.get_future().wait_for(2s) == std::future_status::ready);
+    REQUIRE(scheduler.run_angle(std::make_shared<int>(1)));
+    REQUIRE(first.stage() == CommandStage::kDispatched);
+    auto second = scheduler.accept(request(CommandSemantic::kAngles, 2), AckSupport::kUnsupported, {}, execute);
+    grant.set_value();
+    REQUIRE(lane_released.get_future().wait_for(2s) == std::future_status::ready);
+    REQUIRE_FALSE(second.done());
+    ticks = 200;
+    scheduler.notify_clock_advanced();
+    REQUIRE(second.wait_for(2s));
+    REQUIRE(second.stage() == CommandStage::kDispatched);
+}
+
 TEST_CASE("M2 pending deadlines expire independently of executor and throttle", "[comm][m2][scheduler]") {
     CommandScheduler scheduler(0.5, 1); // Throttle must not delay expiry.
     Barrier barrier;

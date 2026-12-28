@@ -187,11 +187,20 @@ namespace linkerbot::hand::unified_detail {
             void set_python_capabilities(const DeviceCapabilities &caps) override { state_.configure(caps); }
             void finish_initialization() override { state_.initialized(); }
 
-            DeviceIdentity verify_identity(HandSide side, std::chrono::milliseconds timeout) override {
+            DeviceIdentity initialize_identity(HandSide side, std::chrono::milliseconds timeout) override {
                 const auto &serial = serial_config(config_);
                 const auto admission = std::chrono::ceil<std::chrono::milliseconds>(
                     serial.acquire_timeout.value_or(config_.runtime_behavior == RuntimeBehavior::kPython ? 1s : 0s));
-                const auto deadline = bounded(admission + timeout);
+                return read_identity(side, timeout, bounded(admission + timeout));
+            }
+
+            DeviceIdentity verify_identity(HandSide side, std::chrono::milliseconds timeout) override {
+                // Active reads include the gate and bus wait in the caller's budget.
+                return read_identity(side, timeout, bounded(timeout));
+            }
+
+            DeviceIdentity read_identity(HandSide side, std::chrono::milliseconds timeout, Deadline deadline) {
+                const auto &serial = serial_config(config_);
                 const auto token = cancellation();
                 auto lease = gate_->acquire(false, deadline, token);
                 auto reading = rtu_response(timeout, [&] {
@@ -265,7 +274,7 @@ namespace linkerbot::hand::unified_detail {
             }
 
             TelemetrySample read(T semantic, std::chrono::milliseconds timeout) override {
-                return read_value(semantic, bounded(timeout), false);
+                return read_value(semantic, bounded(timeout), false, state_.poll_revision());
             }
 
             TelemetrySample initialize_read(T semantic, std::chrono::milliseconds) override {
@@ -332,6 +341,11 @@ namespace linkerbot::hand::unified_detail {
             }
             uint64_t connection_generation() const override {
                 return session_->health().generation + logical_recoveries_.load();
+            }
+            bool cache_unchanged(uint64_t revision, uint64_t physical_generation) const override {
+                const auto line = session_->health();
+                return line.open && !line.recovering && !line.faulted && line.generation == physical_generation &&
+                       state_.unchanged(revision);
             }
             void wait_publication(uint64_t sequence, Deadline deadline, bool feedback,
                                   const std::function<bool()> &valid) const override {
@@ -469,7 +483,7 @@ namespace linkerbot::hand::unified_detail {
                         meta.sequence,
                         protocol::Origin::response};
             }
-            TelemetrySample read_value(T semantic, Deadline deadline, bool polling) {
+            TelemetrySample read_value(T semantic, Deadline deadline, bool polling, uint64_t plan) {
                 const auto started = Clock::now();
                 const auto token = cancellation();
                 try {
@@ -494,14 +508,14 @@ namespace linkerbot::hand::unified_detail {
                     }
                     state_.health_metrics().completed(
                         started, detail::checked_value(meta.collected_at, "missing Modbus collection time"));
-                    if (state_.read_succeeded(semantic, polling)) {
+                    if (state_.read_succeeded(semantic, polling, plan)) {
                         std::lock_guard lock(poll_mutex_);
                         ++poll_revision_;
                         changed_.notify_all();
                     }
                     return sample;
                 } catch (const HandError &error) {
-                    state_.read_failed(semantic, true, error, polling);
+                    state_.read_failed(semantic, true, error, polling, plan);
                     throw;
                 }
             }
@@ -639,7 +653,7 @@ namespace linkerbot::hand::unified_detail {
                                 budget *= registers_.tactile_max_exchanges(serial_config(config_).matrix_size);
                             }
                             budget += 1s;
-                            (void)read_value(ticket->semantic, bounded(budget), true);
+                            (void)read_value(ticket->semantic, bounded(budget), true, ticket->plan);
                         } catch (const std::exception &) {
                             if (session_->health().faulted || cancellation().cancelled()) {
                                 return;

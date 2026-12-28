@@ -14,8 +14,8 @@ namespace linkerbot::hand::unified_detail {
     CommandFamily command_family(CommandSemantic semantic);
     const char *command_family_name(CommandFamily family);
 
-    // One executor per device, plus a queue deadline watcher. The watcher never
-    // performs I/O; it expires pending work even while the executor is in a driver.
+    // Only the legacy policy needs a watcher for finite pending deadlines
+    // while the executor is blocked in a driver.
     class CommandScheduler {
     public:
         using Clock = std::chrono::steady_clock;

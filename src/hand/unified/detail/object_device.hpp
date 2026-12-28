@@ -24,7 +24,6 @@ namespace linkerbot::hand::unified_detail {
         HandSnapshot get_snapshot() const;
         DeviceIdentity identify(runtime::Deadline deadline);
         std::vector<o30::SensorInfo> sensor_info(runtime::Deadline deadline);
-        void write_can_configuration(uint8_t si, const std::vector<uint8_t> &, runtime::Deadline deadline);
         TelemetrySample read(TelemetrySemantic semantic, runtime::Deadline deadline);
         CommandOutcome write(const CommandRequest &request);
         CommandOutcome operate(DeviceOperation operation, runtime::Deadline deadline,
