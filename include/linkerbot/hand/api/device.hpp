@@ -99,8 +99,8 @@ namespace linkerbot::hand {
         void write_can_configuration(uint8_t si, const std::vector<uint8_t> &payload,
                                      std::chrono::milliseconds timeout);
         // Keep a read/validate/write sequence on the verified connection it started on.
-        void write_can_configuration(uint8_t si, const std::vector<uint8_t> &payload,
-                                     std::chrono::milliseconds timeout, std::optional<uint64_t> expected_generation);
+        void write_can_configuration(uint8_t si, const std::vector<uint8_t> &payload, std::chrono::milliseconds timeout,
+                                     std::optional<uint64_t> expected_generation);
         // Stop polling first. Write MI 0x35 SI 0x06 at most once, then optionally save SI 0x1E.
         // A changed or unconfirmed wire format closes the old facade.
         [[nodiscard]] HopCanModeSwitchResult
@@ -242,7 +242,8 @@ namespace linkerbot::hand {
         // independently of the retained get_snapshot() native generation policy.
         [[nodiscard]] HandSnapshot get_cached_snapshot() const;
         // Skip copying unchanged cache data; generation and revision refer to get_cached_snapshot().
-        [[nodiscard]] std::optional<HandSnapshot> cached_snapshot_if_changed(uint64_t generation, uint64_t revision) const;
+        [[nodiscard]] std::optional<HandSnapshot> cached_snapshot_if_changed(uint64_t generation,
+                                                                             uint64_t revision) const;
         // Waits for a cached snapshot revision. This method never performs
         // device I/O; timeout returns the latest snapshot, even if unchanged.
         [[nodiscard]] HandSnapshot wait_for_snapshot(const HandSnapshot &previous,

@@ -235,8 +235,8 @@ namespace linkerbot::hand {
                 try {
                     const auto deadline = runtime::deadline_after(config_.recovery_timeout);
                     lifecycle(
-                        owner, "recover", [owner, deadline] { owner->recover_backend(deadline); },
-                        deadline, generation);
+                        owner, "recover", [owner, deadline] { owner->recover_backend(deadline); }, deadline,
+                        generation);
                     attempts.finish(now(), true, false, 0);
                 } catch (const HandError &error) {
                     const auto code = error.code();
@@ -798,9 +798,8 @@ namespace linkerbot::hand {
                                                 {operation, unified_detail::model_name(config_.model)});
             }
             auto lease = begin_io(context, operation, deadline);
-            auto sample = complete_io(context, operation, [&] {
-                return context.backend->read(semantic, runtime::remaining(deadline));
-            });
+            auto sample = complete_io(context, operation,
+                                      [&] { return context.backend->read(semantic, runtime::remaining(deadline)); });
             auto generation = context.backend->connection_generation();
             finish_io(context, operation);
             if (config_.runtime_behavior == RuntimeBehavior::kPython) {
@@ -1344,9 +1343,8 @@ namespace linkerbot::hand {
                                             {operation, unified_detail::model_name(impl_->config_.model)});
         }
         auto lease = impl_->begin_io(context, operation, deadline);
-        return impl_->complete_io(context, operation, [&] {
-            return context.backend->read_can_configuration(deadline);
-        });
+        return impl_->complete_io(context, operation,
+                                  [&] { return context.backend->read_can_configuration(deadline); });
     }
 
     std::vector<o30::SensorInfo> HandDevice::get_sensor_info(std::chrono::milliseconds timeout) {
@@ -1607,8 +1605,8 @@ namespace linkerbot::hand {
 
     CommandHandle HandDevice::submit_if_current(uint64_t generation, CommandSemantic semantic,
                                                 const std::vector<double> &values, bool force_angles) {
-        const auto budget = semantic == CommandSemantic::kTorques ? std::chrono::milliseconds{300}
-                                                                  : impl_->config_.command_timeout;
+        const auto budget =
+            semantic == CommandSemantic::kTorques ? std::chrono::milliseconds{300} : impl_->config_.command_timeout;
         return impl_->submit_raw(semantic, values, "submit", budget, generation, force_angles);
     }
 

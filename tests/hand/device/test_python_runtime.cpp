@@ -30,8 +30,7 @@ TEST_CASE("A collected command is rejected across a change of verified session",
     REQUIRE(current > previous);
     const std::vector<double> values(6, 32);
     const auto count = device.transport->sent().size();
-    REQUIRE_THROWS_AS(device.hand.submit_if_current(previous, CommandSemantic::kAngles, values),
-                      DeviceNotReadyError);
+    REQUIRE_THROWS_AS(device.hand.submit_if_current(previous, CommandSemantic::kAngles, values), DeviceNotReadyError);
     REQUIRE(device.transport->sent().size() == count);
     validation::complete(device.hand.submit_if_current(current, CommandSemantic::kAngles, values));
     REQUIRE(device.transport->sent().size() > count);

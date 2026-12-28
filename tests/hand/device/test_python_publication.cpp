@@ -77,8 +77,8 @@ TEST_CASE("Unchanged cache revisions return no snapshot in both policies, includ
     const auto closed = device.hand.cached_snapshot_if_changed(before.connection_generation, before.snapshot_sequence);
     REQUIRE(closed.has_value());
     const auto &invalidated = *closed;
-    REQUIRE_FALSE(device.hand.cached_snapshot_if_changed(invalidated.connection_generation,
-                                                         invalidated.snapshot_sequence));
+    REQUIRE_FALSE(
+        device.hand.cached_snapshot_if_changed(invalidated.connection_generation, invalidated.snapshot_sequence));
 }
 
 TEST_CASE("Python identity has its own sample sequence and retained invalid evidence", "[comm][python-phase3]") {
@@ -97,8 +97,8 @@ TEST_CASE("Python identity has its own sample sequence and retained invalid evid
              test_support::require_value(before.angles).meta.sequence));
     REQUIRE((after.snapshot_sequence > before.snapshot_sequence));
     device.hand.close();
-    const auto disconnected = device.hand.cached_snapshot_if_changed(after.connection_generation,
-                                                                     after.snapshot_sequence);
+    const auto disconnected =
+        device.hand.cached_snapshot_if_changed(after.connection_generation, after.snapshot_sequence);
     REQUIRE(disconnected.has_value());
     const auto &closed = *disconnected;
     REQUIRE((closed.device_info.has_value()));
