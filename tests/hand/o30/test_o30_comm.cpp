@@ -223,11 +223,16 @@ TEST_CASE("comm: polling several sources emits every MI", "[comm][o30][polling]"
         {SensorSource::kAngle, std::chrono::milliseconds{20}},
         {SensorSource::kSpeed, std::chrono::milliseconds{20}},
     });
-    const auto seen =
-        wait_until([&] { return count_mi(h.transport, kMiPosition) > 0 && count_mi(h.transport, kMiSpeed) > 0; });
+    // stop_polling cancels outstanding reads, so wait for publication, not just transmission.
+    const auto published = wait_until([&] {
+        const auto sample = h.hand->get_snapshot();
+        return sample.angle && sample.speed;
+    });
     h.hand->stop_polling();
 
-    REQUIRE(seen);
+    REQUIRE(count_mi(h.transport, kMiPosition) > 0);
+    REQUIRE(count_mi(h.transport, kMiSpeed) > 0);
+    REQUIRE(published);
     const auto snapshot = h.hand->get_snapshot();
     REQUIRE(snapshot.angle.has_value());
     REQUIRE(snapshot.speed.has_value());
