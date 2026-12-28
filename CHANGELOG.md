@@ -2,6 +2,16 @@
 
 [English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+- Fence targets by connection generation, distinguish recovery admission timeouts and skip unchanged cache projections.
+- Bind a configuration write to an optional verified generation. Include admission in read and configuration deadlines. Retire obsolete HOP frame formats after a switch.
+- Pin discrete operations to the verified connection. Prevent a delayed configuration close from retiring a reopened connection.
+- Share HOP configuration writes and one mode-change deadline across native and default policies. Keep the connection open on preflight failure.
+- Skip unchanged snapshot projections in both policies and prevent older native samples from replacing a newer cache.
+- Recheck the command start interval after tactile interleaving. Avoid the deadline watcher when there are no pending expiry deadlines.
+- Reuse verified hand identity when reopening. Bound explicit RS485 identity refreshes and isolate statistics across polling plans.
+
 ## 2.0.0 — 2026-12-26
 
 - Budget L30 discovery by request count on coarse system timers. Keep the overall timeout and allow unlimited batch sizes.

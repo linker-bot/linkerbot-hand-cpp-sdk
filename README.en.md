@@ -19,6 +19,7 @@ and collecting telemetry in the background. CAN/CAN FD communication is provided
 | --- | ---: | --- | --- |
 | L6 | 6 | Classic CAN | Left `0x28`, right `0x27` |
 | O6 | 6 | Classic CAN | Left `0x28`, right `0x27` |
+| [O6B](docs/en/reference/model-capabilities.md#o6b) | 6 | HOP / CAN FD or Classic CAN | Match the current request ID |
 | L20 Lite | 10 | Classic CAN | Left `0x28`, right `0x27` |
 | L20 | 16 | Classic CAN | Left `0x28`, right `0x27` |
 | L30 | 17 | CAN FD extended frames | NodeID defaults to `1`; HostID defaults to `0` |
@@ -48,6 +49,8 @@ O6 firmware that supports HOP 0.0.4 can use CAN FD or Classic CAN with explicit 
 See [O6 HOP connection and CAN mode switching](docs/en/tutorials/o6.md#o6-hop).
 See [platform and hardware validation scope](docs/en/reference/compatibility.md#platform-and-hardware-validation-scope)
 for tested platforms, adapters, and limitations.
+
+Reopening a verified hand rechecks its identity. To replace a hand, construct a new device. Command start intervals also apply between tactile reads. RS485 identity refreshes use one request deadline; changing a polling plan starts new plan statistics.
 
 ## Quick start (Linux)
 

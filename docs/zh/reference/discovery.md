@@ -13,7 +13,15 @@
 
 默认入口按表中顺序组合 backend，并共享同一个 `total_timeout`。单个 backend、通道
 或适配器失败不会丢弃其他 backend 已经发现的候选。
-L6 的可选 HOP CAN FD 协议当前不参与自动发现，需按[可选协议说明](../guides/usage.md#l6-可选-can-fd-协议)显式配置连接。
+
+## HOP 身份识别
+
+L6、O6、O6B、O30 和 A30 共用 CAN / CAN FD 识别规则。自动扫描先读 `0x7FF`，没有 HOP 回复才依次尝试 `0x027 → 0x028 → 0x001 → 0x002`。地址不代表左右手。
+
+- 从 `MI 0x41 / SI 0x00` 的完整型号标记选择协议，忽略大小写，允许后接 `-`、`_` 或空格。例如 `A30_Ind.`、`A30-V2` 归属 A30，`A300`、`A30Pro` 不匹配。新增非兼容型号要单独注册。
+- `SI 0x39` 的完整出厂码可提供侧别，只有 O6 可由出厂码细分为 O6B。例：`LHO6B 01.4-00P6-R-B-3-A`；报文头 `41 39 20` 不属于产品码。型号或侧别冲突时不能连接。
+- 原始记录保留在 `raw_identity`。UID 占位符 `NONE` 不作为序列号；接口板版本可空，协议名、协议版本、UID 字段和应用版本仍须有内容。缺少唯一编号时，地址与型号相同不能证明是同一只手。UID 从占位符变成有效值后须重新发现。
+- 若只有 `missing_side`，现场确认后可用 `report.require_one(true).create_hand_device(HandRuntimeConfig{}, HandSide::kRight)` 指定右手。O6B 仍须有设备侧别证据。
 
 ## 选择 backend、通道和自定义 source
 

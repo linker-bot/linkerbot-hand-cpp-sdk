@@ -18,6 +18,7 @@
 | --- | ---: | --- | --- |
 | L6 | 6 | Classic CAN | 左手 `0x28`，右手 `0x27` |
 | O6 | 6 | Classic CAN | 左手 `0x28`，右手 `0x27` |
+| [O6B](docs/zh/reference/model-capabilities.md#o6b) | 6 | HOP / CAN FD 或 Classic CAN | 使用设备当前的请求 ID |
 | L20 Lite | 10 | Classic CAN | 左手 `0x28`，右手 `0x27` |
 | L20 | 16 | Classic CAN | 左手 `0x28`，右手 `0x27` |
 | L30 | 17 | CAN FD 扩展帧 | NodeID，默认 `1`；HostID 默认 `0` |
@@ -43,6 +44,8 @@ L6 默认使用 Classic CAN；支持 CAN FD 的设备可显式选择[可选 HOP 
 O6 固件支持 HOP 0.0.4 时，可显式选择 CAN FD 或 Classic CAN。详见 [O6 HOP 接入与 CAN 模式切换](docs/zh/tutorials/o6.md#o6-hop)。
 平台、适配器和实测限制统一见
 [平台与硬件验证范围](docs/zh/reference/compatibility.md#平台与硬件验证范围)。
+
+已验证的手重开时会核对身份；更换设备请新建对象。穿插读取触觉时仍按设定的命令起始间隔调度。RS485 身份刷新共用一次调用的超时预算；切换轮询计划时，新计划独立统计。
 
 ## 快速开始（Linux）
 
