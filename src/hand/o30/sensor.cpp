@@ -124,8 +124,11 @@ namespace linkerbot::hand::o30 {
         }
         const auto length = std::min(capacity, static_cast<size_t>(info.total_length) - start);
         std::vector<uint8_t> data;
+        data.reserve(length);
         while (data.size() < length) {
-            const auto count = static_cast<uint8_t>(std::min(protocol::kMaxHopPayload, length - data.size()));
+            // EDL is the requested range, not the size of one FD response.
+            // A 256-byte legacy bank still needs a separate last byte.
+            const auto count = static_cast<uint8_t>(std::min<size_t>(255, length - data.size()));
             const auto part = client_->read(mi, static_cast<uint8_t>(data.size()), count, false, timeout_ms);
             if (part.size() != count) {
                 throw protocol::ProtocolError("short tactile data reply");
@@ -158,9 +161,12 @@ namespace linkerbot::hand::o30 {
         return data;
     }
 
-    SensorReading SensorManager::read_selected(std::chrono::milliseconds timeout_ms) {
+    SensorReading SensorManager::read_selected(std::chrono::milliseconds timeout_ms, std::optional<uint8_t> expected) {
         SensorReading data{};
         data.info = get_info(timeout_ms);
+        if (expected && data.info.selected != *expected) {
+            throw protocol::ProtocolError("tactile metadata does not match selected sensor");
+        }
         const bool modern = client_->revision(timeout_ms) == protocol::Revision::kV004;
         if (!modern && data.info.total_length > 256) {
             throw protocol::ProtocolError("legacy sensor data exceeds the verified channel address space");
@@ -199,10 +205,7 @@ namespace linkerbot::hand::o30 {
         bool has_data = false;
         for (uint8_t index = 1; index <= 5; ++index) {
             select(index, remaining());
-            auto reading = read_selected(remaining());
-            if (reading.info.selected != index) {
-                throw protocol::ProtocolError("tactile sensor identity changed during read");
-            }
+            auto reading = read_selected(remaining(), index);
             if (!reading.payload.empty()) {
                 static_cast<void>(decode_tactile_fields(reading));
                 has_data = true;

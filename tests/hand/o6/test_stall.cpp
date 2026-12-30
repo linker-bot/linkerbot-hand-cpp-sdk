@@ -13,9 +13,9 @@ static constexpr auto kTimeout = std::chrono::milliseconds{500};
 static constexpr float kTimeTolerance = 15.0f;
 static constexpr float kLimitTolerance = 20.0f;
 
-// 真机堵转。新协议 0xC5 阈值、0xC6 时间、0xC7 扭矩；set 后读回，测完写回原值，不 save。
+// 真机关节受力停止参数：新协议 0xC5 阈值、0xC6 时间、0xC7 维持力矩；set 后读回，测完写回原值，不 save。
 
-// 堵转时间六个值都应在 [0, kMaxMs]。
+// 关节受力停止时间六个值都应在 [0, kMaxMs]。
 TEST_CASE("Stall: get_times_blocking returns valid range", "[o6][control][stall]") {
     auto &hand = test_util::o6_hand();
     auto data = hand.stall.get_times_blocking(kTimeout);
@@ -26,7 +26,7 @@ TEST_CASE("Stall: get_times_blocking returns valid range", "[o6][control][stall]
     }
 }
 
-// 堵转电流阈值六个值都应在 [0, kMax]。
+// 关节受力停止阈值六个值都应在 [0, kMax]。
 TEST_CASE("Stall: get_thresholds_blocking returns valid range", "[o6][control][stall]") {
     auto &hand = test_util::o6_hand();
     auto data = hand.stall.get_thresholds_blocking(kTimeout);
@@ -37,7 +37,7 @@ TEST_CASE("Stall: get_thresholds_blocking returns valid range", "[o6][control][s
     }
 }
 
-// 堵转扭矩六个值都应在 [0, kMax]。
+// 关节受力停止维持力矩六个值都应在 [0, kMax]。
 TEST_CASE("Stall: get_torques_blocking returns valid range", "[o6][control][stall]") {
     auto &hand = test_util::o6_hand();
     auto data = hand.stall.get_torques_blocking(kTimeout);

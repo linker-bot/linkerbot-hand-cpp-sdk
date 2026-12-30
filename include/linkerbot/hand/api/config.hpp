@@ -68,7 +68,6 @@ namespace linkerbot::hand {
         // Python policy only: nullopt selects 256 routed receive frames per device.
         // Native constructors retain their existing 512-frame default.
         std::optional<size_t> route_queue_capacity;
-        bool o30_tactile_batch_reads = true;
         bool auto_reconnect = false;
         std::chrono::milliseconds reconnect_initial_delay{100}, reconnect_max_delay{2000};
     };
@@ -145,8 +144,6 @@ namespace linkerbot::hand {
         bool o30_classic_can = false;
         // Host-side FD framing only. Does not change the device configuration.
         bool hop_brs = false;
-        // Read known O30 FD sensor pages in one request with fragmented replies.
-        bool o30_tactile_batch_reads = true;
         bool auto_reconnect = false;
         std::chrono::milliseconds reconnect_initial_delay{100}, reconnect_max_delay{2000};
         // RS485 uses interface_name as the serial port and address as the

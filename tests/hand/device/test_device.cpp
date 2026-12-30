@@ -799,6 +799,7 @@ TEST_CASE("HandDevice exposes O30 V25 telemetry through typed getters", "[comm][
         auto next = std::make_unique<FakeTransport>();
         transport = next.get();
         install_fake_device(Model::kO30, transport, hop);
+        hop->put(o30::protocol::kMiStallThreshold, std::vector<uint8_t>(o30::protocol::kU8ObjectBytes, 137), true);
         return next;
     });
     device.open();
@@ -814,7 +815,7 @@ TEST_CASE("HandDevice exposes O30 V25 telemetry through typed getters", "[comm][
     REQUIRE_THROWS_AS(device.get_voltages(timeout), UnsupportedOperationError);
     REQUIRE(device.get_faults(timeout).raw.size() == 20);
     REQUIRE(device.get_stall_detection_times(timeout).raw.size() == 20);
-    REQUIRE_THROWS_AS(device.get_stall_thresholds(timeout), UnsupportedOperationError);
+    REQUIRE(device.get_stall_thresholds(timeout).raw == std::vector<double>(20, 137));
     REQUIRE(device.get_stall_hold_currents(timeout).raw.size() == 20);
     device.close();
 }
@@ -2280,11 +2281,9 @@ TEST_CASE("O30 unified force reads five descriptors once for shared selectors", 
     REQUIRE(test_support::require_value(device.get_snapshot().force).sensor_info.size() == 5);
 }
 
-TEST_CASE("O30 FD uses shared tactile batching and explicit BRS", "[comm][force-fields][o30-batch]") {
-    const auto batch = GENERATE(false, true);
+TEST_CASE("O30 FD reads one page per sensor with explicit BRS", "[comm][force-fields][o30-batch]") {
     const auto brs = GENERATE(false, true);
     auto config = config_for(Model::kO30);
-    config.o30_tactile_batch_reads = batch;
     config.hop_brs = brs;
     FakeTransport *transport = nullptr;
     std::shared_ptr<o30_comm::HopEndpoint> hop;
@@ -2294,7 +2293,7 @@ TEST_CASE("O30 FD uses shared tactile batching and explicit BRS", "[comm][force-
         install_fake_device(Model::kO30, transport, hop);
         hop->put_ascii(0x41, 0x61, 8, "0.0.4");
         std::vector<uint8_t> metadata(0x73, 0);
-        const std::string type = "TSSP_YC", descriptor = "Fn_U8_240;FnS_U8_1";
+        const std::string type = "CUSTOM", descriptor = "Fn_U8_240;FnS_U8_1";
         std::copy(type.begin(), type.end(), metadata.begin());
         metadata[0x2B] = static_cast<uint8_t>(descriptor.size());
         std::copy(descriptor.begin(), descriptor.end(), metadata.begin() + 0x2C);
@@ -2321,10 +2320,26 @@ TEST_CASE("O30 FD uses shared tactile batching and explicit BRS", "[comm][force-
             request_sizes.push_back(frame.data[2]);
         }
     }
-    REQUIRE(request_sizes.size() == (batch ? 5 : 20));
-    REQUIRE(std::accumulate(request_sizes.begin(), request_sizes.end(), 0) == 5 * 241);
-    if (batch) {
-        REQUIRE(request_sizes == std::vector<uint8_t>(5, 241));
+    REQUIRE(request_sizes == std::vector<uint8_t>(5, 241));
+
+    transport->clear_sent();
+    const auto second = device.get_force();
+    const auto *fns = second.field("fns");
+    REQUIRE(fns != nullptr);
+    REQUIRE(fns->raw.size() == 5);
+    const auto frames = transport->sent();
+    REQUIRE(frames.size() == 10);
+    for (size_t i = 0; i < 5; ++i) {
+        REQUIRE(linkerbot::hand::force_test_support::force_values_equal(fns->raw[i], {5}));
+        const auto &select = frames[2 * i];
+        REQUIRE(select.data[0] == 0x31);
+        REQUIRE(select.data[1] == 0x6e);
+        REQUIRE(select.dlc == 4);
+        REQUIRE(select.data[3] == i + 1);
+        const auto &page = frames[2 * i + 1];
+        REQUIRE(page.data[0] == 0x32);
+        REQUIRE(page.data[1] == 0);
+        REQUIRE(page.data[2] == 241);
     }
 }
 

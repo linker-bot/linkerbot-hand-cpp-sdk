@@ -129,7 +129,8 @@ with `runtime_behavior = RuntimeBehavior::kNative`.
 | Faults | Readable, using separate `l6::HopFaultCode`; do not apply Classic fault enums |
 | Tactile data | Decodes sensors 1..5 by metadata; confirm fields/shapes after reads; palm sensor not read |
 | Parameter saving | `save_parameters()` supported; native API `config.save()` |
-| Unsupported | Acceleration, measured speed, torque targets, gains, limit compensation, stall configuration, voltage, enable/disable, and fault clearing |
+| Stall detection time, threshold and hold current | The default unified `HandDevice` supports queries and writes (six raw values in `0..255`); `l6::HopL6` and the `kNative` path do not expose these settings |
+| Unsupported | Acceleration, measured speed, torque targets, gains, limit compensation, voltage, enable/disable, and fault clearing |
 | Validation boundary | Offline protocol-vector and FakeTransport coverage; HOP hardware acceptance pending |
 
 For complete connection examples, ACK semantics, and pending hardware checks, see [Optional L6 CAN FD integration](../guides/usage.md#optional-l6-can-fd-protocol).
@@ -311,12 +312,12 @@ Thumb rotation and thumb roll are slots 0 and 5. Standard IDs default to right `
 | Angles | `get_angles()` | `set_angles()` / `set_percent_angles()` | Raw `0..255`; percentage `0..100`, with some axis directions reversed |
 | Measured/configured speed | `get_speeds()` / `get_configured_speeds()`, separate queries | `set_speeds()` | `0..255`; actual values and setpoints are distinct |
 | Measured current/current limit | `get_currents()` / `get_current_limits()`, separate queries | `set_current_limits()` | `0..255`; MI `0x04` actual values and setpoints |
-| Stall time / hold current | Corresponding `get_stall_*()`, queries | Corresponding `set_stall_*()` | `0..255`; physical units unconfirmed; do not apply Classic-model conversions |
+| Stall time / threshold / hold current | Corresponding `get_stall_*()`, queries | Corresponding `set_stall_*()` | `0..255`; physical units unconfirmed; do not apply Classic-model conversions |
 | Temperature | `get_temperatures()` | No unified setter | Raw `0..255`; physical units unconfirmed |
 | Faults | `get_faults()` | `clear_faults()`, `force_set_angles()` on verified HOP 0.0.4 | Per-joint bitmasks |
 | Tactile data | `get_force()` / selected-field reads | — | Runtime sensor descriptors determine fields, shapes, encodings, and units |
 
-The unified `save_parameters()` waits for confirmation. Gains, torque limits, motion time, stall thresholds and enable/disable are outside the O30 unified profile.
+The unified `save_parameters()` waits for confirmation. Gains, torque limits, motion time and enable/disable are outside the O30 unified profile.
 The following Managers provide model-specific features:
 
 | Feature | Model API | Conditions and limitations |
@@ -348,6 +349,10 @@ An empty polling plan sends no periodic requests; specify the desired channels e
 save operations wait for a device response. Existing model-specific Managers are unaffected.
 
 With `linkerbot::modbus` enabled, L6, O6, and L20 can connect via RS485 using the pure C++ `HandDevice`.
+On L6, RS485 uses the legacy names `get_stall_hold_torques()`, `set_stall_hold_torques()` and
+`stall_hold_torques` for the same stall hold current setting as CAN. Holding registers 30..35 store six raw
+counts in `0..255`. The input registers at the same addresses provide measured current via `get_currents()`.
+
 Explicitly selecting the `rs485` discovery backend probes only identity registers. When `slave_ids` is empty,
 it tries 1, 39, and 40 first, then the remaining unicast addresses through 247 within the total time budget.
 Allow more time for silent units or multiple ports. Create a `HandDevice` from a discovered candidate,

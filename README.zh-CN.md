@@ -54,13 +54,13 @@ O6 固件支持 HOP 0.0.4 时，可显式选择 CAN FD 或 Classic CAN。详见 
 
 ### 1. 获取并构建
 
-将 Hand 与 Transport 2.1.0 源码放在同一级目录。以下克隆命令要求两个公开仓库均已提供相应标签；
+将 Hand 2.1.1 与 Transport 2.1.0 源码放在同一级目录。以下克隆命令要求两个公开仓库均已提供相应标签；
 若已取得配套源码，请直接从 `cd linkerbot-hand-cpp` 开始。
 
 ```bash
 mkdir sdk-build && cd sdk-build
 git clone --branch v2.1.0 https://github.com/linker-bot/linkerbot-transport-cpp.git
-git clone --branch v2.1.0 https://github.com/linker-bot/linkerbot-hand-cpp-sdk.git linkerbot-hand-cpp
+git clone --branch v2.1.1 https://github.com/linker-bot/linkerbot-hand-cpp-sdk.git linkerbot-hand-cpp
 cd linkerbot-hand-cpp
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
@@ -75,7 +75,9 @@ cmake --install build --prefix "$PWD/install"
 这会将 SDK 和配套通信库安装到当前目录的 `install/`，不需要 Catch2 或厂商开发包。
 后续命令均从 `linkerbot-hand-cpp` 源码根目录执行。
 
-Hand SDK 2.1.0 的源码、预构建及安装消费者均要求 Transport 2.1.x，最低版本为 2.1.0。
+Hand SDK 2.1.1 的源码、预构建及安装消费者均要求 Transport 2.1.x，最低版本为 2.1.0。
+从 2.1.0 升级时，请移除 HOP 触觉批量读取选项，重新编译应用和原生扩展。
+Hand 2.1.0 与 2.1.1 的头文件、库和 Python 绑定不可混用，详见[升级说明](RELEASE_NOTES.md#211)。
 
 也可直接使用兼容的 Transport 预构建 SDK，省去 Transport 编译；
 使用 `cmake --preset prebuilt -DLINKERBOT_COMM_PREBUILT_PREFIX=/absolute/path/to/comm-sdk`。
@@ -143,7 +145,7 @@ int main() try {
 ```cmake
 cmake_minimum_required(VERSION 3.16)
 project(hand_demo LANGUAGES CXX)
-find_package(linkerbot-hand-cpp 2.1 CONFIG REQUIRED)
+find_package(linkerbot-hand-cpp 2.1.1 CONFIG REQUIRED)
 add_executable(hand_demo main.cpp)
 target_compile_features(hand_demo PRIVATE cxx_std_17)
 target_link_libraries(hand_demo PRIVATE linkerbot::cpp-sdk)

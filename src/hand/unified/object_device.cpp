@@ -46,7 +46,7 @@ namespace linkerbot::hand::unified_detail {
         : caps_(declared_capabilities(config)),
           address_(caps_.transport.request_id.value_or(config.address.value_or(1))),
           six_axis_(uses_six_axis_objects(config)), legacy_hop_ack_(config.l6_protocol != L6Protocol::kClassic),
-          brs_(config.hop_brs), batch_tactile_(config.model == Model::kO30 && config.o30_tactile_batch_reads) {
+          brs_(config.hop_brs) {
         std::vector<transport::RouteKey> routes;
         if (torque()) {
             auto route = [&](uint8_t command, bool write = false) {
@@ -101,9 +101,11 @@ namespace linkerbot::hand::unified_detail {
     }
 
     ObjectDevice::Bytes ObjectDevice::transfer(uint8_t mi, const size_t offset, size_t length, bool configured,
-                                               runtime::Deadline deadline, const Bytes &values, bool batch_fd) {
+                                               runtime::Deadline deadline, const Bytes &values) {
         const bool fd = caps_.transport.kind == TransportKind::kCanFd;
-        const auto capacity = fd && batch_fd && values.empty() ? size_t{255} : o6::hop::max_payload_bytes(fd);
+        const bool sensor_read =
+            fd && !configured && values.empty() && mi >= o6::hop::kMiSensorData1 && mi <= o6::hop::kMiSensorData3;
+        const auto capacity = sensor_read ? size_t{255} : o6::hop::max_payload_bytes(fd);
         if (!values.empty() && values.size() < length) {
             throw ValidationError("short HOP object write");
         }
@@ -262,8 +264,7 @@ namespace linkerbot::hand::unified_detail {
             auto round = hand::detail::read_hop_sensors(
                 *core_, sensor_cache_, fd,
                 [&, first = true](uint8_t index) mutable {
-                    // A six-axis finger owns its selector through the final
-                    // verification read. Yield only before the next selector.
+                    // Keep each six-axis finger's selection and data reads together.
                     if (v25() || (six() && !first)) {
                         RuntimeAccess::stage_boundary(*core_);
                     }
@@ -274,9 +275,8 @@ namespace linkerbot::hand::unified_detail {
                     if (v25()) {
                         RuntimeAccess::stage_boundary(*core_);
                     }
-                    return transfer(mi, si, count, false, deadline, {}, batch_tactile_);
-                },
-                batch_tactile_);
+                    return transfer(mi, si, count, false, deadline);
+                });
             return hop::descriptor_force_sample(round, {}, true);
         }
         l30::Snapshot source;

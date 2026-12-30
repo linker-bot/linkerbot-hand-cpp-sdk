@@ -208,7 +208,7 @@ namespace linkerbot::hand::protocol::hop {
                                                              const std::vector<uint8_t> &values, bool configured,
                                                              bool can_fd) {
         auto plan =
-            o6::hop::transaction(id, mi, offset, length, values, configured, values.empty() ? "" : "hop.write", can_fd);
+            o6::hop::range_plan(id, mi, offset, length, values, configured, values.empty() ? "" : "hop.write", can_fd);
         plan.late_guard = std::chrono::milliseconds{10};
         plan.poison_on_timeout = false;
         plan.consume = [reply = o6::hop::response_id(id), can_fd,

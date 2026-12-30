@@ -14,7 +14,7 @@ A parent-provided `linkerbot::comm` target is reused and version-checked.
 The legacy empty `LINKERBOT_COMM_SOURCE_DIR=` still selects package discovery through
 `CMAKE_PREFIX_PATH` in AUTO mode. Configure logs identify the selected dependency.
 Use separate build directories when switching dependencies to avoid stale CMake caches.
-Hand 2.1.0 requires Transport 2.1.x (minimum 2.1.0) for source builds, prebuilt
+Hand 2.1.1 requires Transport 2.1.x (minimum 2.1.0) for source builds, prebuilt
 packages and installed consumers. Use matching source versions and record the
 actual revisions and configuration in test reports.
 

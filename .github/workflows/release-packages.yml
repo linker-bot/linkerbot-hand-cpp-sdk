@@ -12,6 +12,7 @@ name: Release packages
       - 'include/**'
       - 'tests/**'
       - 'ci/package-targets.json'
+      - 'ci/transport-release.sha'
       - 'validation/**'
   push:
     tags: ['v*']
@@ -22,12 +23,12 @@ name: Release packages
         type: boolean
         default: false
       comm_sha:
-        description: 'Full 40-character compatible transport commit SHA'
+        description: 'Full Transport SHA; drafts require the exact commit in ci/transport-release.sha'
         required: true
       expected_version:
         description: 'Hand SDK version (transport may use a compatible newer patch)'
         required: true
-        default: '2.1.0'
+        default: '2.1.1'
 
 permissions:
   contents: read
@@ -56,6 +57,7 @@ jobs:
         run: test "$REF_TYPE" = tag
       - name: Resolve immutable source inputs
         env:
+          CREATE_DRAFT: ${{ inputs.create_draft }}
           REQUESTED_COMM_SHA: ${{ inputs.comm_sha }}
           REQUESTED_VERSION: ${{ inputs.expected_version }}
         run: python3 validation/resolve_release.py

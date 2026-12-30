@@ -129,17 +129,50 @@ TEST_CASE("Python filtered waiter does not busy-return for a newer command-only 
 }
 
 TEST_CASE("Python retained-cache waiter wakes on close without device I/O", "[comm][python-phase3]") {
+    const bool feedback = GENERATE(false, true);
     validation::FakeHand device(profile());
     const auto previous = device.hand.get_cached_snapshot();
     const auto count = device.transport->sent().size();
     auto waiter =
-        std::async(std::launch::async, [&] { return device.hand.wait_for_cached_snapshot(previous, 2s, false); });
+        std::async(std::launch::async, [&] { return device.hand.wait_for_cached_snapshot(previous, 2s, feedback); });
     REQUIRE((waiter.wait_for(20ms) == std::future_status::timeout));
     device.hand.close();
     REQUIRE((waiter.wait_for(1s) == std::future_status::ready));
     const auto stopped = waiter.get();
     REQUIRE_FALSE(test_support::require_value(stopped.angles).meta.valid);
     REQUIRE((count > 0));
+}
+
+TEST_CASE("Python cache waits observe command feedback and refresh sample age on timeout", "[comm][python-phase3]") {
+    validation::FakeHand device(profile());
+    const auto before = device.hand.get_cached_snapshot();
+    auto waiter = std::async(std::launch::async, [&] { return device.hand.wait_for_cached_snapshot(before, 2s); });
+    REQUIRE(waiter.wait_for(20ms) == std::future_status::timeout);
+    validation::complete(device.hand.set_angles(std::vector<int32_t>(6, 11)));
+    REQUIRE(waiter.wait_for(1s) == std::future_status::ready);
+    const auto feedback = waiter.get();
+    const auto &angles = test_support::require_value(feedback.angles);
+    REQUIRE(feedback.snapshot_sequence > before.snapshot_sequence);
+    REQUIRE(angles.meta.delivery == TelemetryDelivery::kCommandResponse);
+    REQUIRE(angles.meta.age.has_value());
+    REQUIRE(angles.raw == std::vector<double>(6, 11));
+
+    const auto sent = device.transport->sent().size();
+    const auto unchanged = device.hand.wait_for_cached_snapshot(feedback, 10ms);
+    REQUIRE(unchanged.snapshot_sequence == feedback.snapshot_sequence);
+    REQUIRE(test_support::require_value(unchanged.angles).meta.age > angles.meta.age);
+    REQUIRE(device.transport->sent().size() == sent);
+}
+
+TEST_CASE("Python cache waits retain invalid angle evidence after a receiver failure", "[comm][python-phase3]") {
+    validation::FakeHand device(profile());
+    const auto previous = device.hand.get_cached_snapshot();
+    device.transport->fail_reads("scripted receive failure");
+    REQUIRE(eventually([&] { return !device.hand.get_health().transport.connected(); }));
+    const auto failed = device.hand.wait_for_cached_snapshot(previous, 10ms);
+    REQUIRE_FALSE(test_support::require_value(failed.angles).meta.valid);
+    REQUIRE(test_support::require_value(failed.angles).raw == test_support::require_value(previous.angles).raw);
+    REQUIRE(failed.snapshot_sequence > previous.snapshot_sequence);
 }
 
 TEST_CASE("Python optional failure degradation counts sent transactions and keeps peers ready",

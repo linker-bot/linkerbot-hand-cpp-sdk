@@ -5,16 +5,25 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
+    inputs:
+      transport_cpp_sha:
+        description: 'Transport C++ commit (40 lowercase hex characters); leave empty for the default branch'
+        type: string
+        required: false
 
 permissions:
   contents: read
 
-env:
-  COMM_REPOSITORY: ${{ vars.LINKERBOT_COMM_REPOSITORY || format('{0}/linkerbot-transport-cpp', github.repository_owner) }}
-  COMM_REF: e2338be181aa4fe9500842c5c1994f5f3621b447
-
 jobs:
+  transport:
+    uses: ./.github/workflows/resolve-transport.yml
+    with:
+      transport_cpp_sha: ${{ inputs.transport_cpp_sha }}
+    secrets:
+      LINKERBOT_COMM_TOKEN: ${{ secrets.LINKERBOT_COMM_TOKEN }}
+
   released-sdk:
+    needs: transport
     name: Transport SDK / ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
@@ -27,34 +36,15 @@ jobs:
           - runner: ubuntu-24.04-arm
             arch: aarch64
     env:
+      COMM_REPOSITORY: ${{ needs.transport.outputs.repository }}
+      COMM_REF: ${{ needs.transport.outputs.sha }}
       CC: gcc-13
       CXX: g++-13
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check transport selection without downloads
         run: python3 -m unittest discover -s validation -p 'test_transport_provider.py'
-      - name: Prefer the published Transport package
-        id: transport
-        env:
-          GH_TOKEN: ${{ secrets.LINKERBOT_COMM_TOKEN || github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          version=$(python3 -c 'from pathlib import Path; from validation.release_package import minimum_transport_version; print(minimum_transport_version(Path(".")))')
-          pattern="linkerbot-transport-$version-Linux-${{ matrix.arch }}-ubuntu24.04-GNU*-libstdcxx-abi1-Release.tar.gz"
-          echo "pattern=$pattern" >> "$GITHUB_OUTPUT"
-          mkdir -p "$RUNNER_TEMP/comm-download"
-          gh api "repos/$COMM_REPOSITORY/releases" --paginate \
-            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > "$RUNNER_TEMP/transport-tags"
-          if grep -Fxq "v$version" "$RUNNER_TEMP/transport-tags"; then
-            gh release download "v$version" --repo "$COMM_REPOSITORY" --dir "$RUNNER_TEMP/comm-download" \
-              --pattern "$pattern" --pattern "$pattern.sha256"
-          else
-            echo "Transport v$version not released yet; package the pinned source"
-            echo "build=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Check out the unreleased Transport revision
-        if: steps.transport.outputs.build == 'true'
+      - name: Check out the selected Transport revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ env.COMM_REPOSITORY }}
@@ -62,10 +52,34 @@ jobs:
           path: external/linkerbot-transport-cpp
           token: ${{ secrets.LINKERBOT_COMM_TOKEN || github.token }}
           persist-credentials: false
+      - name: Prefer a published Transport package from the selected commit
+        id: transport
+        env:
+          GH_TOKEN: ${{ secrets.LINKERBOT_COMM_TOKEN || github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C external/linkerbot-transport-cpp rev-parse HEAD)" = "$COMM_REF"
+          version=$(python3 -c 'from pathlib import Path; from validation.release_package import project_version; print(project_version(Path("external/linkerbot-transport-cpp")))')
+          pattern="linkerbot-transport-$version-Linux-${{ matrix.arch }}-ubuntu24.04-GNU*-libstdcxx-abi1-Release.tar.gz"
+          echo "pattern=$pattern" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/comm-download"
+          gh api "repos/$COMM_REPOSITORY/releases" --paginate \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > "$RUNNER_TEMP/transport-tags"
+          release_sha=""
+          if grep -Fxq "v$version" "$RUNNER_TEMP/transport-tags"; then
+            release_sha=$(gh api "repos/$COMM_REPOSITORY/commits/v$version" --jq .sha)
+          fi
+          if [[ "$release_sha" == "$COMM_REF" ]]; then
+            gh release download "v$version" --repo "$COMM_REPOSITORY" --dir "$RUNNER_TEMP/comm-download" \
+              --pattern "$pattern" --pattern "$pattern.sha256"
+          else
+            echo "No matching Transport v$version release; package $COMM_REF"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build the candidate Transport archive
         if: steps.transport.outputs.build == 'true'
         run: |
-          test "$(git -C external/linkerbot-transport-cpp rev-parse HEAD)" = "$COMM_REF"
           cmake -S external/linkerbot-transport-cpp -B "$RUNNER_TEMP/comm-build" \
             -DCMAKE_BUILD_TYPE=Release -DLINKERBOT_TRANSPORT_BUILD_TESTS=OFF \
             -DLINKERBOT_TRANSPORT_BUILD_EXAMPLES=OFF -DLINKERBOT_ALLOW_DEPENDENCY_DOWNLOADS=OFF
@@ -78,12 +92,15 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import os
+          import json, os
           from pathlib import Path
           from validation.release_package import unpack_archive
           work = Path(os.environ['RUNNER_TEMP'])
           archive, = (work / 'comm-download').glob(os.environ['ARCHIVE_PATTERN'])
           prefix, digest = unpack_archive(archive, work / 'comm-extracted')
+          metadata = json.loads((prefix / 'share/linkerbot-transport/build-info.json').read_text())
+          if metadata['comm_sha'] != os.environ['COMM_REF']:
+              raise SystemExit('Transport archive does not match the selected commit')
           print(f'{archive.name}: SHA256 {digest}')
           prefix.rename(work / 'comm-sdk')
           PY

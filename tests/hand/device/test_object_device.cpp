@@ -325,23 +325,52 @@ TEST_CASE("HOP page reads preserve order and do not expose incomplete rounds", "
     sensors[3] = {"TSSP_YC", 241};
     hop::SensorRound round(sensors, true);
     const auto &requests = round.requests();
+    REQUIRE(requests.size() == 5);
     REQUIRE(requests.front().finger == 2);
+    REQUIRE(requests[1].mi == 0x32);
+    REQUIRE(requests[1].length == 255);
+    REQUIRE(requests[2].mi == 0x33);
+    REQUIRE(requests[2].si == 0);
+    REQUIRE(requests[2].length == 4);
     REQUIRE(requests.back().finger == 4);
-    REQUIRE(requests[requests.size() - 2].length == 241);
-    REQUIRE(requests.back().si == 0x6e);
-    REQUIRE_FALSE(requests.back().write);
+    REQUIRE(requests.back().length == 241);
+    REQUIRE(requests.back().mi == 0x32);
     REQUIRE_THROWS_AS(round.offer(1, {}), std::invalid_argument);
     for (size_t index = 0; index < requests.size(); ++index) {
         REQUIRE_THROWS_AS(round.payloads(), std::logic_error);
         const auto &request = requests[index];
-        if (request.si == 0x6e && !request.write) {
+        if (request.write) {
             REQUIRE_THROWS_AS(round.offer(index, {1}), std::invalid_argument);
+        } else {
+            REQUIRE_THROWS_AS(round.offer(index, hop::Bytes(request.length - 1)), std::invalid_argument);
         }
         REQUIRE(round.offer(index, hop::Bytes(request.length, request.finger)) == (index + 1 == requests.size()));
     }
     REQUIRE(round.payloads()[0].empty());
     REQUIRE(round.payloads()[1] == hop::Bytes(259, 2));
     REQUIRE(round.payloads()[3] == hop::Bytes(241, 4));
+}
+
+TEST_CASE("HOP sensor reads respect page and frame boundaries regardless of vendor", "[comm][object-profile]") {
+    hop::SensorRound::Sensors sensors{};
+    sensors[0] = {"TSSP_JZG", 72};
+    sensors[1] = {"UNKNOWN", 765};
+    const hop::SensorRound fd(sensors, true);
+    const auto &requests = fd.requests();
+    REQUIRE(requests.size() == 6);
+    REQUIRE(requests[1].length == 72);
+    for (size_t i = 0; i < 3; ++i) {
+        REQUIRE(requests[i + 3].mi == 0x32 + i);
+        REQUIRE(requests[i + 3].si == 0);
+        REQUIRE(requests[i + 3].length == 255);
+    }
+    sensors[1].second = 766;
+    REQUIRE_THROWS_AS(hop::SensorRound(sensors, true), std::invalid_argument);
+    sensors[1].second = 0;
+    const hop::SensorRound classic(sensors, false);
+    REQUIRE(classic.requests().size() == 16);
+    REQUIRE(classic.requests().back().si == 70);
+    REQUIRE(classic.requests().back().length == 2);
 }
 
 TEST_CASE("Classic HOP only accepts bytes from the requested stage", "[comm][object-profile]") {

@@ -339,17 +339,11 @@ namespace linkerbot::hand::o6 {
 
     ForceSample HopO6::ForceSensorManager::get_blocking(std::chrono::milliseconds timeout) {
         auto op = owner_->operation(timeout); // selection + metadata + all banks are one exclusive operation
-        const auto round = detail::read_hop_sensors(
-            *owner_->runtime_, owner_->sensor_cache_, owner_->can_fd_,
-            [&](uint8_t index) {
-                auto ack = owner_->execute(hop::transaction(owner_->request_id_, hop::kMiSensorCommand, 0x6e, 1,
-                                                            {index}, false, "sensor_selection", owner_->can_fd_),
-                                           op.deadline());
-                return std::any_cast<std::vector<uint8_t>>(std::move(ack.value));
-            },
-            [&](uint8_t mi, uint8_t si, size_t size) {
-                return owner_->read_range(mi, si, size, false, op.deadline());
-            });
+        const auto round =
+            detail::read_six_axis_sensors(*owner_->runtime_, owner_->sensor_cache_, owner_->request_id_,
+                                          owner_->can_fd_, op.deadline(), [&](uint8_t mi, uint8_t si, uint8_t length) {
+                                              return owner_->read_range(mi, si, length, false, op.deadline());
+                                          });
         const auto provenance = owner_->runtime_->response_provenance();
         auto result = hand::protocol::hop::descriptor_force_sample(round, owner_->metadata(provenance, "force"), true);
         owner_->publish("force", {TelemetrySemantic::kForce, result}, provenance);

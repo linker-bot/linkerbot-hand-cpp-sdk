@@ -96,6 +96,7 @@ TEST_CASE("common models preserve Python telemetry freshness contracts", "[comm]
              {TelemetrySemantic::kCurrentLimits, 100},
              {TelemetrySemantic::kFaults, 500},
              {TelemetrySemantic::kStallDetectionTimes, 3000},
+             {TelemetrySemantic::kStallThresholds, 3000},
              {TelemetrySemantic::kStallHoldCurrents, 3000},
          }},
     };
@@ -166,6 +167,7 @@ TEST_CASE("common models preserve Python command ACK contracts", "[comm][contrac
              {CommandSemantic::kSpeeds, AckSupport::kRequired},
              {CommandSemantic::kCurrentLimits, AckSupport::kRequired},
              {CommandSemantic::kStallDetectionTimes, AckSupport::kRequired},
+             {CommandSemantic::kStallThresholds, AckSupport::kRequired},
              {CommandSemantic::kStallHoldCurrents, AckSupport::kRequired},
          }},
     };

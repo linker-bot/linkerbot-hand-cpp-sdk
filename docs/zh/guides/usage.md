@@ -25,7 +25,7 @@ Manager 通常由型号对象创建和管理，业务代码通过 `hand.angle` �
 | 数据类型 | 统一的 vector、样本与快照结构 | 型号专有结构和固定长度 array |
 | 执行结果 | 统一 setter 返回 `CommandHandle` | 可能发送后返回，或同步等待回复；以各方法为准 |
 | 生命周期 | 构造后 `open()`，结束时 `close()` | 通常在构造时建立资源，结束时 `stop()` |
-| 高级功能 | 暴露已统一的限流、堵转等能力 | 还可访问地址、预设、服务字段等专有功能 |
+| 高级功能 | 暴露已统一的限流、关节受力停止参数等能力 | 还可访问地址、预设、服务字段等专有功能 |
 
 需要统一业务接口时选择 `HandDevice`；需要专有操作时选择型号对象及其 Manager。
 同一设备选择一条控制路径，不要同时创建两个对象竞争其请求与回复。
@@ -116,9 +116,9 @@ Windows 使用[适配器 factory](../connections/windows-adapters.md#3-在-c-程
 - Classic L6 读取速度写回复缓存；Classic O6 用单字节 `0x05` 主动查询配置速度。
   两者均不支持实时速度接口 `get_speeds()`。曾有一台 O6 V1.3.2 实机在查询时速度归零，见 [O6 教程](../tutorials/o6.md#notes)。
 - L20 没有速度与电流限制的配置读回接口；L30 的配置速度缓存表示已发送目标，不证明设备已应用。
-- L20 Lite 的配置速度、限流和堵转参数以写回复缓存为准，恢复连接后需要重新建立缓存。
+- L20 Lite 的配置速度、限流和关节受力停止参数以写回复缓存为准，恢复连接后需要重新建立缓存。
   已验证的 V4.6.10 固件不支持部分触觉标量查询，以连接后的能力表为准。
-- Classic L6 堵转时间的统一接口使用 `1..255` 原始计数，每个计数为 10 ms；原生接口使用毫秒，写入均拒绝编码为 0。
+- Classic L6 关节受力停止时间的统一接口使用 `1..255` 原始计数，每个计数为 10 ms；原生接口使用毫秒，写入均拒绝编码为 0。
 
 ### 命令完成与错误处理
 
@@ -245,7 +245,7 @@ int main() try {
 L6 的 `AngleData::angle` 是百分比结构，`device_raw` 才是设备原始字节。
 保持当前原始目标时使用 `device_raw`，避免重复应用角度映射。
 原生 Manager 的 `_blocking` 通常表示等待业务回复，但部分配置 getter 只读缓存；
-如 L20 Lite 的堵转 getter，不能仅凭方法名判断是否会发送查询。
+如 L20 Lite 的关节受力停止参数 getter，不能仅凭方法名判断是否会发送查询。
 
 ### 各型号 Manager 入口
 
@@ -276,7 +276,7 @@ Manager 成员存在不代表当前固件支持其所有操作。统一接口检
 | 速度、电流上限 | `set_speeds()`、`set_current_limits()` | 六型号；`speed`、`current_limit`（O30 限流使用 `current`） |
 | 加速度 | `set_accelerations()` | O6、L20 Lite、O30：`acceleration` |
 | 扭矩读取 | `get_torques()` | L6：`torque`；O30：`torque.get_torques()` |
-| 堵转保护 | `set_stall_detection_times()`、`set_stall_thresholds()`、`set_stall_hold_currents()` 及对应 getter | L6、O6、L20 Lite、O30：`stall`；Manager 参数单位随型号变化 |
+| 关节受力停止时间、关节受力停止阈值、关节受力停止电流 | `set_stall_detection_times()`、`set_stall_thresholds()`、`set_stall_hold_currents()` 及对应 getter | L6、O6、L20 Lite、O30：`stall`；Manager 参数单位随型号变化 |
 | 清故障 | `clear_faults()` | L6、L20：`fault.clear_faults()` |
 | 使能、失能 | `enable()`、`disable()` | L30：`control.enable()`、`control.disable()` |
 | 保存参数 | `save_parameters()` | L6、O6：`config.save()`；L6 HOP 也提供统一保存入口 |
@@ -356,7 +356,7 @@ int main() try {
 - O30 的 `enable.set_masks()`、`enable.get_blocking()` 和 `fault.set_faults()` 会抛出不支持异常；
   Manager 入口不能绕过这些限制。
 - O30 的温度、电压写接口虽然存在，其配置用途尚未确认，不作为常规调参入口推荐。
-- 写入参数前确认单位差异：例如 L6 堵转时间的统一接口是 10 ms 原始计数，专有 Manager 使用毫秒。
+- 写入参数前确认单位差异：例如 L6 关节受力停止时间的统一接口是 10 ms 原始计数，专有 Manager 使用毫秒。
 
 ## 连接与共享总线
 
@@ -501,7 +501,7 @@ cmake --build build --target l6_hop_readonly
 | 触觉 | 固定旧矩阵 | 按传感器描述动态解码 |
 | 速度 / 限流 | 旧协议语义 | u8 原始计数，写入和查询设定值 |
 | 电流 / 温度 | 原有换算 | u8 原始计数，物理换算未确认 |
-| 故障 | 旧 FaultCode | 堵转、过流、过温、异常、离线，掩码 0xCF |
+| 故障 | 旧 FaultCode | 受力停止、过流、过温、异常、离线，掩码 0xCF |
 
 统一六关节顺序仍是 `thumb_flex, thumb_abd, index, middle, ring, pinky`；
 HOP 协议槽位为 `[10,5,11,12,13,14]`。位置写入只覆盖两个已安装区间，不写入其余关节。
@@ -513,7 +513,7 @@ HOP 协议槽位为 `[10,5,11,12,13,14]`。位置写入只覆盖两个已安装�
 打开前、关闭后和恢复后的查询均保留显式选择。
 
 当前 HOP 实现支持角度、速度设置及查询、限流设置及查询、电流、温度、故障、五指触觉、
-身份和参数保存。可对这些遥测启动轮询。启停、清故障、PID、堵转配置和控制模式切换
+身份和参数保存。可对这些遥测启动轮询。启停、清故障、PID、关节受力停止参数设置和控制模式切换
 均在发送前拒绝。`l6::HopFaultCode` 与旧 `FaultCode` 分开；`FaultSample`
 保留完整 raw、已定义位和保留位。
 

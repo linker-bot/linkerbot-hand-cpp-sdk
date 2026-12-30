@@ -60,14 +60,14 @@ The validated Linux baseline is Ubuntu 24.04 / GCC 13.
 
 ### 1. Get and build the SDK
 
-Place the Hand and Transport 2.1.0 sources side by side. The clone commands require
+Place the Hand 2.1.1 and Transport 2.1.0 sources side by side. The clone commands require
 the corresponding tags in both public repositories. If you already have the paired
 sources, start at `cd linkerbot-hand-cpp`.
 
 ```bash
 mkdir sdk-build && cd sdk-build
 git clone --branch v2.1.0 https://github.com/linker-bot/linkerbot-transport-cpp.git
-git clone --branch v2.1.0 https://github.com/linker-bot/linkerbot-hand-cpp-sdk.git linkerbot-hand-cpp
+git clone --branch v2.1.1 https://github.com/linker-bot/linkerbot-hand-cpp-sdk.git linkerbot-hand-cpp
 cd linkerbot-hand-cpp
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
@@ -83,8 +83,11 @@ This installs the SDK and communication library into the local `install/` direct
 Catch2 and vendor development packages are not required. Run the remaining commands from
 this repository's root directory.
 
-Hand SDK 2.1.0 requires Transport 2.1.x (minimum 2.1.0)
+Hand SDK 2.1.1 requires Transport 2.1.x (minimum 2.1.0)
 for source builds, prebuilt packages and installed consumers.
+When upgrading from 2.1.0, remove the HOP tactile batch option and rebuild
+all applications and native bindings. Do not mix Hand 2.1.0 and 2.1.1
+headers, libraries or Python bindings. See the [migration notes](RELEASE_NOTES.md#211).
 
 To reuse a compatible prebuilt Transport SDK, configure with
 `cmake --preset prebuilt -DLINKERBOT_COMM_PREBUILT_PREFIX=/absolute/path/to/comm-sdk`.
@@ -154,7 +157,7 @@ Save the following as `demo/CMakeLists.txt`:
 ```cmake
 cmake_minimum_required(VERSION 3.16)
 project(hand_demo LANGUAGES CXX)
-find_package(linkerbot-hand-cpp 2.1 CONFIG REQUIRED)
+find_package(linkerbot-hand-cpp 2.1.1 CONFIG REQUIRED)
 add_executable(hand_demo main.cpp)
 target_compile_features(hand_demo PRIVATE cxx_std_17)
 target_link_libraries(hand_demo PRIVATE linkerbot::cpp-sdk)

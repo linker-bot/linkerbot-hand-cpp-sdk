@@ -14,22 +14,16 @@ VERSION = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
 SHA = r'[0-9a-f]{40}'
 
 
-def ci_transport_sha(source):
-    pins = []
-    for relative in ['.github/workflows/prebuilt-transport.yml', '.github/workflows/sanitizers.yml']:
-        path = source / relative
-        contents = path.read_text(encoding='utf-8')
-        matches = re.findall(r'^  COMM_REF:\s*[\'\"]?(' + SHA + r')[\'\"]?\s*(?:#.*)?$',
-                             contents, re.MULTILINE)
-        if len(matches) != 1:
-            raise ValueError(f'{relative} must pin one full transport SHA in env.COMM_REF')
-        pins.append(matches[0])
-    if len(set(pins)) != 1:
-        raise ValueError('Prebuilt and sanitizer CI transport pins differ')
-    return pins[0]
+def release_transport_sha(source):
+    """Only packaging reads the reviewed Transport dependency lock."""
+    path = source / 'ci/transport-release.sha'
+    sha = path.read_text(encoding='utf-8').rstrip('\n')
+    if not re.fullmatch(SHA, sha):
+        raise ValueError('ci/transport-release.sha must contain a full lowercase commit SHA')
+    return sha
 
 
-def release_inputs(event, ref, requested_sha, requested_version, pinned_sha=None):
+def release_inputs(event, ref, requested_sha, requested_version, pinned_sha=None, *, draft=False):
     if event == 'push':
         match = re.fullmatch(r'refs/tags/v(' + VERSION + r')', ref)
         if not match:
@@ -39,6 +33,8 @@ def release_inputs(event, ref, requested_sha, requested_version, pinned_sha=None
         sha, version = pinned_sha, requested_version
     elif event == 'workflow_dispatch':
         sha, version = requested_sha, requested_version
+        if draft and (sha != pinned_sha or ref != 'refs/tags/v' + version):
+            raise ValueError('Draft requires the locked Transport commit and matching version tag')
     else:
         raise ValueError(f'Unsupported release event: {event}')
     if not isinstance(sha, str) or not re.fullmatch(SHA, sha):
@@ -65,7 +61,8 @@ def main():
     values = release_inputs(event, os.environ['GITHUB_REF'],
                             os.environ.get('REQUESTED_COMM_SHA', ''),
                             project_version(source) if event == 'pull_request' else os.environ.get('REQUESTED_VERSION', ''),
-                            ci_transport_sha(source) if event in ('push', 'pull_request') else None)
+                            release_transport_sha(source),
+                            draft=os.environ.get('CREATE_DRAFT') == 'true')
     values['HAND_SHA'] = checked_out_commit(source, os.environ['GITHUB_SHA'])
     with Path(os.environ['GITHUB_ENV']).open('a', encoding='utf-8') as output:
         for name, value in values.items():

@@ -19,7 +19,7 @@ namespace {
     StallLimit default_limits() { return StallLimit::from_array(test_util::all_joints(50)); }
 } // namespace
 
-// 真机堵转。0xC5 阈值、0xC6 时间、0xC7 扭矩，BYTE1 分银行；get 靠 7 字节回显。
+// 真机关节受力停止参数：0xC5 阈值、0xC6 时间、0xC7 维持力矩，BYTE1 分银行；get 靠 7 字节回显。
 
 // 先写 500 ms 再读，十个值都应在 [0, 2550] ms。
 TEST_CASE("Stall: get_times_blocking returns valid range", "[l20lite][control][stall]") {

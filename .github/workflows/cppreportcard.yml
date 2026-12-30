@@ -5,6 +5,11 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
+    inputs:
+      transport_cpp_sha:
+        description: 'Transport C++ commit (40 lowercase hex characters); leave empty for the default branch'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -14,20 +19,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  transport:
+    uses: ./.github/workflows/resolve-transport.yml
+    with:
+      transport_cpp_sha: ${{ inputs.transport_cpp_sha }}
+    secrets:
+      LINKERBOT_COMM_TOKEN: ${{ secrets.LINKERBOT_COMM_TOKEN }}
+
   report:
+    needs: transport
     name: Full SDK report (ubuntu-24.04-arm)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Resolve the tested transport baseline
-        id: dependency
-        run: |
-          echo "sha=$(python3 -c 'from pathlib import Path; from validation.resolve_release import ci_transport_sha; print(ci_transport_sha(Path(".")))')" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ vars.LINKERBOT_COMM_REPOSITORY || format('{0}/linkerbot-transport-cpp', github.repository_owner) }}
-          ref: ${{ steps.dependency.outputs.sha }}
+          repository: ${{ needs.transport.outputs.repository }}
+          ref: ${{ needs.transport.outputs.sha }}
           path: external/linkerbot-transport-cpp
           token: ${{ secrets.LINKERBOT_COMM_TOKEN || github.token }}
       - name: Install build and analysis tools

@@ -7,6 +7,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <future>
 #include <initializer_list>
+#include <iterator>
 #include <linkerbot/can/fake_transport.hpp>
 #include <linkerbot/hand/api/device.hpp>
 #include <linkerbot/hand/discovery.hpp>
@@ -676,6 +677,51 @@ TEST_CASE("HOP broadcast discovers and opens O6 and O6B addresses", "[comm][disc
     }
 }
 
+TEST_CASE("O6 HOP batches only FD sensor reads and requires the selection ACK", "[comm][o6-hop]") {
+    const bool fd = GENERATE(false, true);
+    auto firmware = std::make_shared<Firmware>(fd);
+    firmware->sensors = {};
+    firmware->sensors[0] = {"Fn_U8_72", std::vector<uint8_t>(72, 7), 8, 9};
+    auto transport = firmware->transport();
+    auto *wire = transport.get();
+    o6::HopO6 hand(o6::Side::kRight, std::move(transport), 1, fd);
+    REQUIRE(hand.force_sensor.get_blocking(2s).meta.valid);
+    wire->clear_sent();
+    const auto good = hand.force_sensor.get_blocking(2s);
+    const auto sent = wire->sent();
+    REQUIRE(sent.size() == (fd ? 2 : 16));
+    REQUIRE(sent.front().dlc == 4);
+    REQUIRE(sent.front().data[3] == 1);
+    size_t received = 0;
+    for (auto it = std::next(sent.begin()); it != sent.end(); ++it) {
+        REQUIRE(it->data[0] == 0x32);
+        REQUIRE(it->data[1] == received);
+        REQUIRE(it->data[2] <= (fd ? 72 : 5));
+        received += it->data[2];
+    }
+    REQUIRE(received == 72);
+
+    wire->clear_sent();
+    wire->on_request(1, [firmware](const auto &request) {
+        auto replies = firmware->handle(request);
+        if (request.data[0] == 0x31 && request.dlc == 4 && !replies.empty()) {
+            replies.front().data[3] = 2;
+        }
+        return replies;
+    });
+    REQUIRE_THROWS_AS(hand.force_sensor.get_blocking(1s), ProtocolError);
+    REQUIRE(wire->sent().size() == 1);
+    REQUIRE(test_support::require_value(hand.force_sensor.get_snapshot()).meta.sequence == good.meta.sequence);
+}
+
+TEST_CASE("HOP long FD requests are restricted to sensor data reads", "[comm][o6-hop]") {
+    using protocol::hop::range_transaction;
+    REQUIRE_THROWS_AS(range_transaction(1, 0x31, 0, 72, {}, false, true), ValidationError);
+    REQUIRE_THROWS_AS(range_transaction(1, 0x32, 0, 72, {}, true, true), ValidationError);
+    REQUIRE_THROWS_AS(range_transaction(1, 0x32, 0, 72, std::vector<uint8_t>(72), false, true), ValidationError);
+    REQUIRE_THROWS_AS(range_transaction(1, 0x32, 0, 6, {}, false, false), ValidationError);
+}
+
 TEST_CASE("O6B serves angles between complete HOP finger reads", "[comm][o6b][tactile-scheduling]") {
     const bool fd = GENERATE(false, true);
     auto cfg = config(0x28, fd);
@@ -712,10 +758,11 @@ TEST_CASE("O6B serves angles between complete HOP finger reads", "[comm][o6b][ta
     const auto position = std::find_if(frames.begin(), frames.end(), [](const auto &m) { return m.data[0] == 1; });
     REQUIRE(position != frames.end());
     REQUIRE(position != frames.begin());
-    const auto &verify = *std::prev(position);
-    CHECK(verify.dlc == 3);
-    CHECK(verify.data[0] == 0x31);
-    CHECK(verify.data[1] == 0x6e);
+    const auto &last_read = *std::prev(position);
+    CHECK(last_read.dlc == 3);
+    CHECK(last_read.data[0] == 0x32);
+    CHECK(last_read.data[1] == (fd ? 0 : 5));
+    CHECK(last_read.data[2] == (fd ? 8 : 3));
     const auto next = std::find_if(position, frames.end(), [](const auto &m) { return m.data[0] == 0x31; });
     REQUIRE(next != frames.end());
     CHECK(next->dlc == 4);

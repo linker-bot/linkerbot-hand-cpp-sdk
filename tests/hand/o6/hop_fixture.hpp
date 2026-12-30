@@ -1,4 +1,5 @@
 #pragma once
+#include "hand/support/hop_sensor_replies.hpp"
 #include <algorithm>
 #include <array>
 #include <linkerbot/can/fake_transport.hpp>
@@ -103,6 +104,9 @@ namespace o6_hop_test {
                 return {};
             }
             const uint8_t mi = req.data[0] & 0x7fU, si = req.data[1], length = req.data[2];
+            if (req.data[0] >= hand::o6::hop::kMiSensorData1 && req.data[0] <= hand::o6::hop::kMiSensorData3) {
+                return test_support::hop_sensor_replies(*this, req);
+            }
             if (length == 0 || length > max_payload || size_t(si) + length > 256) {
                 return {};
             }
@@ -138,14 +142,6 @@ namespace o6_hop_test {
                     }
                     data.assign(meta.begin() + si, meta.begin() + si + length);
                 }
-            } else if (mi >= hand::o6::hop::kMiSensorData1 && mi <= hand::o6::hop::kMiSensorData3) {
-                const auto &sensor = sensors[selected - 1];
-                const size_t start = static_cast<size_t>(mi - hand::o6::hop::kMiSensorData1) * 255 + si;
-                if (start + length > sensor.data.size()) {
-                    return {};
-                }
-                data.assign(sensor.data.begin() + static_cast<std::ptrdiff_t>(start),
-                            sensor.data.begin() + static_cast<std::ptrdiff_t>(start + length));
             } else {
                 auto &object = registers[mi];
                 if (write) {

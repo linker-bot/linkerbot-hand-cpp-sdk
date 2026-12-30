@@ -464,11 +464,20 @@ namespace linkerbot::hand {
             return *backend_;
         }
 
-        struct ExecutionContext {
+        struct IoContext {
             std::shared_ptr<unified_detail::DeviceBackend> backend;
-            DeviceCapabilities capabilities;
             uint64_t generation;
         };
+
+        struct ExecutionContext : IoContext {
+            DeviceCapabilities capabilities;
+        };
+
+        [[nodiscard]] IoContext capture_io(const char *operation) const {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            static_cast<void>(require_ready(operation));
+            return {backend_, generation_};
+        }
 
         [[nodiscard]] ExecutionContext capture(const char *operation,
                                                std::optional<uint64_t> expected_generation = {}) const {
@@ -477,12 +486,12 @@ namespace linkerbot::hand {
             if (expected_generation && *expected_generation != cache_generation_) {
                 throw DeviceNotReadyError("command belongs to a previous hand connection");
             }
-            return {backend_, capabilities_unlocked(), generation_};
+            return {{backend_, generation_}, capabilities_unlocked()};
         }
 
         // Call with mutex_ held. A context owns its backend even after close
         // releases it; the epoch also rejects contexts from close/reopen.
-        void check_context(const ExecutionContext &context, const char *operation) const {
+        void check_context(const IoContext &context, const char *operation) const {
             if (context.generation != generation_ || context.backend != backend_ ||
                 state_.load(std::memory_order_acquire) != State::kReady) {
                 throw DeviceNotReadyError("HandDevice execution context is no longer ready",
@@ -491,7 +500,7 @@ namespace linkerbot::hand {
         }
 
         [[nodiscard]] std::shared_lock<std::shared_timed_mutex>
-        begin_io(const ExecutionContext &context, const char *operation,
+        begin_io(const IoContext &context, const char *operation,
                  runtime::Deadline deadline = runtime::Deadline::max()) {
             std::shared_lock<std::shared_timed_mutex> lease(io_mutex_, std::defer_lock);
             if (deadline == runtime::Deadline::max()) {
@@ -504,14 +513,14 @@ namespace linkerbot::hand {
             return lease;
         }
 
-        void finish_io(const ExecutionContext &context, const char *operation) const {
+        void finish_io(const IoContext &context, const char *operation) const {
             const std::lock_guard<std::mutex> lock(mutex_);
             check_context(context, operation);
         }
 
         template <typename Action>
-        [[nodiscard]] decltype(std::declval<Action &>()()) complete_io(const ExecutionContext &context,
-                                                                       const char *operation, Action action) const {
+        [[nodiscard]] decltype(std::declval<Action &>()()) complete_io(const IoContext &context, const char *operation,
+                                                                       Action action) const {
             auto result = [&] {
                 try {
                     return action();
@@ -685,17 +694,20 @@ namespace linkerbot::hand {
             return enqueue(context, {semantic, std::move(raw), budget, expectation}, operation);
         }
 
-        [[nodiscard]] CommandHandle enqueue(const ExecutionContext &context, unified_detail::CommandRequest request,
+        [[nodiscard]] CommandHandle enqueue(const ExecutionContext &admission, unified_detail::CommandRequest request,
                                             const char *operation) {
-            const auto *capability = context.capabilities.command(request.semantic);
+            // Validation needs the profile, but queued callbacks only need to
+            // retain the backend and fence I/O against its original generation.
+            const IoContext &context = admission;
+            const auto *capability = admission.capabilities.command(request.semantic);
             const auto family = request.operation ? CommandFamily::kDiscreteOperation
                                                   : unified_detail::command_family(request.semantic);
             const auto support = request.operation
                                      ? (request.ack_expectation == AckExpectation::kRequired ? AckSupport::kRequired
                                                                                              : AckSupport::kUnsupported)
                                      : capability->ack_support;
-            request.generation_valid = [this, context] {
-                return context.generation == generation_.load(std::memory_order_acquire) &&
+            request.generation_valid = [this, epoch = context.generation] {
+                return epoch == generation_.load(std::memory_order_acquire) &&
                        state_.load(std::memory_order_acquire) == State::kReady;
             };
             if (config_.runtime_behavior == RuntimeBehavior::kPython) {
@@ -735,7 +747,7 @@ namespace linkerbot::hand {
             auto handle = scheduler_->accept(std::move(request), support,
                                              {operation, unified_detail::model_name(config_.model),
                                               unified_detail::command_family_name(family), context.generation,
-                                              context.capabilities.transport.request_id},
+                                              admission.capabilities.transport.request_id},
                                              std::move(execute));
             if (a30_mapping_unverified_) {
                 scheduler_->invalidate(std::make_exception_ptr(
@@ -2062,15 +2074,22 @@ namespace linkerbot::hand {
                    (wake_on_command_feedback ? value.snapshot_sequence != previous.snapshot_sequence
                                              : value.snapshot_sequence > previous.snapshot_sequence);
         };
-        auto current = get_cached_snapshot();
-        if (!impl_->open_.load(std::memory_order_acquire)) {
-            return current;
+        // Filtered waits retain command feedback even when it cannot wake the waiter.
+        if (!wake_on_command_feedback || !impl_->open_.load(std::memory_order_acquire)) {
+            auto retained = get_cached_snapshot();
+            if (!impl_->open_.load(std::memory_order_acquire)) {
+                return retained;
+            }
         }
         try {
-            const auto context = impl_->capture("wait_for_snapshot");
-            current = impl_->snapshot(wake_on_command_feedback);
-            if (changed(current)) {
-                return current;
+            const auto context = impl_->capture_io("wait_for_snapshot");
+            // The publication wait rechecks its sequence under the backend lock.
+            if (!wake_on_command_feedback ||
+                !impl_->cache_unchanged(previous.connection_generation, previous.snapshot_sequence)) {
+                auto current = impl_->snapshot(wake_on_command_feedback);
+                if (changed(current)) {
+                    return current;
+                }
             }
             context.backend->wait_publication(previous.snapshot_sequence, deadline, wake_on_command_feedback,
                                               [owner = impl_, epoch = context.generation] {
@@ -2080,7 +2099,7 @@ namespace linkerbot::hand {
             if (!impl_->open_.load(std::memory_order_acquire)) {
                 return get_cached_snapshot();
             }
-            current = impl_->snapshot(wake_on_command_feedback);
+            auto current = impl_->snapshot(wake_on_command_feedback);
             // A timeout returns the latest cache, including retained command feedback.
             return changed(current) ? current : get_cached_snapshot();
         } catch (const DeviceNotReadyError &) {
@@ -2210,7 +2229,7 @@ namespace linkerbot::hand {
                        (impl_->state_ != Impl::State::kReady && impl_->state_ != Impl::State::kFaulted)) {
                 throw DeviceNotReadyError("recover requires an initialized Ready or Faulted device");
             }
-            return ExecutionContext{impl_->backend_, impl_->declared_capabilities_, impl_->generation_};
+            return ExecutionContext{{impl_->backend_, impl_->generation_}, impl_->declared_capabilities_};
         }();
         auto &selected = *context.backend;
         // Check physical reset restrictions before ending the hand generation

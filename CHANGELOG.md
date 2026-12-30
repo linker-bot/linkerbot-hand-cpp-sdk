@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+## 2.1.1 — 2026-12-30
+
+- Read and write O30 joint stop thresholds. Describe the L6 RS485 joint stop hold setting as current.
+- Read HOP tactile pages without a per-model batch switch or a final selector query. Reuse matching tactile layouts and reduce repeated work when waiting for feedback.
+- Rebuild applications and native bindings. Hand 2.1.0 and 2.1.1 cannot be mixed. Transport C++ still requires 2.1.x (minimum 2.1.0). See the [migration notes](RELEASE_NOTES.md#211).
+
 ## 2.1.0 — 2026-12-28
 
 - Support O6B over HOP CAN FD and Classic CAN, including joint control, telemetry and tactile polling. Use the full product code to distinguish O6B from O6.

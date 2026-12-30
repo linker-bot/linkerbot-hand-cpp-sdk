@@ -149,7 +149,7 @@ TEST_CASE("comm: fault data keeps raw bytes without inventing bit meanings", "[c
     REQUIRE_THROWS_AS(data.has_any_fault(kJointCount), std::out_of_range);
 }
 
-// 堵转时间 / 阈值 / 维持电流三个 MI。
+// 关节受力停止时间、关节受力停止阈值和关节受力停止电流对应的三个 MI。
 TEST_CASE("comm: stall managers use 0x09 0x0A 0x0B", "[comm][o30][managers]") {
     auto h = o30_comm::make_hand();
     h.hop->put(kMiStallTime, o30_comm::ramp_slots());

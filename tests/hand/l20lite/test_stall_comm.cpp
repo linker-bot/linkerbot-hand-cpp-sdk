@@ -68,7 +68,7 @@ namespace {
 
 } // namespace
 
-// FakeTransport 堵转：BYTE1=1|2 分银行；0xC5/0xC7 为 0–100%；0xC6 为 ms/10。
+// FakeTransport 关节受力停止参数：BYTE1=1|2 分银行；0xC5/0xC7 为 0–100%；0xC6 为 ms/10。
 
 // 500 ms → 两银行各 50；get 仅读取完整写响应缓存。
 TEST_CASE("comm: stall time 0xC6 encodes milliseconds as raw/10", "[comm][l20lite][stall]") {

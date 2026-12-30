@@ -39,13 +39,13 @@ namespace linkerbot::hand::unified_detail {
         bool torque() const { return caps_.model == Model::kL30; }
         Bytes exchange(uint8_t command, runtime::Deadline deadline, const Bytes &values = {});
         Bytes transfer(uint8_t mi, size_t offset, size_t length, bool configured, runtime::Deadline deadline,
-                       const Bytes &values = {}, bool batch_fd = false);
+                       const Bytes &values = {});
         ForceSample force(runtime::Deadline deadline);
         void publish(TelemetrySemantic semantic, std::vector<double> values, bool command = false);
         void project(HandSnapshot &snapshot, TelemetrySemantic semantic, const runtime::Sample &sample) const;
         const DeviceCapabilities caps_;
         const uint32_t address_;
-        const bool six_axis_, legacy_hop_ack_, brs_, batch_tactile_;
+        const bool six_axis_, legacy_hop_ack_, brs_;
         std::shared_ptr<runtime::DeviceRuntime> core_;
         l30_z::protocol::Counters counters_;
         protocol::hop::SensorCache sensor_cache_;

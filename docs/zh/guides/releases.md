@@ -7,6 +7,20 @@
 0.3.12 在显式 Python 运行时策略下增加触觉安全阶段边界的角度调度，保留 Native 默认行为及现有 C++ API。
 [发行说明](../../../RELEASE_NOTES.md#0312)记录兼容性、验证结果、O6/L20/O30 实机证据及共享 Session、故障时序等未测范围。
 
+## GitHub Actions 如何选择 Transport
+
+**Sanitizers**、**Prebuilt transport** 和 **C++ Report Card** 每次运行各解析一次
+Transport C++ 的提交，所有任务复用同一个 SHA。默认取依赖仓库默认分支的最新提交。
+官方 Hand 仓库内来自同仓 `release/*` 分支的 PR 会优先查找
+`linker-bot/linkerbot-transport-cpp` 中名称完全相同的分支。查无此分支时使用默认分支；
+查询失败时终止工作流。来自 fork 的 PR 不做同名分支匹配。
+手动运行时可填写 `transport_cpp_sha`，以 40 位小写十六进制提交 SHA 联调。
+预构建检查仅在发布包与选定提交一致时复用发布包，否则从选定提交构建。
+
+**Release packages** 对 PR 打包预验、版本标签和发布草稿均使用
+[锁定的 Transport 提交](../../../ci/transport-release.sha)。
+手动运行且不创建草稿时，可填写其他完整的 `comm_sha` 联调。
+
 ## 当前工作流目标
 
 当前 Hand 发布工作流构建以下目标；已发布的历史附件保持不变：
@@ -33,7 +47,7 @@ Linux CI 同样使用 Ninja，ccache 由目标发行版提供；原生容器在�
 
 产物是开发 SDK，Hand 包包含 hand 与配套 transport 静态库、头文件、CMake 包和文档，
 保留只读命令行示例；不包含测试程序、厂商驱动或厂商库。
-Hand 2.1.0 的源码、预构建及安装消费者均要求 Transport 2.1.x，最低版本为 2.1.0。
+Hand 2.1.1 的源码、预构建及安装消费者均要求 Transport 2.1.x，最低版本为 2.1.0。
 Transport 公共结构有新增字段，
 须使用匹配的头文件和库重新编译 hand 及下游应用。依赖配对本身不计为新增实机验收；0.3.12 阶段调度测试仅覆盖上文链接中记录的范围。
 transport 归档名现以 `linkerbot-transport-` 开头；Hand 继续使用受支持的
@@ -75,7 +89,7 @@ linkerbot-hand-cpp-0.3.12-Windows-ARM64-msvc143-19.44.35229.0-Release-MD.zip
 PR 产物记录测试用合并提交。
 
 如需将完整集合附加到 GitHub Release，在已有且匹配的 `v<version>` 标签上手动运行
-**Release packages**，填写完整 transport SHA 和版本，并启用 `create_draft`。
+**Release packages**，填写锁定的 Transport SHA 和版本，并启用 `create_draft`。
 标签对应的 hand 提交须已有通过 A+ 门禁的主分支推送或手动触发的 **C++ Report Card** 运行。
 十个平台构建及集合校验全部通过后，可选任务才会创建含 22 个文件的 **Release 草稿**，
 并下载核对上传字节。分支触发、移动或不匹配的标签、已有 Release 均被拒绝，不覆盖附件。

@@ -57,7 +57,7 @@ namespace {
                      << std::setfill('0') << unsigned(joint_slot(i)) << "）：原始故障 0x" << std::setw(2)
                      << unsigned(faults.faults[i]) << std::dec;
             if (modern && faults.has_fault(i, FaultCode::kActuatorLayerStall)) {
-                problems << "，包含执行器层堵转标志（原因需现场确认）";
+                problems << "，包含执行器层受力停止标志（原因需现场确认）";
             }
         }
         if (!problems.str().empty()) {
