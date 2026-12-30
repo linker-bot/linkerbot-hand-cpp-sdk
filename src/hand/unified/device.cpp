@@ -2062,15 +2062,22 @@ namespace linkerbot::hand {
                    (wake_on_command_feedback ? value.snapshot_sequence != previous.snapshot_sequence
                                              : value.snapshot_sequence > previous.snapshot_sequence);
         };
-        auto current = get_cached_snapshot();
-        if (!impl_->open_.load(std::memory_order_acquire)) {
-            return current;
+        // Filtered waits retain command feedback even when it cannot wake the waiter.
+        if (!wake_on_command_feedback || !impl_->open_.load(std::memory_order_acquire)) {
+            auto retained = get_cached_snapshot();
+            if (!impl_->open_.load(std::memory_order_acquire)) {
+                return retained;
+            }
         }
         try {
             const auto context = impl_->capture("wait_for_snapshot");
-            current = impl_->snapshot(wake_on_command_feedback);
-            if (changed(current)) {
-                return current;
+            // The publication wait rechecks its sequence under the backend lock.
+            if (!wake_on_command_feedback ||
+                !impl_->cache_unchanged(previous.connection_generation, previous.snapshot_sequence)) {
+                auto current = impl_->snapshot(wake_on_command_feedback);
+                if (changed(current)) {
+                    return current;
+                }
             }
             context.backend->wait_publication(previous.snapshot_sequence, deadline, wake_on_command_feedback,
                                               [owner = impl_, epoch = context.generation] {
@@ -2080,7 +2087,7 @@ namespace linkerbot::hand {
             if (!impl_->open_.load(std::memory_order_acquire)) {
                 return get_cached_snapshot();
             }
-            current = impl_->snapshot(wake_on_command_feedback);
+            auto current = impl_->snapshot(wake_on_command_feedback);
             // A timeout returns the latest cache, including retained command feedback.
             return changed(current) ? current : get_cached_snapshot();
         } catch (const DeviceNotReadyError &) {
