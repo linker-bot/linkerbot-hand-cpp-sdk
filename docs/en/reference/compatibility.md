@@ -2,12 +2,18 @@
 
 [中文](../../zh/reference/compatibility.md) · [Documentation index](../README.md)
 
+## Hand 2.1.1 upgrade
+
+Rebuild applications and native bindings with matching Hand 2.1.1 headers
+and libraries. Do not mix 2.1.0 and 2.1.1 Python packages or extensions.
+Transport C++ remains on 2.1.x (minimum 2.1.0).
+See the [HOP tactile migration notes](../../../RELEASE_NOTES.md#211).
+
 ## Current O30 compatibility
 
 O30 now supports V25 only. Remove `HandDeviceConfig::o30_layout` from C++ callers;
 set the hand side and use `o30_classic_can` only for Classic CAN. Rebuild with the new headers.
 O30 V36-only Managers and unsupported unified capabilities are removed.
-The Python public imports, methods, and installation commands are unchanged.
 The hardware evidence below applies to the versions listed.
 
 ## 0.3.12 compatibility and scheduling validation

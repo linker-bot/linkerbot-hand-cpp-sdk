@@ -27,7 +27,7 @@ name: Release packages
       expected_version:
         description: 'Hand SDK version (transport may use a compatible newer patch)'
         required: true
-        default: '2.1.0'
+        default: '2.1.1'
 
 permissions:
   contents: read

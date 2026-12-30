@@ -5,7 +5,7 @@
 ## 编译与链接前提
 
 需要 C++17 编译器、CMake 3.16+，以及与 hand SDK 配套的 `linkerbot-transport-cpp`。
-Hand 2.1.0 要求 Transport `2.1.x`，最低版本为 2.1.0。
+Hand 2.1.1 要求 Transport `2.1.x`，最低版本为 2.1.0。
 构建和安装步骤见[项目快速开始](../../../README.zh-CN.md)；Windows 见[Windows 使用指南](../guides/windows.md)。
 
 本目录的完整程序可保存为应用的 `main.cpp`。SDK 安装后，最小 `CMakeLists.txt` 为：
@@ -13,7 +13,7 @@ Hand 2.1.0 要求 Transport `2.1.x`，最低版本为 2.1.0。
 ```cmake
 cmake_minimum_required(VERSION 3.16)
 project(hand_demo LANGUAGES CXX)
-find_package(linkerbot-hand-cpp 2.1 CONFIG REQUIRED)
+find_package(linkerbot-hand-cpp 2.1.1 CONFIG REQUIRED)
 add_executable(hand_demo main.cpp)
 target_compile_features(hand_demo PRIVATE cxx_std_17)
 target_link_libraries(hand_demo PRIVATE linkerbot::cpp-sdk)

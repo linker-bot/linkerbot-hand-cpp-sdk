@@ -1,5 +1,26 @@
 # Release notes
 
+## 2.1.1
+
+Hand 2.1.0 and 2.1.1 are not source or binary compatible. Rebuild applications
+and native bindings with matching Hand 2.1.1 headers and libraries. Upgrade
+the Python SDK and its native extension together to 2.1.1. Transport C++
+remains on 2.1.x (minimum 2.1.0). For installed builds, use
+`find_package(linkerbot-hand-cpp 2.1.1 CONFIG REQUIRED)`.
+
+- Remove `o30_tactile_batch_reads` from `HandRuntimeConfig` and
+  `HandDeviceConfig` and `batch` from `cycle::HopPollAddress`. Check positional
+  initializers. The new call is
+  `cycle::HandCycle::set_hop_sensor_poll(period, id, fd, brs, legacy, timeout, guard)`.
+  In `protocol::hop::SensorRound(sensors, can_fd)`, the flag indicates CAN FD.
+- HOP CAN FD requests up to 255 bytes per tactile page and assembles the
+  fragmented replies. Classic CAN reads at most five bytes per request.
+  The SDK checks the selector acknowledgement and data coverage but no
+  longer queries the selector at the end. Use only one tactile reader per hand.
+- Use `get_stall_thresholds()` and `set_stall_thresholds()` for the 20 O30
+  joint stop thresholds (0–255). The L6 RS485 joint stop current description
+  changes without renaming the existing accessors.
+
 ## 2.1.0
 
 Use Transport C++ 2.1.x (minimum 2.1.0). Rebuild the application and change

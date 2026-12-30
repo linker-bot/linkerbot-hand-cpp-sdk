@@ -2,12 +2,18 @@
 
 [English](../../en/reference/compatibility.md) · [文档索引](../README.md)
 
+## 升级到 Hand 2.1.1
+
+请使用匹配的 Hand 2.1.1 头文件和库重新编译应用及原生扩展。
+2.1.0 与 2.1.1 的 Python 包和扩展不可混用。Transport C++ 仍要求 2.1.x（最低 2.1.0）。
+详见 [HOP 触觉升级说明](../../../RELEASE_NOTES.md#211)。
+
 ## 当前 O30 兼容性
 
 O30 仅支持 V25。C++ 调用方应移除 `HandDeviceConfig::o30_layout`，指定左右手；
 Classic CAN 另设 `o30_classic_can = true`，并用新版头文件重新编译。
 用到 V36 的旧 Manager 和 Python 未声明的 O30 统一能力已移除。
-Python 公开导入、方法及安装命令不变；下方实机证据仅适用于记录的版本。
+下方实机证据仅适用于记录的版本。
 
 ## 0.3.12 兼容性与调度验证
 
