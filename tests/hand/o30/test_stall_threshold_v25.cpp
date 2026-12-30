@@ -1,3 +1,4 @@
+#include "hand/support/optional_value.hpp"
 #include <algorithm>
 #include <any>
 #include <catch2/catch_test_macros.hpp>
@@ -19,8 +20,9 @@ TEST_CASE("O30 threshold capabilities expose twenty raw channels", "[capabilitie
         REQUIRE(read->device_queried);
         REQUIRE_FALSE(read->device_measured);
         REQUIRE(read->freshness_ms == 3000);
-        REQUIRE(read->raw_range->minimum == 0);
-        REQUIRE(read->raw_range->maximum == 255);
+        const auto range = test_support::require_value(read->raw_range);
+        REQUIRE(range.minimum == 0);
+        REQUIRE(range.maximum == 255);
     }
 }
 
