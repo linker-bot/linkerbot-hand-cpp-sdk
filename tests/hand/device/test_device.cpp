@@ -2323,10 +2323,14 @@ TEST_CASE("O30 FD reads one page per sensor with explicit BRS", "[comm][force-fi
     REQUIRE(request_sizes == std::vector<uint8_t>(5, 241));
 
     transport->clear_sent();
-    device.get_force();
+    const auto second = device.get_force();
+    const auto *fns = second.field("fns");
+    REQUIRE(fns != nullptr);
+    REQUIRE(fns->raw.size() == 5);
     const auto frames = transport->sent();
     REQUIRE(frames.size() == 10);
     for (size_t i = 0; i < 5; ++i) {
+        REQUIRE(linkerbot::hand::force_test_support::force_values_equal(fns->raw[i], {5}));
         const auto &select = frames[2 * i];
         REQUIRE(select.data[0] == 0x31);
         REQUIRE(select.data[1] == 0x6e);
