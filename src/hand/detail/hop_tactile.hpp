@@ -31,7 +31,7 @@ namespace linkerbot::hand::detail {
     // The caller holds one device operation until all five measurements are complete.
     template <typename Select, typename Read>
     o30::SensorData read_hop_sensors(runtime::DeviceRuntime &runtime, protocol::hop::SensorCache &cache, bool can_fd,
-                                     Select select, Read read, bool batch_fd = false) {
+                                     Select select, Read read) {
         namespace hop = hand::protocol::hop;
         const auto current = hop_sensor_generation(runtime);
         const auto exchange = [&](const hop::SensorRequest &request) {
@@ -48,7 +48,7 @@ namespace linkerbot::hand::detail {
                 }
                 sensors[i] = {info.type, info.total_length};
             }
-            hop::SensorRound reader(sensors, can_fd && batch_fd);
+            hop::SensorRound reader(sensors, can_fd);
             if (reader.requests().empty()) {
                 throw UnsupportedOperationError("HOP reports no available fingertip sensors");
             }
@@ -78,5 +78,27 @@ namespace linkerbot::hand::detail {
         } catch (const std::invalid_argument &error) {
             throw ProtocolError(error.what());
         }
+    }
+
+    // The low-level L6 and O6 backends share the sensor protocol, including
+    // the selector ACK, even though their joint layouts differ.
+    template <typename Read>
+    o30::SensorData read_six_axis_sensors(runtime::DeviceRuntime &runtime, protocol::hop::SensorCache &cache,
+                                          uint32_t id, bool can_fd, runtime::Deadline deadline, Read read) {
+        using protocol::hop::Bytes;
+        return read_hop_sensors(
+            runtime, cache, can_fd,
+            [&](uint8_t index) {
+                return runtime.query<Bytes>(o6::hop::transaction(id, o6::hop::kMiSensorCommand, 0x6e, 1, {index}, false,
+                                                                 "sensor_selection", can_fd),
+                                            deadline);
+            },
+            [&](uint8_t mi, uint8_t si, uint8_t length) {
+                if (can_fd && mi != o6::hop::kMiSensorCommand) {
+                    return runtime.query<Bytes>(protocol::hop::range_transaction(id, mi, si, length, {}, false, true),
+                                                deadline);
+                }
+                return read(mi, si, length);
+            });
     }
 } // namespace linkerbot::hand::detail

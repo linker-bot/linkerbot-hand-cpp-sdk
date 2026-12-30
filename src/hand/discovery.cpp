@@ -153,7 +153,6 @@ namespace linkerbot::hand {
             config.response_timeout = runtime.response_timeout;
             config.recovery_timeout = runtime.recovery_timeout;
             config.recovery_quiet = runtime.recovery_quiet;
-            config.o30_tactile_batch_reads = runtime.o30_tactile_batch_reads;
             config.auto_reconnect = runtime.auto_reconnect;
             config.reconnect_initial_delay = runtime.reconnect_initial_delay;
             config.reconnect_max_delay = runtime.reconnect_max_delay;

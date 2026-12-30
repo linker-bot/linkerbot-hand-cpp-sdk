@@ -86,13 +86,13 @@ namespace linkerbot::hand::o6::hop {
         return msg;
     }
 
-    // One bounded register range. 0x4F is history, never an implicit negative ACK.
-    inline hand::protocol::TransactionPlan transaction(uint32_t id, uint8_t mi, uint8_t si, uint8_t length,
-                                                       const std::vector<uint8_t> &payload = {}, bool rts = false,
-                                                       std::string family = {}, bool can_fd = true) {
-        const auto reply = response_id(id);
-        const auto limit = max_payload_bytes(can_fd);
-        if (!length || length > limit) {
+    // A CAN FD sensor page can span several replies. Callers install either
+    // the single-frame matcher below or the shared ObjectRange assembler.
+    inline hand::protocol::TransactionPlan range_plan(uint32_t id, uint8_t mi, uint8_t si, uint8_t length,
+                                                      const std::vector<uint8_t> &payload, bool rts, std::string family,
+                                                      bool can_fd) {
+        const bool sensor_read = can_fd && payload.empty() && !rts && mi >= kMiSensorData1 && mi <= kMiSensorData3;
+        if (!length || (!sensor_read && length > max_payload_bytes(can_fd))) {
             throw ValidationError(can_fd ? "O6 HOP range must contain 1..61 bytes"
                                          : "O6 HOP CAN 2.0 range must contain 1..5 bytes");
         }
@@ -102,6 +102,18 @@ namespace linkerbot::hand::o6::hop {
         plan.command_family = std::move(family);
         plan.publish_after_send = !payload.empty();
         plan.frames = {build_message(id, mi, si, length, payload, rts, can_fd)};
+        return plan;
+    }
+
+    // One bounded register range. 0x4F is history, never an implicit negative ACK.
+    inline hand::protocol::TransactionPlan transaction(uint32_t id, uint8_t mi, uint8_t si, uint8_t length,
+                                                       const std::vector<uint8_t> &payload = {}, bool rts = false,
+                                                       std::string family = {}, bool can_fd = true) {
+        if (length > kMaxCanFdPayload) {
+            throw ValidationError("single-frame HOP transaction cannot collect more than 61 bytes");
+        }
+        const auto reply = response_id(id);
+        auto plan = range_plan(id, mi, si, length, payload, rts, std::move(family), can_fd);
         plan.consume = [reply, mi, si, length, rts, can_fd](const can::Message &msg) {
             using hand::protocol::Progress;
             if (msg.id != reply || msg.is_extended || msg.is_fd != can_fd) {

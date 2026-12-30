@@ -21,9 +21,8 @@ namespace linkerbot::hand::protocol::hop {
             if (data.size() != length) {
                 throw std::invalid_argument("short HOP sensor response");
             }
-            if (mi == o6::hop::kMiSensorCommand && si == 0x6e && length == 1 && data.front() != finger) {
-                throw std::invalid_argument(write ? "HOP tactile configuration response did not echo value"
-                                                  : "HOP sensor identity changed during read");
+            if (write && data.front() != finger) {
+                throw std::invalid_argument("HOP tactile configuration response did not echo value");
             }
         }
     };
@@ -208,24 +207,21 @@ namespace linkerbot::hand::protocol::hop {
     class SensorRound {
     public:
         using Sensors = std::array<std::pair<std::string, uint16_t>, 5>;
-        SensorRound(const Sensors &sensors, bool batch_fd) {
+        SensorRound(const Sensors &sensors, bool can_fd) {
+            // FD reads request a page; only the replies are limited to 61 bytes.
+            const auto limit = can_fd ? size_t{255} : o6::hop::kMaxCan20Payload;
             for (size_t i = 0; i < sensors.size(); ++i) {
-                const auto &[type, size] = sensors[i];
+                const auto size = sensors[i].second;
                 if (!size) {
                     continue;
                 }
-                const bool batch =
-                    batch_fd && ((type == "TSSP_YC" && size == 241) || (type == "TSSP_HWK" && size == 78) ||
-                                 (type == "HUAWEIKE" && size == 74));
                 const auto finger = static_cast<uint8_t>(i + 1);
                 requests_.push_back(SensorRequest::select("select_data", finger));
                 unsigned index = 0;
-                for (auto [mi, si, length] : sensor_chunks(size, batch ? 255 : kMaxHopPayload)) {
+                for (auto [mi, si, length] : sensor_chunks(size, limit)) {
                     requests_.push_back({"data", finger, static_cast<uint8_t>(mi), static_cast<uint8_t>(si),
                                          static_cast<uint8_t>(length), false, index++});
                 }
-                // Selector ACK proves the start, not the end of a banked read.
-                requests_.push_back({"verify_data", finger, o6::hop::kMiSensorCommand, 0x6e, 1});
                 data_[i].reserve(size);
             }
         }

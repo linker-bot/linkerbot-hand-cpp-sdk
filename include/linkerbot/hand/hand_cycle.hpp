@@ -428,7 +428,7 @@ namespace linkerbot::hand::cycle {
 
     struct HopPollAddress {
         uint32_t id;
-        bool fd, brs, batch;
+        bool fd, brs;
         Duration timeout, guard;
     };
 
@@ -512,7 +512,7 @@ namespace linkerbot::hand::cycle {
                 }
                 sensors[i] = {metadata[i].type, metadata[i].total_length};
             }
-            h::SensorRound round(sensors, address.fd && address.batch);
+            h::SensorRound round(sensors, address.fd);
             if (round.requests().empty()) {
                 throw UnsupportedOperationError("HOP reports no available fingertip sensors");
             }
@@ -545,13 +545,13 @@ namespace linkerbot::hand::cycle {
             }
             read_plan(key, period, l6_plan(id, key == "force", {}, timeout, guard), adaptive && key == "angles");
         }
-        void set_hop_sensor_poll(std::optional<double> period, uint32_t id, bool fd, bool brs, bool legacy, bool batch,
+        void set_hop_sensor_poll(std::optional<double> period, uint32_t id, bool fd, bool brs, bool legacy,
                                  double timeout, double guard) {
             if (brs && !fd) {
                 throw std::invalid_argument("Classic CAN cannot enable BRS");
             }
             read_plan("force", period,
-                      hop_sensor_discovery({id, fd, brs, batch, duration(timeout), duration(guard)},
+                      hop_sensor_discovery({id, fd, brs, duration(timeout), duration(guard)},
                                            protocol::hop::SensorDiscovery(fd, legacy)),
                       false);
         }

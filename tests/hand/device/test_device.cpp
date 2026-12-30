@@ -2281,11 +2281,9 @@ TEST_CASE("O30 unified force reads five descriptors once for shared selectors", 
     REQUIRE(test_support::require_value(device.get_snapshot().force).sensor_info.size() == 5);
 }
 
-TEST_CASE("O30 FD uses shared tactile batching and explicit BRS", "[comm][force-fields][o30-batch]") {
-    const auto batch = GENERATE(false, true);
+TEST_CASE("O30 FD reads one page per sensor with explicit BRS", "[comm][force-fields][o30-batch]") {
     const auto brs = GENERATE(false, true);
     auto config = config_for(Model::kO30);
-    config.o30_tactile_batch_reads = batch;
     config.hop_brs = brs;
     FakeTransport *transport = nullptr;
     std::shared_ptr<o30_comm::HopEndpoint> hop;
@@ -2295,7 +2293,7 @@ TEST_CASE("O30 FD uses shared tactile batching and explicit BRS", "[comm][force-
         install_fake_device(Model::kO30, transport, hop);
         hop->put_ascii(0x41, 0x61, 8, "0.0.4");
         std::vector<uint8_t> metadata(0x73, 0);
-        const std::string type = "TSSP_YC", descriptor = "Fn_U8_240;FnS_U8_1";
+        const std::string type = "CUSTOM", descriptor = "Fn_U8_240;FnS_U8_1";
         std::copy(type.begin(), type.end(), metadata.begin());
         metadata[0x2B] = static_cast<uint8_t>(descriptor.size());
         std::copy(descriptor.begin(), descriptor.end(), metadata.begin() + 0x2C);
@@ -2322,10 +2320,22 @@ TEST_CASE("O30 FD uses shared tactile batching and explicit BRS", "[comm][force-
             request_sizes.push_back(frame.data[2]);
         }
     }
-    REQUIRE(request_sizes.size() == (batch ? 5 : 20));
-    REQUIRE(std::accumulate(request_sizes.begin(), request_sizes.end(), 0) == 5 * 241);
-    if (batch) {
-        REQUIRE(request_sizes == std::vector<uint8_t>(5, 241));
+    REQUIRE(request_sizes == std::vector<uint8_t>(5, 241));
+
+    transport->clear_sent();
+    device.get_force();
+    const auto frames = transport->sent();
+    REQUIRE(frames.size() == 10);
+    for (size_t i = 0; i < 5; ++i) {
+        const auto &select = frames[2 * i];
+        REQUIRE(select.data[0] == 0x31);
+        REQUIRE(select.data[1] == 0x6e);
+        REQUIRE(select.dlc == 4);
+        REQUIRE(select.data[3] == i + 1);
+        const auto &page = frames[2 * i + 1];
+        REQUIRE(page.data[0] == 0x32);
+        REQUIRE(page.data[1] == 0);
+        REQUIRE(page.data[2] == 241);
     }
 }
 
