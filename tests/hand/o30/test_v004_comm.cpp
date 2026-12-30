@@ -1,5 +1,7 @@
 #include "hand/o30/comm_helpers.hpp"
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <linkerbot/hand/errors.hpp>
 #include <linkerbot/hand/identity.hpp>
 
@@ -147,9 +149,13 @@ TEST_CASE("comm: O30 captured tactile metadata and selection use 0.0.4 offsets",
     REQUIRE(info.columns == 7);
     REQUIRE(info.maximum_rows == 10);
     REQUIRE(info.maximum_columns == 7);
+    h.transport->clear_sent();
     const auto sample = h.hand->sensor.read_data(o30_comm::kTimeout);
     REQUIRE(sample.payload == tactile);
     REQUIRE(sample.info.descriptor == info.descriptor);
+    const auto sent = o30_comm::payloads(h.transport);
+    REQUIRE(sent.back() == std::vector<uint8_t>{0x32, 0, 72});
+    REQUIRE(std::count_if(sent.begin(), sent.end(), [](const auto &req) { return req[0] == 0x32; }) == 1);
     REQUIRE(h.hand->sensor.read_channel(1).payload == tactile);
     REQUIRE_THROWS_AS(h.hand->sensor.read_channel(2), ProtocolError);
     h.hand->sensor.select(5, o30_comm::kTimeout);
@@ -176,6 +182,30 @@ TEST_CASE("comm: O30 tactile rejects inconsistent descriptors before reading dat
     REQUIRE_THROWS_AS(h.hand->sensor.read_data(), ProtocolError);
     for (const auto &req : h.transport->sent()) {
         REQUIRE(((req.data[0] & 0x7F) < 0x32 || req.data[0] == 0x41));
+    }
+}
+
+TEST_CASE("comm: O30 rejects wrong selection before reading a sensor bank", "[comm][o30][v004]") {
+    auto h = o30_comm::make_hand();
+    modern(h);
+    h.hop->put(0x31, sensor_bytes());
+    h.hop->put(0x32, std::vector<uint8_t>(72));
+    const bool wrong_ack = GENERATE(false, true);
+    h.transport->on_request(1, [hop = h.hop, wrong_ack](const auto &request) {
+        auto response = hop->reply(request);
+        if (request.data[0] == 0x31 && !response.empty()) {
+            if (wrong_ack && request.data[1] == 0x6e && request.dlc == 4) {
+                response.front().data[3] = 2;
+            } else if (!wrong_ack && request.data[1] == 0x6c) {
+                response.front().data[5] = 2;
+            }
+        }
+        return response;
+    });
+    REQUIRE_THROWS_AS(h.hand->sensor.read_all_data(), ProtocolError);
+    REQUIRE_FALSE(h.hand->sensor.get_snapshot());
+    for (const auto &req : h.transport->sent()) {
+        REQUIRE(req.data[0] != 0x32);
     }
 }
 
