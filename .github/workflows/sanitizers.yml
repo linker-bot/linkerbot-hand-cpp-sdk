@@ -5,6 +5,11 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
+    inputs:
+      transport_cpp_sha:
+        description: 'Transport C++ commit (40 lowercase hex characters); leave empty for the default branch'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -13,13 +18,16 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  COMM_REPOSITORY: ${{ vars.LINKERBOT_COMM_REPOSITORY || format('{0}/linkerbot-transport-cpp', github.repository_owner) }}
-  # Pin the same Transport revision for sanitizers, packages and the report card.
-  COMM_REF: 357220d968d4ca5988906cb5e24c752813ed43e4
-
 jobs:
+  transport:
+    uses: ./.github/workflows/resolve-transport.yml
+    with:
+      transport_cpp_sha: ${{ inputs.transport_cpp_sha }}
+    secrets:
+      LINKERBOT_COMM_TOKEN: ${{ secrets.LINKERBOT_COMM_TOKEN }}
+
   validation:
+    needs: transport
     name: Validation
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -40,8 +48,8 @@ jobs:
       - name: Check out communication library
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ env.COMM_REPOSITORY }}
-          ref: ${{ env.COMM_REF }}
+          repository: ${{ needs.transport.outputs.repository }}
+          ref: ${{ needs.transport.outputs.sha }}
           path: linkerbot-transport-cpp
           token: ${{ secrets.LINKERBOT_COMM_TOKEN || github.token }}
 
@@ -62,6 +70,7 @@ jobs:
             --compiler g++-13
 
   sanitizers:
+    needs: transport
     name: ASan, UBSan and LSan
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -84,8 +93,8 @@ jobs:
       - name: Check out communication library
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ env.COMM_REPOSITORY }}
-          ref: ${{ env.COMM_REF }}
+          repository: ${{ needs.transport.outputs.repository }}
+          ref: ${{ needs.transport.outputs.sha }}
           path: linkerbot-transport-cpp
           token: ${{ secrets.LINKERBOT_COMM_TOKEN || github.token }}
 
@@ -132,6 +141,7 @@ jobs:
             hand-cpp/build-sanitized/Testing/Temporary/
 
   thread-sanitizer:
+    needs: transport
     name: TSan
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -152,8 +162,8 @@ jobs:
       - name: Check out communication library
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ env.COMM_REPOSITORY }}
-          ref: ${{ env.COMM_REF }}
+          repository: ${{ needs.transport.outputs.repository }}
+          ref: ${{ needs.transport.outputs.sha }}
           path: linkerbot-transport-cpp
           token: ${{ secrets.LINKERBOT_COMM_TOKEN || github.token }}
 

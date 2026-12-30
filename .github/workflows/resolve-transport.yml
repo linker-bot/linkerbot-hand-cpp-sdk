@@ -1,0 +1,63 @@
+name: Resolve Transport C++
+
+on:
+  workflow_call:
+    inputs:
+      transport_cpp_sha:
+        type: string
+        required: false
+    secrets:
+      LINKERBOT_COMM_TOKEN:
+        required: false
+    outputs:
+      sha:
+        value: ${{ jobs.resolve.outputs.sha }}
+      repository:
+        value: ${{ jobs.resolve.outputs.repository }}
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.transport.outputs.sha }}
+      repository: ${{ steps.transport.outputs.repository }}
+    steps:
+      - name: Select one Transport C++ commit for the whole workflow
+        id: transport
+        env:
+          GH_TOKEN: ${{ secrets.LINKERBOT_COMM_TOKEN || github.token }}
+          REPOSITORY: ${{ vars.LINKERBOT_COMM_REPOSITORY || format('{0}/linkerbot-transport-cpp', github.repository_owner) }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          REQUESTED_SHA: ${{ inputs.transport_cpp_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha="$REQUESTED_SHA"
+          if [[ -z "$sha" && "$GITHUB_EVENT_NAME" == pull_request &&
+                "$GITHUB_REPOSITORY" == linker-bot/linkerbot-hand-cpp-sdk &&
+                "$HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" &&
+                "$REPOSITORY" == linker-bot/linkerbot-transport-cpp &&
+                "$GITHUB_HEAD_REF" == release/?* ]]; then
+            # Only a successful listing without an exact match permits fallback.
+            sha=$(gh api "repos/$REPOSITORY/branches?per_page=100" --paginate \
+              --jq '.[] | [.name, .commit.sha] | @tsv' |
+              awk -F '\t' '$1 == ENVIRON["GITHUB_HEAD_REF"] {print $2}')
+            if [[ -n "$sha" ]]; then
+              echo "Using matching Transport C++ release branch"
+            fi
+          fi
+          if [[ -z "$sha" ]]; then
+            # Without a branch argument GitHub lists commits on the default branch.
+            sha=$(gh api "repos/$REPOSITORY/commits?per_page=1" --jq '.[0].sha')
+          fi
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Transport C++ requires a full 40-character lowercase commit SHA"
+            exit 1
+          fi
+          echo "Transport C++: $REPOSITORY@$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "repository=$REPOSITORY" >> "$GITHUB_OUTPUT"

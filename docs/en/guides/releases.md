@@ -9,6 +9,22 @@ explicit Python runtime policy while retaining Native defaults and existing C++ 
 The [release notes](../../../RELEASE_NOTES.md#0312) describe compatibility, recorded
 validation, O6/L20/O30 hardware results and the untested shared-Session/fault timing scope.
 
+## Transport selection in GitHub Actions
+
+**Sanitizers**, **Prebuilt transport** and **C++ Report Card** each resolve one
+Transport C++ commit for all jobs in a run. By default they use the latest
+commit on the dependency's default branch. For a same-repository `release/*`
+PR in the official Hand repository, they first look for that exact branch in
+`linker-bot/linkerbot-transport-cpp`. A missing branch uses the default;
+a failed lookup stops the workflow. Fork PRs do not select release branches.
+For a manual run, set `transport_cpp_sha` to a full 40-character lowercase
+commit SHA to test that revision. Prebuilt checks use a published package
+only when its source matches the selected commit; otherwise they build it.
+
+**Release packages** uses the [reviewed Transport commit](../../../ci/transport-release.sha)
+for PR package checks, version tags and drafts. A manual build without a draft
+can test a different full SHA using `comm_sha`.
+
 ## Current workflow targets
 
 The current Hand release workflow builds the following targets. Previously published assets remain unchanged:
@@ -90,7 +106,7 @@ Changes to build/release files in pull requests, version tags or manual dispatch
 and upload Actions artifacts. PR artifacts describe the tested merge commit.
 
 To attach the complete set to a GitHub Release, manually run **Release packages** on an existing
-matching `v<version>` tag, supply the full transport SHA and version, and enable `create_draft`.
+matching `v<version>` tag, supply the locked Transport SHA and version, and enable `create_draft`.
 The exact tagged hand commit must already have a successful main-push or manually dispatched
 **C++ Report Card** run under the A+ gate. All ten builds and collection must pass first.
 The optional job creates a new **draft** with all 22 files and downloads them to verify their bytes.

@@ -4,7 +4,7 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import unquote
 from release_package import minimum_transport_version, project_version
-from resolve_release import ci_transport_sha
+from resolve_release import release_transport_sha
 
 
 def prose(text):
@@ -57,7 +57,7 @@ def check(root):
             errors.append(f"Missing language switch in {default}")
         if Path(default).name not in (root / chinese).read_text(encoding="utf-8"):
             errors.append(f"Missing language switch in {chinese}")
-    ci_transport_sha(root)  # Public CI and sanitizers must agree on the source pin.
+    release_transport_sha(root)
     hand_version = project_version(root)
     transport_version = minimum_transport_version(root)
     for relative in ["README.md", "README.zh-CN.md", "docs/en/guides/windows.md", "docs/zh/guides/windows.md"]:

@@ -1,22 +1,14 @@
 """Release-input regression tests; creates no tags in the SDK repositories."""
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from resolve_release import checked_out_commit, ci_transport_sha, release_inputs
+from resolve_release import checked_out_commit, release_transport_sha, release_inputs
 
 
 class ReleaseTriggerTests(unittest.TestCase):
-    def test_report_workflow_can_import_resolver_from_repository_root(self):
-        root = Path(__file__).resolve().parents[1]
-        output = subprocess.check_output([sys.executable, '-c',
-            'from pathlib import Path; from validation.resolve_release import ci_transport_sha; '
-            'print(ci_transport_sha(Path(".")))'], cwd=root, text=True).strip()
-        self.assertEqual(output, ci_transport_sha(root))
-
-    def test_tag_uses_its_version_and_the_frozen_ci_pin(self):
+    def test_tag_uses_its_version_and_the_release_lock(self):
         result = release_inputs('push', 'refs/tags/v0.3.0', 'b' * 40, '9.9.9', 'a' * 40)
         self.assertEqual(result, {'COMM_SHA': 'a' * 40, 'RELEASE_VERSION': '0.3.0'})
 
@@ -43,29 +35,28 @@ class ReleaseTriggerTests(unittest.TestCase):
             with self.subTest(pin=pin), self.assertRaises(ValueError):
                 release_inputs('push', 'refs/tags/v0.3.0', '', '', pin)
 
-    def test_ci_pin_drift_and_missing_pins_are_rejected(self):
+    def test_release_lock_is_independent_of_daily_workflows(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            paths = [root / '.github/workflows/prebuilt-transport.yml', root / '.github/workflows/sanitizers.yml']
-            for path in paths:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text('env:\n  COMM_REF: ' + 'a' * 40 + '\n')
-            self.assertEqual(ci_transport_sha(root), 'a' * 40)
-            paths[1].write_text('env:\n  COMM_REF: ' + 'b' * 40 + '\n')
-            with self.assertRaisesRegex(ValueError, 'pins differ'):
-                ci_transport_sha(root)
-            paths[1].write_text('env:\n  COMM_REF: master\n')
-            with self.assertRaisesRegex(ValueError, 'pin one full'):
-                ci_transport_sha(root)
-
-    def test_missing_prebuilt_workflow_cannot_silently_disable_the_pin_check(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            path = root / '.github/workflows/sanitizers.yml'
-            path.parent.mkdir(parents=True)
-            path.write_text('env:\n  COMM_REF: ' + 'a' * 40 + '\n')
             with self.assertRaises(FileNotFoundError):
-                ci_transport_sha(root)
+                release_transport_sha(root)
+            path = root / 'ci/transport-release.sha'
+            path.parent.mkdir()
+            path.write_text('a' * 40 + '\n')
+            self.assertEqual(release_transport_sha(root), 'a' * 40)
+            for pin in ['main', 'B' * 40, 'c' * 7, 'd' * 40 + '\n' + 'e' * 40]:
+                path.write_text(pin)
+                with self.subTest(pin=pin), self.assertRaises(ValueError):
+                    release_transport_sha(root)
+
+    def test_draft_cannot_override_the_release_lock_or_tag(self):
+        def draft(sha, ref):
+            return release_inputs('workflow_dispatch', ref, sha, '2.1.1', 'a' * 40, draft=True)
+        self.assertEqual(draft('a' * 40, 'refs/tags/v2.1.1')['COMM_SHA'], 'a' * 40)
+        for sha, ref in [('b' * 40, 'refs/tags/v2.1.1'), ('a' * 40, 'refs/tags/v2.1.0'),
+                         ('a' * 40, 'refs/heads/main')]:
+            with self.subTest(sha=sha, ref=ref), self.assertRaisesRegex(ValueError, 'Draft requires'):
+                draft(sha, ref)
 
     def test_annotated_tag_is_peeled_to_the_actual_hand_commit(self):
         with tempfile.TemporaryDirectory() as temporary:
