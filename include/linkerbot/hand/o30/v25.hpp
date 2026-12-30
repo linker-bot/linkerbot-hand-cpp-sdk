@@ -41,6 +41,7 @@ namespace linkerbot::hand::o30::v25 {
         {"speeds", CommandSemantic::kSpeeds},
         {"current_limits", CommandSemantic::kCurrentLimits},
         {"stall_detection_times", CommandSemantic::kStallDetectionTimes},
+        {"stall_thresholds", CommandSemantic::kStallThresholds},
         {"stall_hold_currents", CommandSemantic::kStallHoldCurrents},
     };
     inline Object object(CommandSemantic semantic) {
@@ -53,6 +54,8 @@ namespace linkerbot::hand::o30::v25 {
             return {protocol::kMiCurrent, true};
         case CommandSemantic::kStallDetectionTimes:
             return {protocol::kMiStallTime};
+        case CommandSemantic::kStallThresholds:
+            return {protocol::kMiStallThreshold};
         case CommandSemantic::kStallHoldCurrents:
             return {protocol::kMiStallHoldCurrent};
         }
@@ -68,6 +71,7 @@ namespace linkerbot::hand::o30::v25 {
         {"temperatures", TelemetrySemantic::kTemperatures},
         {"faults", TelemetrySemantic::kFaults},
         {"stall_detection_times", TelemetrySemantic::kStallDetectionTimes},
+        {"stall_thresholds", TelemetrySemantic::kStallThresholds},
         {"stall_hold_currents", TelemetrySemantic::kStallHoldCurrents},
     };
     inline Object object(TelemetrySemantic semantic) {
@@ -88,6 +92,8 @@ namespace linkerbot::hand::o30::v25 {
             return {protocol::kMiFaultV004};
         case TelemetrySemantic::kStallDetectionTimes:
             return {protocol::kMiStallTime, true};
+        case TelemetrySemantic::kStallThresholds:
+            return {protocol::kMiStallThreshold, true};
         case TelemetrySemantic::kStallHoldCurrents:
             return {protocol::kMiStallHoldCurrent, true};
         }

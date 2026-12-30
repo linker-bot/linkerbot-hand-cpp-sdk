@@ -311,12 +311,12 @@ Thumb rotation and thumb roll are slots 0 and 5. Standard IDs default to right `
 | Angles | `get_angles()` | `set_angles()` / `set_percent_angles()` | Raw `0..255`; percentage `0..100`, with some axis directions reversed |
 | Measured/configured speed | `get_speeds()` / `get_configured_speeds()`, separate queries | `set_speeds()` | `0..255`; actual values and setpoints are distinct |
 | Measured current/current limit | `get_currents()` / `get_current_limits()`, separate queries | `set_current_limits()` | `0..255`; MI `0x04` actual values and setpoints |
-| Stall time / hold current | Corresponding `get_stall_*()`, queries | Corresponding `set_stall_*()` | `0..255`; physical units unconfirmed; do not apply Classic-model conversions |
+| Stall time / threshold / hold current | Corresponding `get_stall_*()`, queries | Corresponding `set_stall_*()` | `0..255`; physical units unconfirmed; do not apply Classic-model conversions |
 | Temperature | `get_temperatures()` | No unified setter | Raw `0..255`; physical units unconfirmed |
 | Faults | `get_faults()` | `clear_faults()`, `force_set_angles()` on verified HOP 0.0.4 | Per-joint bitmasks |
 | Tactile data | `get_force()` / selected-field reads | — | Runtime sensor descriptors determine fields, shapes, encodings, and units |
 
-The unified `save_parameters()` waits for confirmation. Gains, torque limits, motion time, stall thresholds and enable/disable are outside the O30 unified profile.
+The unified `save_parameters()` waits for confirmation. Gains, torque limits, motion time and enable/disable are outside the O30 unified profile.
 The following Managers provide model-specific features:
 
 | Feature | Model API | Conditions and limitations |

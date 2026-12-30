@@ -720,6 +720,7 @@ namespace linkerbot::hand {
                             {C::kSpeeds, std::nullopt},
                             {C::kCurrentLimits, std::nullopt},
                             {C::kStallDetectionTimes, std::nullopt},
+                            {C::kStallThresholds, std::nullopt},
                             {C::kStallHoldCurrents, std::nullopt},
                         });
             telemetry(
@@ -735,6 +736,7 @@ namespace linkerbot::hand {
                        {T::kCurrentLimits, 30, 0.004, 0.1, std::nullopt},
                        {T::kFaults, 5, 0.004, 0.5, std::nullopt},
                        {T::kStallDetectionTimes, 1, 0.004, 3, std::nullopt},
+                       {T::kStallThresholds, 1, 0.004, 3, std::nullopt},
                        {T::kStallHoldCurrents, 1, 0.004, 3, std::nullopt},
                    });
             for (auto &x : p.telemetry) {

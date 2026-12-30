@@ -799,6 +799,7 @@ TEST_CASE("HandDevice exposes O30 V25 telemetry through typed getters", "[comm][
         auto next = std::make_unique<FakeTransport>();
         transport = next.get();
         install_fake_device(Model::kO30, transport, hop);
+        hop->put(o30::protocol::kMiStallThreshold, std::vector<uint8_t>(o30::protocol::kU8ObjectBytes, 137), true);
         return next;
     });
     device.open();
@@ -814,7 +815,7 @@ TEST_CASE("HandDevice exposes O30 V25 telemetry through typed getters", "[comm][
     REQUIRE_THROWS_AS(device.get_voltages(timeout), UnsupportedOperationError);
     REQUIRE(device.get_faults(timeout).raw.size() == 20);
     REQUIRE(device.get_stall_detection_times(timeout).raw.size() == 20);
-    REQUIRE_THROWS_AS(device.get_stall_thresholds(timeout), UnsupportedOperationError);
+    REQUIRE(device.get_stall_thresholds(timeout).raw == std::vector<double>(20, 137));
     REQUIRE(device.get_stall_hold_currents(timeout).raw.size() == 20);
     device.close();
 }

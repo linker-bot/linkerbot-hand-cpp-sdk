@@ -51,6 +51,8 @@ namespace linkerbot::hand::capabilities_detail {
                         AckSupport::kRequired),
                 command(CommandSemantic::kStallDetectionTimes, names, u8, encoding, std::nullopt, std::nullopt,
                         Confidence::kUnknown, AckSupport::kRequired),
+                command(CommandSemantic::kStallThresholds, names, u8, encoding, std::nullopt, std::nullopt,
+                        Confidence::kUnknown, AckSupport::kRequired),
                 command(CommandSemantic::kStallHoldCurrents, names, u8, encoding, std::nullopt, std::nullopt,
                         Confidence::kUnknown, AckSupport::kRequired),
             };
@@ -73,6 +75,8 @@ namespace linkerbot::hand::capabilities_detail {
                           Confidence::kDocumented),
                 telemetry(TelemetrySemantic::kStallDetectionTimes, names, ReadMode::kQuery, encoding,
                           {o30::kJointCount}, u8, std::nullopt, std::nullopt, Confidence::kUnknown, false),
+                telemetry(TelemetrySemantic::kStallThresholds, names, ReadMode::kQuery, encoding,
+                          {o30::kJointCount}, u8, std::nullopt, std::nullopt, Confidence::kUnknown, false),
                 telemetry(TelemetrySemantic::kStallHoldCurrents, names, ReadMode::kQuery, encoding, {o30::kJointCount},
                           u8, std::nullopt, std::nullopt, Confidence::kUnknown, false),
             };
@@ -93,6 +97,7 @@ namespace linkerbot::hand::capabilities_detail {
                     break;
                 case TelemetrySemantic::kTemperatures:
                 case TelemetrySemantic::kStallDetectionTimes:
+                case TelemetrySemantic::kStallThresholds:
                 case TelemetrySemantic::kStallHoldCurrents:
                     channel.freshness_ms = 3000;
                     break;

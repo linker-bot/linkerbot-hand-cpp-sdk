@@ -307,12 +307,12 @@ O30 使用与 Python SDK 相同的 **V25** 对象：20 个关节映射到 25 个
 | 角度 | `get_angles()` | `set_angles()` / `set_percent_angles()` | 原始 `0..255`；百分比 `0..100`，部分轴方向相反 |
 | 实时 / 配置速度 | `get_speeds()` / `get_configured_speeds()`，分别查询 | `set_speeds()` | `0..255`，实际值与设定值分开 |
 | 实时电流 / 电流上限 | `get_currents()` / `get_current_limits()`，分别查询 | `set_current_limits()` | `0..255`，MI `0x04` 的实际值与设定值 |
-| 堵转时间 / 保持电流 | 对应 `get_stall_*()`，查询 | 对应 `set_stall_*()` | `0..255`，物理单位未确认，不套用 Classic 手型的换算 |
+| 关节受力停止时间 / 关节受力停止阈值 / 关节受力停止电流 | 对应 `get_stall_*()`，查询 | 对应 `set_stall_*()` | `0..255`，物理单位未确认，不套用 Classic 手型的换算 |
 | 温度 | `get_temperatures()` | 无统一 setter | `0..255` 原始计数，物理单位未确认 |
 | 故障 | `get_faults()` | 确认 HOP 0.0.4 后可用 `clear_faults()`、`force_set_angles()` | 逐关节位掩码 |
 | 触觉 | `get_force()` / 按字段读取 | — | 由运行时传感器描述确定字段、形状、编码和单位 |
 
-统一 `save_parameters()` 等待设备确认。增益、扭矩上限、运动时间、堵转阈值及使能/失能不在 O30 统一接口的能力范围。
+统一 `save_parameters()` 等待设备确认。增益、扭矩上限、运动时间及使能/失能不在 O30 统一接口的能力范围。
 专有功能通过以下 Manager 提供：
 
 | 功能 | 型号接口 | 条件与限制 |
