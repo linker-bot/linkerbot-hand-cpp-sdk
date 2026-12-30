@@ -75,8 +75,8 @@ namespace linkerbot::hand::capabilities_detail {
                           Confidence::kDocumented),
                 telemetry(TelemetrySemantic::kStallDetectionTimes, names, ReadMode::kQuery, encoding,
                           {o30::kJointCount}, u8, std::nullopt, std::nullopt, Confidence::kUnknown, false),
-                telemetry(TelemetrySemantic::kStallThresholds, names, ReadMode::kQuery, encoding,
-                          {o30::kJointCount}, u8, std::nullopt, std::nullopt, Confidence::kUnknown, false),
+                telemetry(TelemetrySemantic::kStallThresholds, names, ReadMode::kQuery, encoding, {o30::kJointCount},
+                          u8, std::nullopt, std::nullopt, Confidence::kUnknown, false),
                 telemetry(TelemetrySemantic::kStallHoldCurrents, names, ReadMode::kQuery, encoding, {o30::kJointCount},
                           u8, std::nullopt, std::nullopt, Confidence::kUnknown, false),
             };
