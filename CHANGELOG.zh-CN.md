@@ -128,7 +128,7 @@
   开始，覆盖排队、发送和 ACK。等待超时不取消或重发。
 - handle 记录真实发送与 ACK 阶段、已确认帧数和稳定终态。关闭／恢复隔离旧代次，
   使用总 shutdown 预算并安全保留未退出驱动／回调所需资源。
-- 修正共同型号缓存新鲜度与 ACK 完成规则，拒绝 L6 堵转时间 raw 0 写入，保留读回 0。
+- 修正共同型号缓存新鲜度与 ACK 完成规则，拒绝将 L6 关节受力停止时间的原值写为 0，保留读回 0。
 - 配套 comm 升级为 0.3.0，源码及安装包要求同 minor 且 comm 不低于 hand 版本。
 - 通信仓库现名为 `linkerbot-transport-cpp`；CMake 包名 `linkerbot-comm`、
   `linkerbot::comm` 系列目标和 `LINKERBOT_COMM_SOURCE_DIR` 保留兼容名称。

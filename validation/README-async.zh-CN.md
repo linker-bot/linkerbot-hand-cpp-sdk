@@ -24,7 +24,7 @@ ctest --test-dir build --output-on-failure
 Python SDK 不是 C++ 库或安装包消费者的构建依赖。
 结果写入 `build/tests/async-behavior-report.json`。
 
-C++ 探针用保留的 L6 堵转阈值命令验证 ACK/FIFO；Python 探针用其位置 Kp 命令。
+C++ 探针用保留的 L6 关节受力停止阈值命令验证 ACK/FIFO；Python 探针用其位置 Kp 命令。
 比较的是命令行为，不要求两边提供相同的参数 API。
 
 共享场景覆盖接纳、完整/短 ACK、无 ACK 发送、目标替换、已进入驱动的写入、FIFO

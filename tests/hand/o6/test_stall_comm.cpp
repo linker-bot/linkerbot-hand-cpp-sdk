@@ -60,7 +60,7 @@ namespace {
 
 } // namespace
 
-// FakeTransport 堵转：新协议 0xC5 阈值、0xC6 时间 ms/10、0xC7 扭矩；mA = raw*1000/255。
+// FakeTransport 关节受力停止参数：新协议 0xC5 阈值、0xC6 时间 ms/10、0xC7 维持力矩；mA = raw*1000/255。
 
 // 500 ms → 线上 50；get 发单字节 0xC6，读回 500。
 TEST_CASE("comm: stall time 0xC6 encodes milliseconds as raw/10", "[comm][o6][stall]") {
