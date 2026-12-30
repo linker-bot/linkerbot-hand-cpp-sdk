@@ -60,7 +60,7 @@ namespace {
 
 } // namespace
 
-// FakeTransport 堵转：0xC5 时间 ms/10，0xC6/0xC7 按 0–1400 线性映射；get 发 1 字节。
+// FakeTransport 关节受力停止参数：0xC5 时间 ms/10，0xC6/0xC7 按 0–1400 线性映射；get 发 1 字节。
 
 // 500 ms → 线上 50；get 发单字节 0xC5，读回 500。
 TEST_CASE("comm: stall time 0xC5 encodes milliseconds as raw/10", "[comm][l6][stall]") {
@@ -127,7 +127,7 @@ TEST_CASE("comm: stall threshold 0xC6 uses 0-1400 scale", "[comm][l6][stall]") {
 }
 
 // 700 → 0x80；get 发单字节 0xC7，读回约 700。
-TEST_CASE("comm: stall torque 0xC7 default 700 maps to 0x80", "[comm][l6][stall]") {
+TEST_CASE("comm: stall hold current 0xC7 default 700 maps to 0x80", "[comm][l6][stall]") {
     auto transport = std::make_unique<FakeTransport>();
     auto *raw = transport.get();
     raw->on_request(kLeftId, stall_handler(kLeftId, 0x80));

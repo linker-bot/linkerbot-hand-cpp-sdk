@@ -59,7 +59,7 @@ int main(int argc, char **argv) try {
     const auto torques = hand->get_stall_hold_torques(300ms);
     const auto cached_torques = hand->get_cached_snapshot().stall_hold_torques;
     require(torques.raw.back() == 85 && cached_torques && cached_torques->raw == torques.raw,
-            "stall hold torque missing from RS485 snapshot");
+            "stall hold current missing from RS485 snapshot");
     require(cached_torques && cached_torques->meta.sequence == torques.meta.sequence && torques.meta.sequence > 0,
             "active and cached RS485 sequences must identify the same sample");
     auto duplicate = candidate.create_hand_device();

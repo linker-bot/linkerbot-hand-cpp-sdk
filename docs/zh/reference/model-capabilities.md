@@ -88,8 +88,8 @@ SDK 目标缓存，便于区分实际反馈与设定值。
 | 实时电流 | `get_currents()` | — | `0..255`；协议换算为 `1400/255 mA` 每计数，绝对值 |
 | 电流上限 | `get_current_limits()`，查询 | `set_current_limits()` | `0..255`；协议换算同上 |
 | 扭矩输出 / 模式 | `get_torques()` | — | `0..255`；`0` 选择位置模式，`1..255` 为扭矩模式输出，物理扭矩未确认 |
-| 堵转时间 | `get_stall_detection_times()` | `set_stall_detection_times()` | 写入 `1..255`，每计数 10 ms；读取保留设备原始值 |
-| 堵转阈值 / 保持电流 | `get_stall_thresholds()` / `get_stall_hold_currents()` | 对应 `set_stall_*()` | `0..255`；保持电流沿用协议“堵转力矩”字段，物理比例未确认 |
+| 关节受力停止时间 | `get_stall_detection_times()` | `set_stall_detection_times()` | 写入 `1..255`，每计数 10 ms；读取保留设备原始值 |
+| 关节受力停止阈值 / 关节受力停止电流 | `get_stall_thresholds()` / `get_stall_hold_currents()` | 对应 `set_stall_*()` | `0..255`；关节受力停止电流对应 `0xC7`，物理比例未确认 |
 | 温度 / 故障 | `get_temperatures()` / `get_faults()` | `clear_faults()` | 温度为 `1°C` 每计数；故障为逐关节位掩码 |
 | 五指触觉 | `get_force()` | — | `fn` 为 `5 × 12 × 6` 原始矩阵，不能直接当作牛顿值 |
 | 参数保存 | — | `save_parameters()` | 持久化操作，与普通参数写入区分 |
@@ -128,7 +128,8 @@ Kp 写入为 `0..200`，两个 Kd 为 `0..255`；回复保留设备实际值，�
 | 故障 | 支持读取，使用独立的 `l6::HopFaultCode`，不能套用 Classic 故障枚举 |
 | 触觉 | 按传感器 1..5 的元数据解码；字段和形状需在读取后确认，不读取手掌传感器 |
 | 参数保存 | 支持 `save_parameters()`，型号接口为 `config.save()` |
-| 不支持项 | 加速度、实时速度、扭矩目标、增益、限位补偿、堵转配置、电压、使能 / 失能和清故障 |
+| 关节受力停止时间、关节受力停止阈值、关节受力停止电流 | 默认统一 `HandDevice` 支持查询和设置（6 路原值 `0..255`）；`l6::HopL6` 和 `kNative` 路径不提供这三项 |
+| 不支持项 | 加速度、实时速度、扭矩目标、增益、限位补偿、电压、使能 / 失能和清故障 |
 | 验证边界 | 已有离线协议向量和 FakeTransport 验证，尚未完成 HOP 实机验收 |
 
 完整连接示例、ACK 语义和待实机确认项见 [L6 可选 CAN FD 接入](../guides/usage.md#l6-可选-can-fd-协议)。
@@ -342,6 +343,8 @@ O30 使用与 Python SDK 相同的 **V25** 对象：20 个关节映射到 25 个
 纯 C++ `HandDevice` 默认使用与 Python 相同的运行策略：空轮询配置不发周期查询，需显式配置轮询项。已支持应答的保存命令等待设备应答。
 
 构建包含 `linkerbot::modbus` 时，L6、O6 和 L20 可以使用纯 C++ `HandDevice` 直接连接 RS485。
+L6 的关节受力停止电流与 CAN 版是同一参数。RS485 沿用 `get_stall_hold_torques()` / `set_stall_hold_torques()` 读写保持寄存器 30..35（6 路原值 `0..255`），快照字段为 `stall_hold_torques`。`get_currents()` 读取同地址的输入寄存器，返回实测电流。
+
 自动扫描显式选择 `rs485` 后只读身份寄存器并验证型号；不指定 `slave_ids` 就按 `1、39、40、2…247` 探测有效地址。整段扫描受总时限约束，多个静默站或串口需要更长时间。扫描成功可用候选对象创建 `HandDevice`；已知地址时，也可以直接设置 `HandDeviceConfig::rs485`、串口和地址。
 
 ```cpp

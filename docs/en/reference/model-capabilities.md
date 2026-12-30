@@ -129,7 +129,8 @@ with `runtime_behavior = RuntimeBehavior::kNative`.
 | Faults | Readable, using separate `l6::HopFaultCode`; do not apply Classic fault enums |
 | Tactile data | Decodes sensors 1..5 by metadata; confirm fields/shapes after reads; palm sensor not read |
 | Parameter saving | `save_parameters()` supported; native API `config.save()` |
-| Unsupported | Acceleration, measured speed, torque targets, gains, limit compensation, stall configuration, voltage, enable/disable, and fault clearing |
+| Stall detection time, threshold and hold current | The default unified `HandDevice` supports queries and writes (six raw values in `0..255`); `l6::HopL6` and the `kNative` path do not expose these settings |
+| Unsupported | Acceleration, measured speed, torque targets, gains, limit compensation, voltage, enable/disable, and fault clearing |
 | Validation boundary | Offline protocol-vector and FakeTransport coverage; HOP hardware acceptance pending |
 
 For complete connection examples, ACK semantics, and pending hardware checks, see [Optional L6 CAN FD integration](../guides/usage.md#optional-l6-can-fd-protocol).
@@ -348,6 +349,10 @@ An empty polling plan sends no periodic requests; specify the desired channels e
 save operations wait for a device response. Existing model-specific Managers are unaffected.
 
 With `linkerbot::modbus` enabled, L6, O6, and L20 can connect via RS485 using the pure C++ `HandDevice`.
+On L6, RS485 uses the legacy names `get_stall_hold_torques()`, `set_stall_hold_torques()` and
+`stall_hold_torques` for the same stall hold current setting as CAN. Holding registers 30..35 store six raw
+counts in `0..255`. The input registers at the same addresses provide measured current via `get_currents()`.
+
 Explicitly selecting the `rs485` discovery backend probes only identity registers. When `slave_ids` is empty,
 it tries 1, 39, and 40 first, then the remaining unicast addresses through 247 within the total time budget.
 Allow more time for silent units or multiple ports. Create a `HandDevice` from a discovered candidate,

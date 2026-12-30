@@ -15,7 +15,7 @@
 
 using namespace linkerbot::hand;
 
-TEST_CASE("RS485 stall hold torque is available as a sample and a single event per reply",
+TEST_CASE("RS485 stall hold current is available as a sample and a single event per reply",
           "[comm][device][snapshot][rs485]") {
     HandSnapshot snapshot;
     auto &torque = snapshot.stall_hold_torques.emplace();

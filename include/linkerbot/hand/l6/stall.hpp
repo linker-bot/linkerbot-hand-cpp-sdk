@@ -62,7 +62,7 @@ namespace linkerbot::hand::l6 {
         std::chrono::steady_clock::time_point timestamp;
     };
 
-    // Stall current/torque limit in the protocol's 0-1400 unit (0xC6 / 0xC7).
+    // Stall threshold / hold current in protocol units 0-1400 (0xC6 / 0xC7).
     struct StallLimit {
         static constexpr size_t kJointCount = 6;
         static constexpr float kMax = 1400.0f;

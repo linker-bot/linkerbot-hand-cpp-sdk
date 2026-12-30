@@ -164,6 +164,8 @@ namespace linkerbot::hand {
         }
 
         void l6_rtu(DeviceCapabilities &p) {
+            constexpr std::string_view hold_current = "Stall hold current in raw counts (legacy stall_hold_torques "
+                                                      "name); physical current scale unverified";
             p.fault_profile = "L6";
             p.identity_fields = kL6RtuFields;
             p.transport.addressing_note =
@@ -174,7 +176,7 @@ namespace linkerbot::hand {
                             {C::kSpeeds, "RS485 raw counts; no physical conversion is specified"},
                             {C::kTorques, "Raw torque target; units and mode switching are unspecified for RS485"},
                             {C::kStallThresholds, "RS485 raw counts; no physical conversion is specified"},
-                            {C::kStallHoldTorques, "Raw output torque after a detected stall; not hold current"},
+                            {C::kStallHoldTorques, hold_current},
                             {C::kStallDetectionTimes,
                              "Larger values wait longer; raw 0 DISABLES stall protection; time unit unknown"},
                         });
@@ -197,7 +199,7 @@ namespace linkerbot::hand {
                        {T::kStallThresholds, 1, 0.012, 2.0, "RS485 raw counts; no physical conversion is specified"},
                        {T::kStallDetectionTimes, 1, 0.012, 2.0,
                         "Raw time setting; 0 disables stall protection; no time unit specified"},
-                       {T::kStallHoldTorques, 1, 0.012, 2.0, "RS485 raw counts; no physical conversion is specified"},
+                       {T::kStallHoldTorques, 1, 0.012, 2.0, hold_current},
                        {T::kForce, 5, 0.15, 0.5, "Raw tactile counts; no force calibration specified"},
                    });
             for (auto &x : p.telemetry) {
