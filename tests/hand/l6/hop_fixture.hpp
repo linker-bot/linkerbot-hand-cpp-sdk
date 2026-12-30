@@ -1,4 +1,5 @@
 #pragma once
+#include "hand/support/hop_sensor_replies.hpp"
 #include <linkerbot/can/fake_transport.hpp>
 #include <linkerbot/hand/l6/hop_l6.hpp>
 #include <map>
@@ -89,6 +90,9 @@ namespace l6_hop_test {
                 return {};
             }
             const uint8_t mi = req.data[0] & 0x7f, si = req.data[1], length = req.data[2];
+            if (req.data[0] >= 0x32 && req.data[0] <= 0x34) {
+                return test_support::hop_sensor_replies(*this, req);
+            }
             if (length > 61 || size_t(si) + length > 256) {
                 return {};
             }
@@ -124,13 +128,6 @@ namespace l6_hop_test {
                     }
                     data.assign(meta.begin() + si, meta.begin() + si + length);
                 }
-            } else if (mi >= 0x32 && mi <= 0x34) {
-                const auto &sensor = sensors[selected - 1];
-                const size_t start = (mi - 0x32) * 255 + si;
-                if (start + length > sensor.data.size()) {
-                    return {};
-                }
-                data.assign(sensor.data.begin() + start, sensor.data.begin() + start + length);
             } else {
                 auto &object = mi == 0x20 ? positions : registers[mi];
                 if (write) {

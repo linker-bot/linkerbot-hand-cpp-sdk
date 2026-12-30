@@ -168,17 +168,25 @@ TEST_CASE("L6 HOP descriptor touch supports aliases reserved data and all banks"
     REQUIRE(test_support::require_value(sample.field("fn")->raw[4]).size() == 260);
     REQUIRE(linkerbot::hand::force_test_support::force_points_equal(sample.field("xyz")->raw[3],
                                                                     std::vector<std::array<double, 3>>{{1, 2, 3}}));
-    const auto sent = fake->sent();
-    REQUIRE(std::any_of(sent.begin(), sent.end(), [](const auto &req) { return req.data[0] == 0x34; }));
-    for (const auto &req : sent) {
-        REQUIRE(req.data[2] <= 61);
+    fake->clear_sent();
+    REQUIRE(hand.force_sensor.get_blocking(2s).meta.valid);
+    std::vector<std::array<uint8_t, 3>> reads;
+    for (const auto &req : fake->sent()) {
+        if (req.dlc == 3) {
+            reads.push_back({req.data[0], req.data[1], req.data[2]});
+        }
     }
+    REQUIRE(reads == std::vector<std::array<uint8_t, 3>>{
+                         {0x32, 0, 8}, {0x32, 0, 8}, {0x32, 0, 12}, {0x32, 0, 255}, {0x33, 0, 255}, {0x34, 0, 10}});
     const auto old = test_support::require_value(hand.force_sensor.get_snapshot()).field("fn")->raw;
-    {
-        std::lock_guard<std::mutex> lock(firmware->mutex);
-        firmware->bad_length = true;
-    }
-    REQUIRE_THROWS(hand.force_sensor.get_blocking(200ms));
+    fake->on_request(1, [firmware](const auto &request) {
+        auto replies = firmware->handle(request);
+        if (request.data[0] == 0x33 && !replies.empty()) {
+            replies.pop_back();
+        }
+        return replies;
+    });
+    REQUIRE_THROWS_AS(hand.force_sensor.get_blocking(200ms), TimeoutError);
     REQUIRE(test_support::require_value(hand.force_sensor.get_snapshot()).field("fn")->raw == old);
     hand.stop();
 }
@@ -239,7 +247,7 @@ TEST_CASE("L6 HOP recover verifies identity and never replays targets", "[comm][
     device.close();
 }
 TEST_CASE("L6 HOP tactile malformed and nonfinite payloads fail", "[comm][l6-hop]") {
-    for (int scenario = 0; scenario < 4; ++scenario) {
+    for (int scenario = 0; scenario < 5; ++scenario) {
         auto firmware = std::make_shared<Firmware>();
         if (scenario == 0) {
             firmware->bad_selected = true;
@@ -252,6 +260,9 @@ TEST_CASE("L6 HOP tactile malformed and nonfinite payloads fail", "[comm][l6-hop
         }
         if (scenario == 3) {
             firmware->sensors[0] = {"Fn_F32_1", {0, 0, 128, 127}, 1, 1};
+        }
+        if (scenario == 4) {
+            firmware->bad_length = true;
         }
         l6::HopL6 hand(l6::Side::kRight, firmware->transport());
         REQUIRE_THROWS_AS(hand.force_sensor.get_blocking(200ms), ProtocolError);
@@ -330,7 +341,8 @@ TEST_CASE("L6 HOP sensor composites serialize selection and suppress partial eve
             selections.push_back(req.data[3]);
         }
     }
-    REQUIRE(selections == std::vector<uint8_t>{1, 2, 3, 4, 5, 1, 2, 3, 4, 5});
+    // One discovery, then two uninterrupted rounds skipping the absent middle finger.
+    REQUIRE(selections == std::vector<uint8_t>{1, 2, 3, 4, 5, 1, 2, 4, 5, 1, 2, 4, 5});
     hand.stop_stream();
     size_t events = 0;
     while (const auto event = stream->pop()) {
